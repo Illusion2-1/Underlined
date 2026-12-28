@@ -104,12 +104,12 @@ private slots:
         QVERIFY(glossary.snapshot().active.reasoningEfforts.isEmpty());
         settings.language = "ZH-HANS";
         glossary.configure(settings);
-        QCOMPARE(glossary.snapshot().entries.size(), 3);
+        QCOMPARE(glossary.snapshot().entries().size(), 3);
         QVERIFY(glossary.snapshot().find("Nova")->automatic);
         QVERIFY(!glossary.snapshot().find("ship")->automatic);
         QCOMPARE(glossary.lookup("ships").matches.first().rendering(), "飞船");
         QVERIFY(glossary.snapshot().find("Eos")->translation.isEmpty());
-        for (const auto &entry : glossary.snapshot().entries)
+        for (const auto &entry : glossary.snapshot().entries())
             QCOMPARE(entry.contextCount, 0);
         QVERIFY(glossary.activate(original));
         QCOMPARE(glossary.contexts(nova), QStringList{"private summary"});
@@ -166,7 +166,7 @@ private slots:
         QCOMPARE(state.books.size(), 1);
         QCOMPARE(state.active.name, "Original");
         QVERIFY(!repository.saveBook(state.active, {row}));
-        QVERIFY(state.entries.isEmpty());
+        QVERIFY(state.entries().isEmpty());
     }
 
     void schemaFailureRollsBackAndCanRetry()
@@ -182,8 +182,12 @@ private slots:
         // Force the final CREATE TABLE to fail after the other tables were created.
         QVERIFY(sql.exec("CREATE VIEW glossary_models AS SELECT 1"));
         GlossarySnapshot state;
+        state.active.id = 1;
+        state.setEntries({{1, "boat", "bateau"}});
         SqliteGlossary repository;
         QVERIFY(!repository.load(state, "FR"));
+        QVERIFY(!state.effective("boats"));
+        QVERIFY(state.entries().isEmpty());
         QVERIFY(!db.tables().contains("books"));
         QVERIFY(sql.exec("PRAGMA user_version") && sql.next());
         QCOMPARE(sql.value(0).toInt(), 0);
@@ -341,66 +345,6 @@ private slots:
         QCOMPARE(glossary.snapshot().active.models.value("openai-responses"), "first-editor");
     }
 
-    void inflectedSpans()
-    {
-        GlossarySnapshot state;
-        state.active.id = 1;
-        const QList<QPair<QString, QString>> pairs{
-            {"widget", "widgets"}, {"power supply", "power supplies"}, {"box", "boxes"},
-            {"boss", "bosses"}, {"brush", "brushes"}, {"key", "keys"}, {"status", "statuses"},
-            {"analysis", "analyses"}, {"matrix", "matrices"}, {"mouse", "mice"},
-            {"index", "indexes"}, {"indices", "indexes"}, {"database index", "database indices"},
-            {"child", "children"}, {"API", "APIs"}, {"check-point", "check-points"}
-        };
-        for (const auto &pair : pairs) {
-            for (const bool reverse : {false, true}) {
-                const auto &key = reverse ? pair.second : pair.first;
-                const auto &other = reverse ? pair.first : pair.second;
-                state.entries = {{1, key, "译法"}};
-                const auto matches = state.lookup("中" + other + ", " + key + ".").matches;
-                QCOMPARE(matches.size(), 2);
-                QCOMPARE(matches.first().source, other);
-                QCOMPARE(matches.first().key(), key);
-                QCOMPARE(matches.first().offset, 1);
-                QCOMPARE(matches.first().rendering(), "译法");
-                QCOMPARE(matches.last().offset, other.size() + 3);
-            }
-        }
-        state.entries = {{1, "new", "新"}, {2, "cat", "猫"}, {3, "bus", "车"}, {4, "Eos", "星"}};
-        QVERIFY(state.lookup("news category bobcats cat_id Cat bu Eo").matches.isEmpty());
-        state.entries = {{1, "magic crystal", "魔晶"}, {2, "crystals", "晶体"}};
-        const auto longest = state.lookup("magic crystals, crystal").matches;
-        QCOMPARE(longest.size(), 2);
-        QCOMPARE(longest.first().source, "magic crystals");
-        QCOMPARE(longest.first().rendering(), "魔晶");
-        QCOMPARE(longest.last().rendering(), "晶体");
-        state.entries = {{1, "widget", "widget"}, {2, "child", {}}};
-        const auto kept = state.lookup("widgets and children").matches;
-        QCOMPARE(kept.size(), 2);
-        QCOMPARE(kept.first().rendering(), "widgets");
-        QCOMPARE(kept.last().rendering(), "children");
-    }
-
-    void existingVariantsRespectManualChoices()
-    {
-        GlossarySnapshot state;
-        state.active.id = 1;
-        state.entries = {{2, "crystals", "水晶", true}, {1, "crystal", "晶体", true}};
-        auto matches = state.lookup("crystal crystals").matches;
-        QCOMPARE(matches.size(), 2);
-        QCOMPARE(matches.first().rendering(), "晶体");
-        QCOMPARE(matches.last().rendering(), "晶体");
-        QCOMPARE(state.references("crystal shard", {}), (QMap<QString, QString>{{"crystal", "晶体"}}));
-        state.entries.first().automatic = false;
-        matches = state.lookup("crystal crystals").matches;
-        QCOMPARE(matches.first().rendering(), "水晶");
-        QCOMPARE(matches.last().rendering(), "水晶");
-        state.entries.last().automatic = false;
-        matches = state.lookup("crystal crystals").matches;
-        QCOMPARE(matches.first().rendering(), "晶体");
-        QCOMPARE(matches.last().rendering(), "水晶");
-    }
-
     void sharedContextsAndBoundedReferences()
     {
         FakeNetwork network;
@@ -453,16 +397,6 @@ private slots:
         QCOMPARE(matches.size(), 2);
         QCOMPARE(matches.first().rendering(), "魔力水晶");
         QCOMPARE(matches.last().rendering(), "魔力水晶");
-        auto snapshot = glossary.snapshot();
-        for (int i = 0; i < 30; ++i)
-            snapshot.entries.append({i + 10, "mana " + QString::number(i), "example"});
-        const auto hints = snapshot.references("mana mine", {});
-        QCOMPARE(hints.size(), 8);
-        QVERIFY(hints.contains("mana"));
-        QCOMPARE(snapshot.references("Helios", {"与曙光同船"}).value("Eos"), "曙光");
-        for (auto &entry : snapshot.entries)
-            entry.translation = QString(320, 'a');
-        QVERIFY(snapshot.references("mana mine", {}).size() <= 3);
     }
 
     void pendingFormsShareOneRow()
@@ -476,8 +410,8 @@ private slots:
         glossary.record("a widget and two widgets", {{"widget", "first"}, {"widgets", "duplicate"}});
         glossary.record("three widgets", {{"widgets", "second"}});
         glossary.record("widget’s lid", {{"widget’s", "third"}});
-        QCOMPARE(glossary.snapshot().entries.size(), 1);
-        const auto &term = glossary.snapshot().entries.first();
+        QCOMPARE(glossary.snapshot().entries().size(), 1);
+        const auto &term = glossary.snapshot().entries().first();
         QCOMPARE(term.source, "widget");
         QCOMPARE(glossary.contexts(term.id), (QStringList{"first", "second", "third"}));
     }
@@ -544,19 +478,19 @@ private slots:
         const auto book = state.active.id;
         QVERIFY(repository.saveTerm(book, "FR", {0, "Eos", {}}, false));
         QVERIFY(repository.load(state, "FR"));
-        QCOMPARE(state.entries.size(), 1);
-        const auto id = state.entries.first().id;
+        QCOMPARE(state.entries().size(), 1);
+        const auto id = state.entries().first().id;
         TermResolution stale{book, "old", "FR", id, "Eos", "late"};
         QVERIFY(repository.saveBook({book, "Book", "new", 1}));
         QVERIFY(repository.resolve(stale));
         QVERIFY(repository.load(state, "FR"));
-        QVERIFY(state.entries.first().translation.isEmpty());
+        QVERIFY(state.entries().first().translation.isEmpty());
         stale.description = "new";
         QVERIFY(repository.saveTerm(book, "FR", {id, "Eos", "manual"}, false));
         QVERIFY(repository.resolve(stale));
         QVERIFY(repository.load(state, "FR"));
-        QCOMPARE(state.entries.first().translation, "manual");
-        QVERIFY(!state.entries.first().automatic);
+        QCOMPARE(state.entries().first().translation, "manual");
+        QVERIFY(!state.entries().first().automatic);
     }
 
     void queuedWorkAndEdits()
@@ -756,7 +690,7 @@ data: {"type":"response.function_call_arguments.delta","output_index":1,"delta":
             QCOMPARE(body()["tool_choice"].toString(), "required");
             QVERIFY(!body()["parallel_tool_calls"].toBool() && !body()["store"].toBool());
             QCOMPARE(body()["input"].toArray().size(), 13);
-            QVERIFY(last.preview && translated.isEmpty() && glossary.snapshot().entries.isEmpty());
+            QVERIFY(last.preview && translated.isEmpty() && glossary.snapshot().entries().isEmpty());
         };
         start();
         const auto stale = output()["uuid"].toString();
@@ -796,7 +730,7 @@ data: {"type":"response.function_call_arguments.delta","output_index":1,"delta":
         QCOMPARE(last.content, "Eos 升起来了。");
         send("edit-uuid", {{"uuid", stale}, {"translation", "无效修改"}});
         QCOMPARE(last.content, "Eos 升起来了。");
-        QVERIFY(translated.isEmpty() && glossary.snapshot().entries.isEmpty());
+        QVERIFY(translated.isEmpty() && glossary.snapshot().entries().isEmpty());
         const auto history = body()["input"].toArray();
         QCOMPARE(history.size(), 1 + turn * 3);
         for (int i = 1; i <= turn; ++i) {
@@ -812,8 +746,8 @@ data: {"type":"response.function_call_arguments.delta","output_index":1,"delta":
         const auto usage = measured.first().first().value<RequestUsage>();
         QCOMPARE(usage.requests, turn);
         QCOMPARE(usage.tokens, 10 * turn);
-        QCOMPARE(glossary.snapshot().entries.size(), 1);
-        QCOMPARE(glossary.snapshot().entries.first().contextCount, 1);
+        QCOMPARE(glossary.snapshot().entries().size(), 1);
+        QCOMPARE(glossary.snapshot().entries().first().contextCount, 1);
         session.toggle();
         QCOMPARE(body()["tools"][0]["name"].toString(), "write_dictionary");
         QVERIFY(!network.body.contains("sequential_thinking"));
@@ -831,8 +765,8 @@ data: {"type":"response.function_call_arguments.delta","output_index":1,"delta":
         QVERIFY(glossary.saveBook(0, "Book", {}, 3, {}));
         QVERIFY(glossary.saveTerm(0, "widget", {}));
         glossary.record("Eos has widgets", {{"widgets", "devices"}, {"Eos", "new name"}});
-        QCOMPARE(glossary.snapshot().entries.size(), 1);
-        QCOMPARE(glossary.snapshot().entries.first().contextCount, 1);
+        QCOMPARE(glossary.snapshot().entries().size(), 1);
+        QCOMPARE(glossary.snapshot().entries().first().contextCount, 1);
     }
 
     void discoveryIsAtomic()

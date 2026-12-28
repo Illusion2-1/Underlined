@@ -33,13 +33,23 @@ struct GlossarySnapshot {
     QString language;
     QList<GlossaryBook> books;
     GlossaryBook active;
-    QList<GlossaryTerm> entries;
 
-    // The pointers refer to entries in this snapshot.
-    QHash<QString, const GlossaryTerm *> formIndex() const;
+    void setEntries(QList<GlossaryTerm> entries);
+    const QList<GlossaryTerm> &entries() const { return rows; }
+    // Unlike find(), this resolves inflections and conflicts between spellings.
+    const GlossaryTerm *effective(const QString &form) const;
     Terminology lookup(const QString &source) const;
     QMap<QString, QString> references(const QString &source, const QStringList &contexts) const;
     const GlossaryTerm *find(const QString &source) const;
+
+private:
+    template<class Visitor>
+    void scan(const QString &text, Visitor visit) const;
+
+    // Copies of a snapshot may share storage. Never cache pointers into a QList.
+    QList<GlossaryTerm> rows;
+    QHash<QString, qsizetype> byForm;
+    QHash<QChar, QList<qsizetype>> lengthsByInitial;
 };
 
 struct TermResolution {

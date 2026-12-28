@@ -39,9 +39,9 @@ QVariantMap glossary(const GlossaryService &terms, const QString &translator)
                    {"reasoningEffort", book.reasoningEfforts.value(translator, "default")}};
     }
     QVariantList entries;
-    const auto index = data.formIndex();
-    for (const auto &entry : data.entries) {
-        const auto *effective = index.value(entry.source);
+    entries.reserve(data.entries().size());
+    for (const auto &entry : data.entries()) {
+        const auto *effective = data.effective(entry.source);
         QVariantMap row{{"id", entry.id}, {"source", entry.source}, {"translation", effective->translation},
                         {"automatic", entry.automatic}, {"contextCount", entry.contextCount}};
         if (effective != &entry) {
@@ -52,8 +52,7 @@ QVariantMap glossary(const GlossaryService &terms, const QString &translator)
     }
     return {{"books", books}, {"active", book.id}, {"book", current}, {"entries", entries},
             {"language", data.language}, {"discovery", terms.canDiscover()}, {"resolution", terms.canResolve()},
-            {"supportsEffort", terms.canSetEffort()},
-            {"resolving", terms.resolving()}, {"failed", terms.failed()}, {"error", terms.error()}};
+            {"supportsEffort", terms.canSetEffort()}};
 }
 
 static QVariantList offlinePairs(const OfflineModels *models, const Languages &languages)

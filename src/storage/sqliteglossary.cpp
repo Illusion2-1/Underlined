@@ -117,7 +117,8 @@ bool SqliteGlossary::transaction(const std::function<bool()> &action)
 
 bool SqliteGlossary::load(GlossarySnapshot &snapshot, const QString &language)
 {
-    snapshot = {language};
+    snapshot = {};
+    snapshot.language = language;
     if (!QSqlDatabase::contains(connection) && !open()) {
         if (QSqlDatabase::contains(connection))
             QSqlDatabase::removeDatabase(connection);
@@ -154,10 +155,12 @@ bool SqliteGlossary::load(GlossarySnapshot &snapshot, const QString &language)
                     "(SELECT count(*) FROM contexts WHERE term=terms.id) FROM terms "
                     "WHERE book=? AND language=? ORDER BY id DESC", {snapshot.active.id, language}))
         return false;
+    QList<GlossaryTerm> entries;
     while (query.next()) {
-        snapshot.entries.append({query.value(0).toInt(), query.value(1).toString(), query.value(2).toString(),
-                                 query.value(3).toBool(), query.value(4).toInt()});
+        entries.append({query.value(0).toInt(), query.value(1).toString(), query.value(2).toString(),
+                        query.value(3).toBool(), query.value(4).toInt()});
     }
+    snapshot.setEntries(std::move(entries));
     return true;
 }
 

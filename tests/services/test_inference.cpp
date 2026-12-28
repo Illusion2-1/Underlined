@@ -60,7 +60,7 @@ private slots:
     {
         GlossarySnapshot book;
         book.active.id = 1;
-        book.entries = {{1, "crystal", "水晶"}, {2, "magic crystal", "魔力水晶"}};
+        book.setEntries({{1, "crystal", "水晶"}, {2, "magic crystal", "魔力水晶"}});
         InferenceInput input{};
         input.input = "one crystal, two crystals and a magic crystal";
         input.glossary = book.lookup(input.input);
@@ -141,7 +141,7 @@ private slots:
         input.language = "ZH-HANS";
         GlossarySnapshot book;
         book.active.id = 1;
-        book.entries = {{1, "widget", {}}, {2, "Port", "港口"}};
+        book.setEntries({{1, "widget", {}}, {2, "Port", "港口"}});
         input.glossary = book.lookup(input.input);
         if (!strategy.isEmpty())
             input.policy.strategy = strategy;

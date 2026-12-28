@@ -11,6 +11,12 @@ function(underlined_test name source)
 endfunction()
 
 underlined_test(session core/test_session.cpp underlined_core)
+underlined_test(terminology core/test_terminology.cpp underlined_core)
+
+# Manual Release benchmark. Keep wall-clock measurements out of CTest.
+add_executable(bench_glossary EXCLUDE_FROM_ALL core/bench_glossary.cpp)
+target_link_libraries(bench_glossary PRIVATE underlined_core)
+
 underlined_test(logging core/test_logging.cpp underlined_services)
 add_dependencies(test_logging Underlined)
 target_compile_definitions(test_logging PRIVATE UNDERLINED_APP_PATH="$<TARGET_FILE:Underlined>")

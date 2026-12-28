@@ -8,6 +8,9 @@ Item {
     id: page
     required property Controller controller
     readonly property var dataSet: controller.glossary
+    readonly property var status: controller.glossaryStatus
+    readonly property bool hasCandidates: dataSet.resolution && dataSet.entries.some(row =>
+        !row.translation && !row.inheritedFrom && row.contextCount >= book.threshold)
     readonly property var book: dataSet.book
     readonly property var config: controller.preferences
     readonly property bool active: dataSet.active > 0
@@ -180,9 +183,7 @@ Item {
                             : page.dataSet.discovery ? qsTrId("glossary.collectOnly") : qsTrId("glossary.readOnly"))
                     }
                     Action {
-                        visible: page.dataSet.resolution && !page.dataSet.resolving &&
-                                 page.dataSet.entries.some(row => !row.translation && !row.inheritedFrom &&
-                                                            row.contextCount >= page.book.threshold)
+                        visible: page.hasCandidates && !page.status.resolving
                         text: qsTrId("glossary.resolve")
                         onClicked: page.controller.retryGlossary()
                     }
@@ -205,7 +206,7 @@ Item {
             Layout.fillWidth: true; wrapMode: Text.Wrap
             visible: text.length > 0
             color: "#b53946"
-            text: page.dataSet.error
+            text: page.status.error
         }
         Card {
             Layout.fillHeight: true
@@ -269,7 +270,7 @@ Item {
                 }
                 component Columns: RowLayout {
                     property var entry: null
-                    readonly property bool running: entry?.id === page.dataSet.resolving
+                    readonly property bool running: entry?.id === page.status.resolving
                     spacing: 16
                     Caption {
                         Layout.fillWidth: true; Layout.preferredWidth: 1
@@ -461,7 +462,7 @@ Item {
                                 pending.checked = false
                             }
                         } else {
-                            editor.problem = page.dataSet.error
+                            editor.problem = page.status.error
                         }
                     }
                 }
@@ -538,7 +539,7 @@ Item {
                         if (page.controller.saveTerm(termEditor.termId, source.text, translation.text))
                             termEditor.close()
                         else
-                            termEditor.problem = page.dataSet.error
+                            termEditor.problem = page.status.error
                     }
                 }
             }

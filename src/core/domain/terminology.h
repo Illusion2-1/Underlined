@@ -10,6 +10,8 @@ struct TermMatch {
     QString headword; // Original glossary key, which need not occur literally.
     static QStringList forms(const QString &term);
     static QString withoutPossessive(const QString &term);
+    // The caller has already matched a nonempty span of the original text.
+    static bool hasBoundaries(const QString &text, qsizetype at, qsizetype length);
     static qsizetype find(const QString &text, const QString &term, qsizetype from = 0);
     QString key() const { return headword.isEmpty() ? source : headword; }
     QString rendering() const { return translation.isEmpty() || translation == key() ? source : translation; }

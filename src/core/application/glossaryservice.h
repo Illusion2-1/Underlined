@@ -31,7 +31,8 @@ public:
     void record(const QString &source, const QList<TermObservation> &observations);
 
 signals:
-    void changed();
+    void snapshotChanged();
+    void statusChanged();
     void edited();
     void measured(RequestUsage usage);
 

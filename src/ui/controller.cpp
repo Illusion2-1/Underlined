@@ -49,7 +49,8 @@ Controller::Controller(Session &session, GlossaryService &terms,
         config.current.apiKeys = credentials.initialKeys();
         this->terms.configure(config.current);
     });
-    connect(&terms, &GlossaryService::changed, this, &Controller::glossaryChanged);
+    connect(&terms, &GlossaryService::snapshotChanged, this, &Controller::glossaryChanged);
+    connect(&terms, &GlossaryService::statusChanged, this, &Controller::glossaryStatusChanged);
     terms.configure(config.current);
     if (catalog.usesChatGpt(config.current))
         prepareChatGpt();
@@ -107,6 +108,11 @@ void Controller::refreshQuota()
 QVariantMap Controller::glossary() const
 {
     return UiModels::glossary(terms, config.current.translator);
+}
+
+QVariantMap Controller::glossaryStatus() const
+{
+    return {{"resolving", terms.resolving()}, {"failed", terms.failed()}, {"error", terms.error()}};
 }
 
 QVariantMap Controller::previewGlossary(const QUrl &file)

@@ -7,7 +7,7 @@ GlossaryService::GlossaryService(const RequestFactory &factory, GlossaryReposito
     : factory(factory), repository(repository), resolver(factory)
 {
     connect(&resolver, &GlossaryResolver::ready, this, &GlossaryService::resolveNext);
-    connect(&resolver, &GlossaryResolver::changed, this, &GlossaryService::changed);
+    connect(&resolver, &GlossaryResolver::changed, this, &GlossaryService::statusChanged);
     connect(&resolver, &GlossaryResolver::measured, this, &GlossaryService::measured);
     connect(&resolver, &GlossaryResolver::resolved, this, [this](const TermResolution &term) {
         if (!afterWrite(this->repository.resolve(term), false))
@@ -26,8 +26,7 @@ void GlossaryService::configure(const Settings &next)
         if (language == "EN")
             language = "EN-US";
     }
-    if (reload(language))
-        emit changed();
+    reload(language);
 }
 
 bool GlossaryService::reload(const QString &language)
@@ -36,7 +35,11 @@ bool GlossaryService::reload(const QString &language)
     GlossarySnapshot loaded;
     const bool ok = repository.load(loaded, language);
     data = std::move(loaded);
-    return ok || reject("glossary.storage");
+    emit snapshotChanged();
+    if (!ok)
+        return reject("glossary.storage");
+    emit statusChanged();
+    return true;
 }
 
 QStringList GlossaryService::contexts(int termId) const
@@ -49,7 +52,7 @@ bool GlossaryService::reject(const char *message)
     problem = qtTrId(message);
     if (QLatin1String(message) == "glossary.storage")
         Log::write(Log::Warning, "glossary.storage_failed");
-    emit changed();
+    emit statusChanged();
     return false;
 }
 
@@ -67,7 +70,6 @@ bool GlossaryService::afterWrite(bool saved, bool manual)
         return false;
     if (resume && previous == data.active.id)
         resolver.schedule();
-    emit changed();
     return true;
 }
 
@@ -140,7 +142,7 @@ bool GlossaryService::saveTerm(int id, const QString &source, const QString &tra
     if (!data.active.id || !GlossaryTerm::validSource(key) || value.size() > 320)
         return reject("glossary.invalid");
     const GlossaryTerm *old = nullptr;
-    for (const auto &term : std::as_const(data.entries)) {
+    for (const auto &term : data.entries()) {
         if (term.id == id)
             old = &term;
         else if (term.source == key)
@@ -163,7 +165,6 @@ void GlossaryService::record(const QString &source, const QList<TermObservation>
         return;
     // Validate the observed spelling against the actual selection, then route it
     // to the existing key. Both forms in one selection provide only one context.
-    const auto index = data.formIndex();
     QSet<QString> seen;
     QList<TermObservation> accepted;
     for (const auto &item : observations) {
@@ -171,7 +172,7 @@ void GlossaryService::record(const QString &source, const QList<TermObservation>
         if (!GlossaryTerm::validSource(form) || TermMatch::find(source, form) < 0
             || item.context.trimmed().isEmpty() || item.context.size() > 480)
             continue;
-        const auto *term = index.value(form);
+        const auto *term = data.effective(form);
         if (!term && settings.translationPolicy.strategy == "reader")
             continue;
         const auto key = term ? term->source : form;

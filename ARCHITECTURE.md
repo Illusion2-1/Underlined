@@ -1,5 +1,7 @@
 # Underlined 的模块与扩展
 
+本文描述当前实现。近期的性能测量、模块边界评估和分阶段重构建议见[架构优化方案](ARCHITECTURE_PLAN.md)。
+
 应用入口 [src/app/main.cpp](src/app/main.cpp) 负责创建网络管理器、注册服务、注入会话和加载 QML。核心层只依赖 Qt Core 和 Conan 提供的 tl::expected。Qt SQL 由存储层私有链接。Android 入口也直接链接 Qt SQL，以便部署工具找到 SQLite 驱动。
 
 | 目录 | CMake 目标 | 职责 |
@@ -58,7 +60,7 @@ Log::write(Log::Debug, "capture.reading", {{"session", sessionId}});
 
 [MobileSheet](src/ui/qml/MobileSheet.qml) 提供首页快捷选择和设置页的触控菜单。设置页由 Loader 按需创建，返回时销毁表单草稿。只打开设置不会结束已有会话，提交配置时由 `Controller::commit` 结束会话。图片结果返回预览时保留框选范围，关闭预览时释放位图。从外部应用唤起时，“返回原应用”会清空此次输入和结果，再将任务移到后台。
 
-本机 OCR 走 `Capture::finished`，复用文本校验、词典和翻译。直传走 `Capture::imageReady`，仅接受显式声明 `ImageInput` 的翻译服务。会话保留裁剪后的 JPEG 供重试，结束会话时释放。请求工厂拒绝将图片交给词典、术语定译或纯文本适配器。[Responses 编码器](src/services/inference/openai/codec.cpp) 把 JPEG 转成 [input_image](https://developers.openai.com/api/docs/guides/images-vision)，只提供 `write_translation`。图片直传计入成功翻译次数，原文字符数记为零。
+本机 OCR 走 `Capture::finished`，复用文本校验、词典和翻译。直传走 `Capture::imageReady`，仅接受显式声明 `ImageInput` 的翻译服务。会话保留裁剪后的 JPEG 供重试，结束会话时释放。请求工厂拒绝将图片交给词典、术语定译或纯文本适配器。[Responses 编码器](src/services/inference/openai/codec.cpp) 把 JPEG 转成 [input_image](https://developers.openai.com/api/docs/guides/images-vision)。默认只提供 `write_translation`，启用分步记录或循环检查时会按阶段开放相应工具，并在历史中保留原图。图片直传计入成功翻译次数，原文字符数记为零。
 
 ## 全局快捷键与原生划词
 
@@ -197,6 +199,10 @@ QML 加载后，`Controller::startSetup` 根据 `translationId`、旧版 `transl
 
 `glossary_models` 按 `(book_id, provider_id)` 保存定译模型和推理强度。首次打开无版本号的旧库时，仓库把所有术语表的非空 `api_model` 和 `chat_model` 分别迁入 `openai-responses` 和 `chatgpt`。旧列保留，后续只使用新表。无版本号和版本 1 的库都会添加默认为空的 `reasoning_effort` 列并将 `PRAGMA user_version` 设为 2，整个升级在一个事务中完成。保存术语表只更新当前支持定译的服务。模型留空沿用当前翻译模型，推理强度留空使用模型默认值。两项都为空时删除该服务的记录。
 
+[GlossarySnapshot](src/core/domain/glossary.cpp) 在 `setEntries` 中一次性接收当前语言的词条，按词形记录生效行号，并按首个 UTF-16 单元记录候选长度。读取时 `find` 只查原词，`effective` 返回考虑词形和冲突优先级后的生效词条。前台匹配与参考词搜索共用扫描逻辑，按长度从大到小尝试，复用 [TermMatch](src/core/domain/terminology.cpp) 的单词边界规则。前台命中后跳过整个范围，参考词搜索保留嵌套和重叠命中。切表、换语言和写后重载都整体替换快照，索引只驻留内存。
+
+词条与后台状态分别通知 [GlossaryPanel](src/ui/qml/GlossaryPanel.qml)。`snapshotChanged` 更新 `controller.glossary` 中的表信息、词条和服务能力。`statusChanged` 更新 `controller.glossaryStatus` 中的 `resolving`、`failed` 和 `error`。仅定译状态变化时，界面复用上一次的词条列表、筛选结果和可定译标记。
+
 1. [Session](src/core/application/session.cpp) 在译文请求前匹配活动表，优先使用同一位置最长的完整匹配。[TermMatch](src/core/domain/terminology.cpp) 保留原文范围，用 `headword` 关联词条。英语名词末词的单复数双向匹配，收词时去掉所有格。已定优先于待定，人工优先于自动，人工分别指定时优先精确拼写，其余冲突按最小词条 ID 选择。匹配、收词、定译和界面共用这套规则，旧行和旧语境保持原样。DeepL 使用 [XML 忽略标签](https://developers.deepl.com/docs/translate/translating-xml) 和编号保护命中范围。编号不可用时尝试按标签内的原词精确匹配。无法定位时保留服务译文，XML 损坏时移除程序添加的标记。只有大模型翻译强制校验固定译法的出现次数。离线引擎仅翻译未命中范围。词典请求不附带术语表。
 2. [InferenceRun](src/services/inference/inferencerun.cpp) 在启用术语表的文本翻译前要求一次批量 `glossary` 调用，最多 32 个候选，只接收选区内的词和简短语境。三档均可为待定词补充语境，忽略已定词和重复词。`reader` 在推理和入库两处拦截新增，`translator` 只允许新增模型明确标为 `name` 的专名，`innovator` 也接受 `term` 和 `uncertain`。分类仅对当前选区有效，旧表无需迁移。
 3. 工具返回固定译法 `translations`、最低出现次数 `required_counts`、可选保留的待定专名 `allowed_verbatim` 和需当场翻译的 `translate_now`。程序按长度降序匹配固定译法，再按原文出现次数豁免允许的专名，最后检查其余文字的 Unicode 脚本。`strict` 不豁免任何专名，`names` 只豁免当次标为专名的待定词，两者都要求当场翻译含外文的固定译法。`unchecked` 跳过文字检查，仍校验固定译法。普通模式校验失败最多纠正一次。取消、失败和仅返回词典的响应不会提交语境。有效译文连同 `observations` 回到会话后，每个词条每次选区只写入一条摘要。多轮调用累计流量、请求次数与 Token，划词翻译只计一次。
@@ -207,7 +213,15 @@ QML 加载后，`Controller::startSetup` 根据 `translationId`、旧版 `transl
 1. 在 [src/services](src/services) 的对应目录新增适配器，在 [makeApiFactory](src/services/providers.h) 中注册并更新 [服务层构建文件](src/services/CMakeLists.txt)。同一视图的服务 ID 必须唯一。密钥字段留空表示无需密钥，使用同一环境变量名的服务共享凭据。设置页和仪表盘根据目录生成选项。
 2. 新推理服务按声明的能力处理对应的 `Translation`、`Dictionary`、`Both` 或 `Glossary` 任务，在适配器内部将目标协议转换为统一结果。可以复用现有 HTTP 请求器，也可以实现自定义 `Requester`，在销毁时终止未完成的操作。
 3. 更换取词技术时遵守 [Capture](src/core/ports/capture.h) 的 `reading → finished`（文本）、`reading → imageReady`（图片）或 `cancelled` 信号约定。新增桌面平台时在 [src/desktop](src/desktop) 实现平台接口，在该目录的 CMake 分支中选取源文件，并添加预设和 Conan 配置。
-4. `make test` 运行启动、[会话](tests/core/test_session.cpp)、[日志](tests/core/test_logging.cpp)、[服务](tests/services/test_services.cpp)、[离线翻译](tests/services/test_offline.cpp)、[术语表](tests/services/test_glossary.cpp)、[推理计划与工具](tests/services/test_inference.cpp)、[Responses 协议](tests/services/test_responses.cpp)、[ChatGPT 授权和流式推理](tests/services/test_chatgpt.cpp)、[桌面](tests/desktop/test_desktop.cpp)、[界面组件逻辑](tests/ui/test_uimodels.cpp) 和 [界面](tests/ui/test_ui.cpp) 十二组检查。ChatGPT 测试使用临时签名密钥与真实本机回调，不使用个人账号。外部网络由 [FakeNetwork](tests/support/fakenetwork.h) 拦截。安装 Tesseract 和英文语言包后可测试合成截图识别。`UNDERLINED_PREVIEW=1 make test` 在原生构建目录输出仪表盘、设置、译文和词典预览。仪表盘预览使用合成数据，包含空状态、混合服务与小窗口布局。
+4. `make test` 运行启动、[会话](tests/core/test_session.cpp)、[术语匹配](tests/core/test_terminology.cpp)、[日志](tests/core/test_logging.cpp)、[服务](tests/services/test_services.cpp)、[离线翻译](tests/services/test_offline.cpp)、[术语表](tests/services/test_glossary.cpp)、[推理计划与工具](tests/services/test_inference.cpp)、[Responses 协议](tests/services/test_responses.cpp)、[ChatGPT 授权和流式推理](tests/services/test_chatgpt.cpp)、[桌面](tests/desktop/test_desktop.cpp)、[界面组件逻辑](tests/ui/test_uimodels.cpp) 和 [界面](tests/ui/test_ui.cpp) 十三组检查。ChatGPT 测试使用临时签名密钥与真实本机回调，不使用个人账号。外部网络由 [FakeNetwork](tests/support/fakenetwork.h) 拦截。安装 Tesseract 和英文语言包后可测试合成截图识别。`UNDERLINED_PREVIEW=1 make test` 在原生构建目录输出仪表盘、设置、译文和词典预览。仪表盘预览使用合成数据，包含空状态、混合服务与小窗口布局。
+
+[术语表性能基准](tests/core/bench_glossary.cpp) 仅链接核心层，按需构建，不参与常规测试。Linux Release 构建下可运行以下命令，参数为词条数，默认 10,000。首次建索引单独计时，其余各项预热一次后取九次中位数。重建计时不含 SQLite 读取和界面更新。
+
+```sh
+cmake --build build/linux-x64 --target bench_glossary
+build/linux-x64/tests/bench_glossary 10000
+build/linux-x64/tests/bench_glossary 50000
+```
 
 使用 Qt 6.6 及以上版本时，`test_ui` 另行加载 Android QML，通过模拟输入测试结果页与设置页的返回流程、横屏编辑和框选手势。原生选区菜单回归需要在 Android 上从其他应用的可选择文本控件长按触发，分别验证冷启动、热启动和返回。单独使用 `adb shell am start` 无法覆盖文本控件请求返回结果的场景。
 

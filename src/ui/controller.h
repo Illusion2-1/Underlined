@@ -20,6 +20,7 @@ class Controller final : public QObject
     QML_ELEMENT
     QML_UNCREATABLE("Created by main")
     Q_PROPERTY(QVariantMap glossary READ glossary NOTIFY glossaryChanged)
+    Q_PROPERTY(QVariantMap glossaryStatus READ glossaryStatus NOTIFY glossaryStatusChanged)
     Q_PROPERTY(QVariantMap preferences READ preferences NOTIFY settingsChanged)
     Q_PROPERTY(QStringList logLevels READ logLevels CONSTANT)
     Q_PROPERTY(QString logLevel READ logLevel NOTIFY logLevelChanged)
@@ -52,6 +53,7 @@ public:
     Q_INVOKABLE bool skipSetup();
     Q_INVOKABLE void importLink(const QString &link);
     QVariantMap glossary() const;
+    QVariantMap glossaryStatus() const;
     Q_INVOKABLE QVariantMap previewGlossary(const QUrl &file);
     Q_INVOKABLE void discardGlossaryImport() { pendingImport.reset(); }
     Q_INVOKABLE QUrl glossaryExportUrl() const;
@@ -108,6 +110,7 @@ signals:
     void setupRequested(QVariantList modes);
     void importRequested(QVariantMap options);
     void glossaryChanged();
+    void glossaryStatusChanged();
     void settingsChanged();
     void logLevelChanged();
     void offlineChanged();

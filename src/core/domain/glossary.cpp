@@ -1,6 +1,8 @@
 #include "glossary.h"
 #include <QSet>
 #include <algorithm>
+#include <functional>
+#include <utility>
 
 bool GlossaryTerm::validSource(const QString &source)
 {
@@ -9,9 +11,9 @@ bool GlossaryTerm::validSource(const QString &source)
 
 const GlossaryTerm *GlossarySnapshot::find(const QString &source) const
 {
-    const auto it = std::find_if(entries.cbegin(), entries.cend(),
+    const auto it = std::find_if(rows.cbegin(), rows.cend(),
                                  [&](const auto &entry) { return entry.source == source; });
-    return it == entries.cend() ? nullptr : &*it;
+    return it == rows.cend() ? nullptr : &*it;
 }
 
 namespace {
@@ -29,19 +31,61 @@ bool preferred(const GlossaryTerm &next, const GlossaryTerm &previous, const QSt
 }
 }
 
-QHash<QString, const GlossaryTerm *> GlossarySnapshot::formIndex() const
+void GlossarySnapshot::setEntries(QList<GlossaryTerm> entries)
 {
-    QHash<QString, const GlossaryTerm *> index;
-    index.reserve(entries.size() * 2);
-    for (const auto &entry : entries) {
+    rows = std::move(entries);
+    byForm.clear();
+    lengthsByInitial.clear();
+    byForm.reserve(rows.size() * 2);
+    for (qsizetype i = 0; i < rows.size(); ++i) {
+        const auto &entry = rows.at(i);
         const auto forms = TermMatch::forms(entry.source);
         for (const auto &form : forms) {
-            auto &winner = index[form];
-            if (!winner || preferred(entry, *winner, form))
-                winner = &entry;
+            const auto it = byForm.constFind(form);
+            if (it != byForm.cend()) {
+                if (preferred(entry, rows.at(it.value()), form))
+                    byForm.insert(form, i);
+                continue;
+            }
+            byForm.insert(form, i);
+            if (!form.isEmpty()) {
+                auto &lengths = lengthsByInitial[form.front()];
+                if (!lengths.contains(form.size()))
+                    lengths.append(form.size());
+            }
         }
     }
-    return index;
+    for (auto &lengths : lengthsByInitial)
+        std::sort(lengths.begin(), lengths.end(), std::greater<>());
+}
+
+const GlossaryTerm *GlossarySnapshot::effective(const QString &form) const
+{
+    const auto it = byForm.constFind(form);
+    return it == byForm.cend() ? nullptr : &rows.at(it.value());
+}
+
+// Visit whole forms longest first. A consumed span skips all overlapping starts.
+template<class Visitor>
+void GlossarySnapshot::scan(const QString &source, Visitor visit) const
+{
+    for (qsizetype at = 0; at < source.size(); ++at) {
+        const auto lengths = lengthsByInitial.constFind(source.at(at));
+        if (lengths == lengthsByInitial.cend())
+            continue;
+        for (const auto length : lengths.value()) {
+            if (length > source.size() - at)
+                continue;
+            // Borrow the input only for the hash probe. Results own the indexed key.
+            const auto it = byForm.constFind(QString::fromRawData(source.constData() + at, length));
+            if (it == byForm.cend() || !TermMatch::hasBoundaries(source, at, length))
+                continue;
+            if (visit(at, it.key(), it.value())) {
+                at += length - 1;
+                break;
+            }
+        }
+    }
 }
 
 Terminology GlossarySnapshot::lookup(const QString &source) const
@@ -49,25 +93,11 @@ Terminology GlossarySnapshot::lookup(const QString &source) const
     if (!active.id)
         return {};
     Terminology result{true, active.description};
-    const auto index = formIndex();
-    QMap<qsizetype, QString> found;
-    for (auto it = index.cbegin(); it != index.cend(); ++it) {
-        const auto &form = it.key();
-        for (auto at = TermMatch::find(source, form); at >= 0; at = TermMatch::find(source, form, at + 1)) {
-            auto &hit = found[at];
-            if (form.size() > hit.size())
-                hit = form;
-        }
-    }
-    qsizetype end = 0;
-    for (auto it = found.cbegin(); it != found.cend(); ++it) {
-        if (it.key() < end)
-            continue;
-        const auto &form = it.value();
-        const auto *entry = index.value(form);
-        result.matches.append({it.key(), form, entry->translation, entry->source});
-        end = it.key() + form.size();
-    }
+    scan(source, [&](qsizetype at, const QString &form, qsizetype row) {
+        const auto &entry = rows.at(row);
+        result.matches.append({at, form, entry.translation, entry.source});
+        return true;
+    });
     return result;
 }
 
@@ -86,21 +116,23 @@ QMap<QString, QString> GlossarySnapshot::references(const QString &source, const
         for (const auto &form : forms)
             words.insert(form);
     }
+    // Include nested terms in references even if a longer match won in the translation.
+    QList<int> priority(rows.size(), 3);
+    const auto mention = [&](const QString &text, int rank) {
+        scan(text, [&](qsizetype, const QString &, qsizetype row) {
+            priority[row] = std::min(priority.at(row), rank);
+            return false;
+        });
+    };
+    mention(source, 0);
+    mention(summary, 1);
+
     QList<const GlossaryTerm *> ranked[3];
-    const auto index = formIndex();
-    for (const auto &term : entries) {
-        if (term.translation.isEmpty() || term.source == source || index.value(term.source) != &term)
+    for (qsizetype i = 0; i < rows.size(); ++i) {
+        const auto &term = rows.at(i);
+        if (term.translation.isEmpty() || term.source == source || effective(term.source) != &term)
             continue;
-        const auto forms = TermMatch::forms(term.source);
-        int rank = 3;
-        for (const auto &form : forms) {
-            if (index.value(form) != &term)
-                continue;
-            if (TermMatch::find(source, form) >= 0)
-                rank = 0;
-            else if (TermMatch::find(summary, form) >= 0)
-                rank = std::min(rank, 1);
-        }
+        int rank = priority.at(i);
         // Older summaries may mention a name only in the target language.
         if (rank == 3 && term.translation.size() >= 2 && TermMatch::find(summary, term.translation) >= 0)
             rank = 1;

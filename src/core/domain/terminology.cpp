@@ -62,17 +62,20 @@ QString regularForm(const QString &word)
 }
 }
 
+bool TermMatch::hasBoundaries(const QString &text, qsizetype at, qsizetype length)
+{
+    const auto end = at + length;
+    return !(at && word(text[at]) && word(text[at - 1]))
+        && !(end < text.size() && word(text[end - 1]) && word(text[end]));
+}
+
 qsizetype TermMatch::find(const QString &text, const QString &term, qsizetype from)
 {
     if (term.isEmpty())
         return -1;
-    for (auto at = text.indexOf(term, from); at >= 0; at = text.indexOf(term, at + 1)) {
-        const auto end = at + term.size();
-        if ((at && word(term.front()) && word(text[at - 1]))
-            || (end < text.size() && word(term.back()) && word(text[end])))
-            continue;
-        return at;
-    }
+    for (auto at = text.indexOf(term, from); at >= 0; at = text.indexOf(term, at + 1))
+        if (hasBoundaries(text, at, term.size()))
+            return at;
     return -1;
 }
 

@@ -1164,6 +1164,47 @@ private slots:
         QVERIFY(!pending || pending->aborted);
     }
 
+    void glossaryStatusKeepsFilteredRows()
+    {
+        FakeFactory factory;
+        factory.features = ApiFactory::defaultInference;
+        FakeCapture capture;
+        ScreenCapture screen;
+        TestShortcuts keys;
+        SqliteGlossary repository;
+        GlossaryService glossary(factory, repository);
+        Session session(capture, factory, &glossary);
+        Controller controller(session, glossary, screen, keys, {});
+        QVERIFY(controller.saveGlossary(0, "Book", {}, 1, {}));
+        QQmlApplicationEngine engine;
+        engine.setInitialProperties({{"controller", QVariant::fromValue(&controller)}});
+        engine.loadFromModule("Underlined", "GlossaryPanel");
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *panel = engine.rootObjects().first();
+        glossary.record("two boats", {{"boats", "ships"}});
+        QVERIFY(panel->property("hasCandidates").toBool());
+        QSignalSpy snapshots(&controller, &Controller::glossaryChanged);
+        QSignalSpy filtered(panel, SIGNAL(filteredChanged()));
+        QVERIFY(filtered.isValid());
+        const auto status = [panel] { return panel->property("status").toMap(); };
+        QTRY_COMPARE(factory.calls.size(), 1);
+        QCOMPARE(status()["resolving"].toInt(), glossary.snapshot().find("boats")->id);
+        emit factory.current->finished(tl::make_unexpected(QString("unavailable")));
+        QVERIFY(status()["failed"].toBool());
+        QCOMPARE(status()["error"].toString(), "unavailable");
+        controller.retryGlossary();
+        QTRY_COMPARE(factory.calls.size(), 2);
+        QVERIFY(!status()["failed"].toBool());
+        QCOMPARE(snapshots.count(), 0);
+        QCOMPARE(filtered.count(), 0);
+        emit factory.current->finished(LookupOutput{"船"});
+        QCOMPARE(snapshots.count(), 1);
+        QCOMPARE(filtered.count(), 1);
+        QCOMPARE(status()["resolving"].toInt(), 0);
+        QVERIFY(!panel->property("hasCandidates").toBool());
+        QCOMPARE(glossary.lookup("boat").matches.first().translation, "船");
+    }
+
     void glossaries()
     {
         ScreenCapture screen;
@@ -1309,7 +1350,7 @@ private slots:
         item("glossaryName")->setProperty("text", "Shared");
         click("saveGlossary");
         QTRY_COMPARE(glossary.snapshot().active.name, "Shared");
-        QCOMPARE(glossary.snapshot().entries.size(), 4);
+        QCOMPARE(glossary.snapshot().entries().size(), 4);
         QVERIFY(glossary.snapshot().active.reasoningEfforts.isEmpty());
         QVERIFY(glossary.snapshot().find("Novas")->translation.isEmpty());
         QCOMPARE(glossary.lookup("Novas").matches.first().rendering(), "新星号");
