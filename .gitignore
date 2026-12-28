@@ -1,4 +1,5 @@
 /build/
+/.signing/
 /cmake-build-*/
 /CMakeUserPresets.json
 /.qtcreator/

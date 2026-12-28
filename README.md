@@ -257,7 +257,19 @@ adb install -r build/android-arm64/android-build/Underlined.apk
 # 使用模拟器时换成 build/android-x64/android-build/Underlined.apk
 ```
 
-两个命令默认生成可安装的 Debug APK，发布前需要另行构建并签名。Make 仅在构建命令内加载 `~/develop/qt-cross/env.sh`。也可以先手动加载环境，再执行 `cmake --preset android-arm64` 和 `cmake --build --preset android-arm64`。预设默认读取 `~/develop/qt-cross/toolchains/<预设名>.cmake`，可用 `-DCMAKE_TOOLCHAIN_FILE=...` 覆盖。模拟器如出现圆角控件绘制异常，可尝试用 `emulator -avd <名称> -gpu swangle` 启动。
+两个命令默认生成可安装的 Debug APK。Make 仅在构建命令内加载 `~/develop/qt-cross/env.sh`。也可以先手动加载环境，再执行 `cmake --preset android-arm64` 和 `cmake --build --preset android-arm64`。预设默认读取 `~/develop/qt-cross/toolchains/<预设名>.cmake`，可用 `-DCMAKE_TOOLCHAIN_FILE=...` 覆盖。模拟器如出现圆角控件绘制异常，可尝试用 `emulator -avd <名称> -gpu swangle` 启动。
+
+#### 发布 Android APK
+
+后续版本沿用首次发布的密钥对（别名 `underlined-release`）。仅在命令行传入密钥库和口令文件的路径，不要读取、打印或提交其内容。请分别安全备份这两个文件，清理 Git 忽略文件时保留 `.signing/`。
+
+```sh
+make android-release KEYSTORE=.signing/underlined-release.p12 \
+    KS_PASS_FILE="$HOME/.config/underlined/android-release.pass" \
+    CMAKE_ARGS="-DUNDERLINED_SETUP_PRESETS=$PWD/examples/oem-presets.json"
+```
+
+将示例清单换成本次发布的 JSON。省略 `CMAKE_ARGS` 时使用项目默认清单。发布命令在独立目录构建 arm64-v8a Release APK，使用 `apksigner` 签名并验证，核对首次发布的证书指纹和 APK 对齐后，将 APK 和 SHA-256 校验文件写入 `build/releases/`。密钥缺失或证书不匹配时会停止，不会生成新密钥。
 
 ### 构建桌面端
 
