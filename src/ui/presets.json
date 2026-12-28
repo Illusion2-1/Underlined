@@ -1,0 +1,27 @@
+[
+    {
+        "translationId": "openai-responses",
+        "dictionaryId": "openai-responses",
+        "model": "gpt-4.1-mini",
+        "language": "ZH-HANS"
+    },
+    {
+        "translationId": "chatgpt",
+        "dictionaryId": "chatgpt",
+        "language": "ZH-HANS"
+    },
+    {
+        "translationId": "deepl-free",
+        "dictionaryId": "free-dictionary",
+        "language": "ZH-HANS"
+    },
+    {
+        "translationId": "deepl-pro",
+        "dictionaryId": "free-dictionary",
+        "language": "ZH-HANS"
+    },
+    {
+        "translationId": "bergamot",
+        "offlineModel": "en_zh-Hans"
+    }
+]

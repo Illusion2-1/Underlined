@@ -1,5 +1,6 @@
 set(views
     qml/Preferences.qml
+    qml/Setup.qml
     qml/ChatGptPanel.qml
     qml/OfflinePanel.qml
     qml/SystemSettings.qml
@@ -30,11 +31,13 @@ qt_add_qml_module(underlined_ui STATIC
         translationtext.h translationtext.cpp
         textreveal.h textreveal.cpp
         settings.h settings.cpp
+        presets.h presets.cpp
         credentials.h credentials.cpp
         usagetracker.h usagetracker.cpp
         uimodels.h uimodels.cpp
         languages.h languages.cpp
 )
+include("${PROJECT_SOURCE_DIR}/cmake/SetupPresets.cmake")
 qt_add_resources(underlined_ui languages
     PREFIX "/"
     FILES i18n/languages.json i18n/zh-CN.json i18n/en.json

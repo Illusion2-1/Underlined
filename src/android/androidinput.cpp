@@ -26,6 +26,13 @@ void receivedInput(JNIEnv *, jclass, jstring text, jint token, jstring preview, 
     });
 }
 
+void receivedLink(JNIEnv *, jclass, jstring link)
+{
+    deliver([value = QJniObject(link).toString()](AndroidInput *input) {
+        emit input->importLink(value);
+    });
+}
+
 void inputFailed(JNIEnv *, jclass, jboolean camera)
 {
     deliver([camera](AndroidInput *input) {
@@ -34,7 +41,7 @@ void inputFailed(JNIEnv *, jclass, jboolean camera)
 }
 }
 
-void AndroidInput::attach()
+bool AndroidInput::attach()
 {
     setParent(qApp);
     const auto complete = +[](JNIEnv *, jclass, jlong id, jstring text, jbyteArray jpeg) {
@@ -55,12 +62,13 @@ void AndroidInput::attach()
     };
     if (!QJniEnvironment().registerNativeMethods("io/underlined/app/MainActivity", {
             {"receivedInput", "(Ljava/lang/String;ILjava/lang/String;Z)V", reinterpret_cast<void *>(receivedInput)},
+            {"receivedLink", "(Ljava/lang/String;)V", reinterpret_cast<void *>(receivedLink)},
             {"inputFailed", "(Z)V", reinterpret_cast<void *>(inputFailed)},
             {"complete", "(JLjava/lang/String;[B)V", reinterpret_cast<void *>(complete)}})) {
         emit problem(qtTrId("error.reader"));
-        return;
+        return false;
     }
-    Android::context().callMethod<void>("attach");
+    return Android::context().callMethod<jboolean>("attach");
 }
 
 void AndroidInput::pick(bool camera)

@@ -31,12 +31,14 @@ public final class MainActivity extends QtActivity {
     private static final int PICK = 6011, CAMERA = 6012;
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private Runnable pending;
+    private volatile boolean launchingLink;
     private boolean attached;
     private File photo;
     private Bitmap bitmap;
     private int generation;
 
     private static native void receivedInput(String text, int token, String preview, boolean external);
+    private static native void receivedLink(String link);
     private static native void inputFailed(boolean camera);
     private static native void complete(long id, String text, byte[] jpeg);
 
@@ -45,7 +47,7 @@ public final class MainActivity extends QtActivity {
         Intent launch = getIntent();
         setIntent(new Intent(Intent.ACTION_MAIN));
         if (state == null && (launch.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0)
-            pending = () -> receive(launch);
+            queue(launch);
         if (state != null && state.getString("photo") != null)
             photo = new File(getCacheDir(), "camera/" + state.getString("photo"));
         super.onCreate(state);
@@ -63,20 +65,31 @@ public final class MainActivity extends QtActivity {
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(new Intent(Intent.ACTION_MAIN));
         if (attached) receive(intent);
-        else pending = () -> receive(intent);
+        else queue(intent);
+    }
+
+    private void queue(Intent intent) {
+        launchingLink = Intent.ACTION_VIEW.equals(intent.getAction());
+        pending = () -> receive(intent);
     }
 
     // Cold starts can receive an intent before the native library and QML are ready.
-    public void attach() {
+    public boolean attach() {
         runOnUiThread(() -> {
             attached = true;
             if (pending != null) pending.run();
             pending = null;
         });
+        return launchingLink;
     }
 
     private void receive(Intent intent) {
         String action = intent.getAction();
+        if (Intent.ACTION_VIEW.equals(action)) {
+            String link = intent.getDataString();
+            receivedLink(link != null && link.length() <= 8192 ? link : "");
+            return;
+        }
         boolean selection = Intent.ACTION_PROCESS_TEXT.equals(action);
         if (!selection && !Intent.ACTION_SEND.equals(action)) return;
         try {

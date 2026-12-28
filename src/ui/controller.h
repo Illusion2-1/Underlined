@@ -48,6 +48,9 @@ public:
     bool keyringBusy() const { return credentials.busy(); }
     Q_INVOKABLE void refreshQuota();
     QVariantMap preferences() const;
+    void startSetup();
+    Q_INVOKABLE bool skipSetup();
+    Q_INVOKABLE void importLink(const QString &link);
     QVariantMap glossary() const;
     Q_INVOKABLE QVariantMap previewGlossary(const QUrl &file);
     Q_INVOKABLE void discardGlossaryImport() { pendingImport.reset(); }
@@ -102,6 +105,8 @@ public:
     Q_INVOKABLE void dismiss() { session.dismiss(); }
     Q_INVOKABLE void copy(const QString &text);
 signals:
+    void setupRequested(QVariantList modes);
+    void importRequested(QVariantMap options);
     void glossaryChanged();
     void settingsChanged();
     void logLevelChanged();

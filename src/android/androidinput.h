@@ -8,7 +8,7 @@ class AndroidInput final : public Capture
 {
     Q_OBJECT
 public:
-    void attach();
+    bool attach(); // True when a pending import takes precedence over first-run setup.
     void start(quint64 id, CaptureMode mode, const QString &languages) override;
     void cancel() override { active = 0; }
 
@@ -19,6 +19,7 @@ public:
     Q_INVOKABLE void crop(int token, QRectF area, bool direct);
 
 signals:
+    void importLink(QString link);
     void requested(CaptureMode mode);
     void received(QString text, int token, QString preview, bool external);
     void problem(QString message);

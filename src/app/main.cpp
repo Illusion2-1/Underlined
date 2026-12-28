@@ -14,6 +14,7 @@
 #ifdef Q_OS_ANDROID
 #include "android/androidinput.h"
 #else
+#include "desktop/importlinks.h"
 namespace {
 int readRange(int &argc, char **argv)
 {
@@ -45,6 +46,18 @@ int main(int argc, char *argv[])
     const bool smokeTest = app.arguments().contains("--smoke-test");
     if (smokeTest)
         QStandardPaths::setTestModeEnabled(true);
+#ifndef Q_OS_ANDROID
+    ImportLinks links;
+    QString link;
+    for (const auto &argument : app.arguments())
+        if (argument.startsWith("underlined:", Qt::CaseInsensitive))
+            link = argument;
+    if (!smokeTest && links.forwardOrListen(link))
+        return 0;
+    // FileOpen may arrive while the QML engine is starting.
+    const auto pending = QObject::connect(&links, &ImportLinks::received, &app,
+                                          [&](const QString &url) { link = url; });
+#endif
     {
         AppSettings store;
         const auto level = store.logLevel();
@@ -76,6 +89,7 @@ int main(int argc, char *argv[])
 #ifdef Q_OS_ANDROID
     Controller controller(session, glossary, factory.catalog(), CredentialStore::system());
     QObject::connect(&capture, &AndroidInput::requested, &controller, &Controller::begin);
+    QObject::connect(&capture, &AndroidInput::importLink, &controller, &Controller::importLink);
 #else
     auto *keys = Shortcuts::create(&app);
     Controller controller(session, glossary, capture, *keys, factory.catalog(),
@@ -99,8 +113,15 @@ int main(int argc, char *argv[])
         return 1;
     }
 #ifdef Q_OS_ANDROID
-    capture.attach();
+    if (!capture.attach())
+        controller.startSetup();
 #else
+    QObject::disconnect(pending);
+    QObject::connect(&links, &ImportLinks::received, &controller, &Controller::importLink);
+    if (!link.isEmpty())
+        controller.importLink(link);
+    else
+        controller.startSetup();
     if (smokeTest) {
         QTimer::singleShot(150, &app, [&] {
             const auto *window = qobject_cast<QWindow *>(engine.rootObjects().first());

@@ -8,6 +8,7 @@
 #include "services/providers.h"
 #include "services/inference/chatgpt/profiles.h"
 #include "ui/controller.h"
+#include "ui/presets.h"
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -105,6 +106,191 @@ private slots:
         saved.sync();
         QVERIFY(!AppSettings().contains("baseUrls/deepl-free"));
         QVERIFY(previous.contains("baseUrls/deepl-free"));
+    }
+
+    void presetValidation()
+    {
+        FakeNetwork network;
+        auto factory = makeApiFactory(network);
+        Languages languages;
+        const auto parse = [&](const QString &url) {
+            return Presets::fromLink(url, factory.catalog(), languages);
+        };
+        const QString prefix = "underlined://import?translationId=";
+        const auto fields = parse(prefix + "deepl-free&dictionaryId=openai-responses&model=custom%2Bmini"
+            "&baseUrl=https%3A%2F%2Fgateway.example%2Fv2&dictionaryBaseUrl=http://localhost:8080/v1"
+            "&ocr=eng%2Bchi_sim&language=KO&uiLanguage=en&closeOnClickOutside=false");
+        QCOMPARE(fields["model"].toString(), "custom+mini");
+        QCOMPARE(fields["ocr"].toString(), "eng+chi_sim");
+        QCOMPARE(fields["closeOnClickOutside"].typeId(), QMetaType::Bool);
+        const auto urls = fields["baseUrls"].toMap();
+        QCOMPARE(urls["deepl-free"].toString(), "https://gateway.example/v2");
+        QCOMPARE(urls["openai-responses"].toString(), "http://localhost:8080/v1");
+        QVERIFY(!fields.contains("keys"));
+        QVERIFY(!fields.contains("baseUrl"));
+        QVERIFY(!parse(prefix + "bergamot&offlineModel=zh-Hans_en").isEmpty());
+        QVERIFY(!parse(prefix + "chatgpt&dictionaryId=chatgpt&reasoningEffort=high").isEmpty());
+        for (const QString &link : QStringList{"https://import?translationId=chatgpt",
+                 "underlined://import/path?translationId=chatgpt", "underlined://user@import?translationId=chatgpt",
+                 "underlined://import:123?translationId=chatgpt", "underlined://import?model=test",
+                 "underlined://other?translationId=chatgpt", prefix + "chatgpt#fragment",
+                 prefix + "free-dictionary", prefix + "chatgpt&translationId=bergamot",
+                 prefix + "bergamot&offlineModel=bad", prefix + "bergamot&dictionaryId=chatgpt",
+                 prefix + "deepl-free&dictionaryId=deepl-pro", prefix + "chatgpt&baseUrl=https://example.org",
+                 prefix + "deepl-free&reasoningEffort=low", prefix + "chatgpt&reasoningEffort=bad",
+                 prefix + "deepl-pro&baseUrl=http://example.org", prefix + "deepl-free&baseUrl=https://user@host",
+                 prefix + "deepl-free&baseUrl=https://host%3Fkey=bad", prefix + "deepl-free&dictionaryBaseUrl=https://other",
+                 prefix + "openai-responses&dictionaryId=openai-responses&baseUrl=https://one&dictionaryBaseUrl=https://two",
+                 prefix + "openai-responses&model=invalid%0Aname", prefix + "openai-responses&language=xx",
+                 prefix + "openai-responses&sourceTolerance=bad", prefix + "openai-responses&loopConfirm=yes",
+                 prefix + "openai-responses&glossaryStrategy=bad", prefix + "chatgpt&uiLanguage=xx",
+                 prefix + "chatgpt&ocr=xx", prefix + "chatgpt&remember=true", prefix + "chatgpt&removeKeys=x",
+                 prefix + "openai-responses&keys=secret", prefix + "openai-responses&OPENAI_API_KEY=secret",
+                 prefix + "openai-responses&key=secret", prefix + QString(8192, 'a')})
+            QVERIFY2(parse(link).isEmpty(), qPrintable(link.left(150)));
+    }
+
+    void setupAndImport_data()
+    {
+        QTest::addColumn<bool>("mobile");
+        QTest::newRow("desktop") << false;
+#if QT_VERSION >= QT_VERSION_CHECK(6, 6, 0)
+        QTest::newRow("mobile") << true;
+#endif
+    }
+
+    void setupAndImport()
+    {
+        QFETCH(bool, mobile);
+        ScreenCapture screen;
+        FakeNetwork network;
+        auto factory = makeApiFactory(network);
+        SqliteGlossary repository;
+        GlossaryService glossary(factory, repository);
+        Session session(screen, factory, &glossary);
+        TestShortcuts keys;
+        auto vault = std::make_shared<TestVault>();
+        Controller controller(session, glossary, screen, keys, factory.catalog(), vault);
+        QTRY_VERIFY(!controller.keyringBusy());
+        MobileInput input;
+        QQmlApplicationEngine engine;
+        QVariantMap props{{"controller", QVariant::fromValue(&controller)}};
+        if (mobile) {
+            props.insert("mobile", QVariant::fromValue(&input));
+            props.insert("width", 320);
+            props.insert("height", 568);
+        }
+        engine.setInitialProperties(props);
+        engine.load(QUrl(mobile ? "qrc:/qt/qml/Underlined/Mobile.qml" : "qrc:/qt/qml/Underlined/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *root = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(root && QTest::qWaitForWindowExposed(root));
+        auto *setup = root->findChild<QObject *>("setup");
+        QVERIFY(setup);
+        const auto item = [&](const QString &name) { return findItem(root->contentItem(), name); };
+        const auto field = [&](const QString &name) { return findItem(item("setupEditor"), name); };
+        const auto preview = [&](const QString &name) {
+            if (qEnvironmentVariableIsSet("UNDERLINED_PREVIEW")) {
+                QTest::qWait(120);
+                root->grabWindow().save(name + (mobile ? "-mobile.png" : ".png"));
+            }
+        };
+        QSignalSpy requested(&controller, &Controller::setupRequested);
+        controller.startSetup();
+        QFile bundle(":/presets.json");
+        QVERIFY(bundle.open(QIODevice::ReadOnly));
+        const auto modes = QJsonDocument::fromJson(bundle.readAll()).array();
+        if (!modes.isEmpty()) {
+            QCOMPARE(requested.size(), 1);
+            QCOMPARE(requested[0][0].toList().size(), modes.size());
+            QTRY_VERIFY(setup->property("visible").toBool());
+            preview("setup");
+            QVERIFY(item("setupMode-0"));
+            QVERIFY(QMetaObject::invokeMethod(item("setupMode-0"), "clicked"));
+            QTRY_VERIFY(item("setupEditor"));
+            QVERIFY(field("provider"));
+            QCOMPARE(field("provider")->property("currentValue").toString(), modes[0]["translationId"].toString());
+            preview("setup-details");
+            QVERIFY(QMetaObject::invokeMethod(item("setupBack"), "clicked"));
+            QVERIFY(!AppSettings().contains("translationId"));
+            QVERIFY(QMetaObject::invokeMethod(item("setupBack"), "clicked"));
+            QVERIFY(AppSettings().value("setupSkipped").toBool());
+        }
+        requested.clear();
+        controller.startSetup();
+        QCOMPARE(requested.size(), 0);
+        QVERIFY(!setup->property("visible").toBool());
+
+        controller.importLink("underlined://import?translationId=chatgpt&key=secret");
+        QTRY_VERIFY(setup->property("visible").toBool());
+        QVERIFY(!setup->property("problem").toString().isEmpty());
+        QVERIFY(QMetaObject::invokeMethod(item("setupBack"), "clicked"));
+        const QString url = "underlined://import?translationId=openai-responses&dictionaryId=free-dictionary"
+            "&model=custom-model&baseUrl=https%3A%2F%2Fgateway.example%2Fv1&language=JA&ocr=jpn"
+            "&glossaryStrategy=reader&reasoningEffort=low&sequentialThinking=true&loopConfirm=true"
+            "&sourceTolerance=strict&uiLanguage=en&closeOnClickOutside=true";
+        controller.importLink(url);
+        QTRY_VERIFY(item("setupEditor"));
+        QVERIFY(field("modelName-OPENAI_API_KEY"));
+        QCOMPARE(field("modelName-OPENAI_API_KEY")->property("text").toString(), "custom-model");
+        QCOMPARE(field("reasoningEffort")->property("currentValue").toString(), "low");
+        QCOMPARE(field("language")->property("currentValue").toString(), "JA");
+        QCOMPARE(field("baseUrl-openai-responses")->property("text").toString(), "https://gateway.example/v1");
+        QVERIFY(field("OPENAI_API_KEY")->property("text").toString().isEmpty());
+        QVERIFY(field("trust-openai-responses")->isVisible());
+        preview("setup-import");
+        field("OPENAI_API_KEY")->setProperty("text", "discarded");
+        QVERIFY(QMetaObject::invokeMethod(item("setupBack"), "clicked"));
+        QVERIFY(!AppSettings().contains("translationId"));
+        QCOMPARE(vault->writes, 0);
+        QCOMPARE(controller.preferences()["language"].toString(), "ZH-HANS");
+
+        controller.importLink(url);
+        const auto save = [&] { return QMetaObject::invokeMethod(mobile ? item("setupSave") : field("save"), "clicked"); };
+        QVERIFY(field("OPENAI_API_KEY")->property("text").toString().isEmpty());
+        QVERIFY(save());
+        QVERIFY(!AppSettings().contains("translationId"));
+        field("trust-openai-responses")->setProperty("checked", true);
+        QVERIFY(save());
+        QVERIFY(!AppSettings().contains("translationId"));
+        field("OPENAI_API_KEY")->setProperty("text", "entered-secret");
+        field("modelName-OPENAI_API_KEY")->setProperty("text", "edited-model");
+        field("baseUrl-openai-responses")->setProperty("text", "https://changed.example/v1");
+        QVERIFY(!field("trust-openai-responses")->property("checked").toBool());
+        QVERIFY(save());
+        QCOMPARE(vault->writes, 0);
+        field("trust-openai-responses")->setProperty("checked", true);
+        vault->locked = true;
+        QVERIFY(save());
+        QTRY_VERIFY(!controller.keyringBusy());
+        QVERIFY(!AppSettings().contains("translationId"));
+        QCOMPARE(field("OPENAI_API_KEY")->property("text").toString(), "entered-secret");
+        vault->locked = false;
+        QVERIFY(save());
+        QTRY_VERIFY(!setup->property("visible").toBool());
+        QVERIFY(vault->data->contains("entered-secret"));
+        AppSettings store;
+        QCOMPARE(store.value("translationId").toString(), "openai-responses");
+        QCOMPARE(store.value("dictionaryId").toString(), "free-dictionary");
+        QCOMPARE(store.value("language").toString(), "JA");
+        QCOMPARE(store.value("ocr").toString(), "jpn");
+        QCOMPARE(store.value("uiLanguage").toString(), "en");
+        QCOMPARE(store.value("model").toString(), "edited-model");
+        QCOMPARE(store.value("baseUrls/openai-responses").toString(), "https://changed.example/v1");
+        QCOMPARE(store.value("reasoningEffort/openai-responses").toString(), "low");
+        QCOMPARE(store.value("glossaryStrategy").toString(), "reader");
+        QCOMPARE(store.value("sourceTolerance").toString(), "strict");
+        QVERIFY(store.value("sequentialThinking").toBool());
+        QVERIFY(store.value("loopConfirm").toBool());
+        QVERIFY(store.value("closeOnClickOutside").toBool());
+        for (const auto &key : store.allKeys())
+            QVERIFY(!store.value(key).toString().contains("secret"));
+        store.remove("setupSkipped");
+        controller.startSetup();
+        QCOMPARE(requested.size(), 0);
+        controller.apply({{"language", "KO"}, {"model", "later-edit"}});
+        QCOMPARE(store.value("language").toString(), "KO");
+        QCOMPARE(store.value("model").toString(), "later-edit");
     }
 
     void providerSettingsAndGlossary()
@@ -804,6 +990,18 @@ private slots:
         QCOMPARE(store.value("reasoningEffort/openai-responses").toString(), "high");
         QCOMPARE(vault->reads, 0);
         QVERIFY(item("dashboard")->property("ready").toBool());
+        const QString link = "underlined://import?translationId=chatgpt&dictionaryId=chatgpt&chatgptModel=one";
+        controller.importLink(link);
+        auto *editor = item("setupEditor");
+        QVERIFY(editor);
+        QCOMPARE(findItem(editor, "chatGptModels")->property("currentValue").toString(), "one");
+        QCOMPARE(controller.chatgpt()["model"].toString(), "two");
+        QVERIFY(QMetaObject::invokeMethod(item("setupBack"), "clicked"));
+        QCOMPARE(controller.chatgpt()["model"].toString(), "two");
+        controller.importLink(link);
+        QVERIFY(QMetaObject::invokeMethod(findItem(item("setupEditor"), "save"), "clicked"));
+        QCOMPARE(controller.chatgpt()["model"].toString(), "one");
+        QCOMPARE(store.value("model").toString(), "api-model");
         controller.signOutChatGpt();
         QVERIFY(!item("dashboard")->property("ready").toBool());
         QVERIFY(!save->isEnabled());

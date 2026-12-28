@@ -70,7 +70,9 @@ ApplicationWindow {
     }
     function back() {
         InputMethod.hide()
-        if (sheet.visible) {
+        if (setupFlow.visible) {
+            setupFlow.back()
+        } else if (sheet.visible) {
             sheet.close()
         } else if (settings) {
             if (controller.keyringBusy)
@@ -86,7 +88,7 @@ ApplicationWindow {
         }
     }
     onClosing: event => {
-        if (sheet.visible || settings || showing || token || external || pending) {
+        if (setupFlow.visible || sheet.visible || settings || showing || token || external || pending) {
             event.accepted = false
             root.back()
         }
@@ -246,21 +248,6 @@ ApplicationWindow {
             clip: true
             boundsBehavior: Flickable.StopAtBounds
             ScrollBar.vertical: ScrollBar {}
-            function revealField() {
-                const field = root.activeFocusItem
-                if (!visible || !field || !field.activeFocus || !field.hasOwnProperty("cursorPosition"))
-                    return
-                const y = field.mapToItem(contentItem, 0, 0).y
-                if (y < contentY + 8)
-                    contentY = Math.max(0, y - 8)
-                else if (y + field.height + 8 > contentY + height)
-                    contentY = Math.min(contentHeight - height, y + field.height + 8 - height)
-            }
-            onHeightChanged: Qt.callLater(revealField)
-            Connections {
-                target: root
-                function onActiveFocusItemChanged() { Qt.callLater(preferencesScroll.revealField) }
-            }
             // A cancelled edit destroys all drafts, including unsaved keys. Keep the session underneath.
             Loader {
                 id: settingsLoader
@@ -268,22 +255,11 @@ ApplicationWindow {
                 active: root.settings
                 sourceComponent: Preferences {
                     mobile: true
+                    mobileScroll: preferencesScroll
                     controller: root.controller
                     onSaved: root.settings = false
-                    choicePopup: MobileSheet {
-                        required property var field
-                        parent: root.contentItem
-                        title: field.heading
-                        options: field.model
-                        current: field.currentValue || ""
-                        onAboutToShow: InputMethod.hide()
-                        onChosen: id => {
-                            if (id !== current) {
-                                field.currentIndex = field.indexOfValue(id)
-                                field.activated(field.currentIndex)
-                            }
-                        }
-                    }
+                    choicePopup: selectOption
+                    onImportLink: setupFlow.pasteLink()
                 }
             }
         }
@@ -496,6 +472,33 @@ ApplicationWindow {
             external: root.external
             onEdit: root.dismiss()
             onDone: root.clearInput()
+        }
+    }
+
+    Setup {
+        id: setupFlow
+        parent: root.contentItem
+        onHideKeyboard: InputMethod.hide()
+        controller: root.controller
+        mobile: true
+        choicePopup: selectOption
+        unsaved: !!root.preferences?.dirty
+    }
+    Component {
+        id: selectOption
+        MobileSheet {
+            required property var field
+            parent: root.contentItem
+            title: field.heading
+            options: field.model
+            current: field.currentValue || ""
+            onAboutToShow: InputMethod.hide()
+            onChosen: id => {
+                if (id !== current) {
+                    field.currentIndex = field.indexOfValue(id)
+                    field.activated(field.currentIndex)
+                }
+            }
         }
     }
 

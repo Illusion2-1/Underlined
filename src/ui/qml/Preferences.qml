@@ -9,9 +9,37 @@ ColumnLayout {
     property Component shortcutPanel
     property Component choicePopup
     property bool mobile: false
+    property Flickable mobileScroll
+    property var preset: null
     property bool dirty: false
     readonly property bool canSave: save.enabled
     function saveChanges() { if (canSave) save.commit() }
+    function reveal(field: Item) {
+        const viewport = mobile ? mobileScroll : scroll
+        if (!field?.visible || !viewport?.visible)
+            return
+        const y = field.mapToItem(viewport.contentItem, 0, 0).y
+        // Leave room for the validation message as the layout resizes.
+        const margin = error ? Math.min(80, viewport.height / 4) : 8
+        if (y < viewport.contentY + 8)
+            viewport.contentY = Math.max(0, y - 8)
+        else if (y + field.height + margin > viewport.contentY + viewport.height)
+            viewport.contentY = Math.max(0, Math.min(viewport.contentHeight, y + field.height + margin) - viewport.height)
+    }
+    function issue(message: string, field: Item) {
+        if (error)
+            return
+        error = message
+        Qt.callLater(reveal, field)
+    }
+    Connections {
+        target: page.mobileScroll
+        function onHeightChanged() {
+            const field = page.Window.window?.activeFocusItem
+            if (field?.hasOwnProperty("cursorPosition"))
+                Qt.callLater(page.reveal, field)
+        }
+    }
     function preselect(service: string, pair: string) {
         if (service) {
             provider.draft = service
@@ -25,12 +53,20 @@ ColumnLayout {
         }
     }
     signal saved()
+    signal importLink()
     signal collect(var options)
     enum Section { General, Shortcuts, System }
     property int section: Preferences.General
     readonly property bool general: section === Preferences.General
     property string error: ""
-    readonly property var config: controller.preferences
+    readonly property var config: {
+        const saved = controller.preferences
+        if (!preset)
+            return saved
+        return Object.assign({}, saved, preset, {
+            baseUrls: Object.assign({}, saved.baseUrls, preset.baseUrls || {})
+        })
+    }
     readonly property var translator: config.translators[provider.currentIndex]
     readonly property bool offline: translator?.offline === true
     readonly property var lexicon: offline ? null : config.dictionaries[dictionary.currentIndex]
@@ -39,6 +75,7 @@ ColumnLayout {
     readonly property bool usesKeys: !!translator?.key || !!lexicon?.key
     readonly property bool usesChatGpt: !!translator?.chatgpt || !!lexicon?.chatgpt
     onUsesChatGptChanged: if (usesChatGpt) controller.prepareChatGpt()
+    Component.onCompleted: if (preset && usesKeys) controller.prepareOnline()
     property string modelName: config.model
     onTranslatorChanged: error = ""
     onLexiconChanged: error = ""
@@ -49,6 +86,8 @@ ColumnLayout {
         function onSaveFinished(message) {
             page.error = message
             if (!message) {
+                if (page.preset && page.usesChatGpt && chatPanel.selectedModel)
+                    page.controller.chooseChatGptModel(chatPanel.selectedModel)
                 provider.draft = ""
                 dictionary.draft = ""
                 page.modelName = page.config.model
@@ -74,6 +113,7 @@ ColumnLayout {
         // Service fields contain case-sensitive identifiers, URLs or keys.
         inputMethodHints: Qt.ImhNoAutoUppercase | Qt.ImhNoPredictiveText
         onTextEdited: { page.error = ""; page.dirty = true }
+        onActiveFocusChanged: if (activeFocus && page.mobile) Qt.callLater(page.reveal, this)
         background: Rectangle {
             radius: 9; color: "#f9fafe"; border.color: parent.activeFocus ? "#5149dd" : "#dfe4ef"
         }
@@ -126,7 +166,8 @@ ColumnLayout {
             objectName: reasoning.visible ? "reasoningEffort" : ""
             property string draft: ""
             model: page.config.effortLevels
-            selectedId: draft || page.translator?.reasoningEffort || "default"
+            selectedId: draft || (page.preset?.translationId === page.translator?.id && page.preset?.reasoningEffort)
+                        || page.translator?.reasoningEffort || "default"
             onActivated: draft = currentValue
         }
         Text {
@@ -190,14 +231,21 @@ ColumnLayout {
         onClicked: page.section = page.general ? destination : Preferences.General
     }
     RowLayout {
-        visible: !page.mobile
-        spacing: 24
+        visible: !page.mobile && !page.preset
+        spacing: 18
         Text {
             text: page.general ? qsTrId("settings.general")
                   : page.section === Preferences.Shortcuts ? qsTrId("settings.shortcuts") : qsTrId("settings.system")
             font.pixelSize: 21; font.bold: true; color: "#202a42"
         }
         Item { Layout.fillWidth: true }
+        Button {
+            visible: page.general
+            flat: true
+            text: qsTrId("setup.import")
+            palette.buttonText: "#5149dd"
+            onClicked: page.importLink()
+        }
         SectionLink {
             objectName: "toggleSystem"
             destination: Preferences.System
@@ -360,7 +408,10 @@ ColumnLayout {
                         pair: page.config.offlineModels[pairChoice.currentIndex]
                     }
                     ChatGptPanel {
+                        id: chatPanel
                         mobile: page.mobile
+                        staging: !!page.preset
+                        preferredModel: page.preset?.chatgptModel || ""
                         Layout.fillWidth: true
                         visible: page.usesChatGpt
                         controller: page.controller
@@ -379,6 +430,7 @@ ColumnLayout {
                             readonly property bool translates: page.translator?.key === modelData.id
                             readonly property bool defines: page.lexicon?.key === modelData.id
                             readonly property var service: translates ? page.translator : defines ? page.lexicon : null
+                            readonly property bool missing: !!page.preset && !modelData.ready && !secret.text.trim()
                             property bool removeKey: false
                             visible: !!service
                             Layout.fillWidth: true
@@ -388,6 +440,10 @@ ColumnLayout {
                                 function onCollect(options) {
                                     if (!credential.service)
                                         return
+                                    if (credential.missing) {
+                                        page.issue(qsTrId("setup.keyRequired").arg(credential.modelData.label), secret)
+                                        return
+                                    }
                                     if (credential.removeKey)
                                         options.removeKeys.push(credential.modelData.id)
                                     else
@@ -423,7 +479,7 @@ ColumnLayout {
                                 Caption { text: qsTrId("settings.key").arg(credential.modelData.label) }
                                 Item { Layout.fillWidth: true }
                                 AbstractButton {
-                                    visible: credential.modelData.managed
+                                    visible: !page.preset && credential.modelData.managed
                                     objectName: "remove-" + credential.modelData.id
                                     implicitWidth: contentItem.implicitWidth
                                     implicitHeight: page.mobile ? 48 : 21
@@ -478,12 +534,31 @@ ColumnLayout {
                                         objectName: "baseUrl-" + endpoint.modelData.id
                                         text: page.config.baseUrls[endpoint.modelData.id] || ""
                                         placeholderText: endpoint.modelData.defaultBaseUrl
+                                        onTextChanged: trust.checked = false
+                                    }
+                                    readonly property string destination: address.text.trim() || modelData.defaultBaseUrl
+                                    readonly property bool changed: !!page.preset && destination !==
+                                        (page.controller.preferences.baseUrls[modelData.id] || modelData.defaultBaseUrl)
+                                    Hint {
+                                        visible: endpoint.changed
+                                        color: "#a13d28"
+                                        textFormat: Text.PlainText
+                                        text: qsTrId("setup.destination").arg(endpoint.destination)
+                                    }
+                                    Option {
+                                        id: trust
+                                        objectName: "trust-" + endpoint.modelData.id
+                                        visible: endpoint.changed
+                                        text: qsTrId("setup.trust")
                                     }
                                     Connections {
                                         target: page
                                         function onCollect(options) {
-                                            if (credential.service?.id === endpoint.modelData.id)
-                                                options.baseUrls[endpoint.modelData.id] = address.text.trim()
+                                            if (credential.service?.id !== endpoint.modelData.id)
+                                                return
+                                            if (endpoint.changed && !trust.checked && !credential.missing)
+                                                page.issue(qsTrId("setup.confirmAddress"), trust)
+                                            options.baseUrls[endpoint.modelData.id] = address.text.trim()
                                         }
                                     }
                                 }
@@ -595,6 +670,7 @@ ColumnLayout {
             }
             onClicked: commit()
             function commit() {
+                page.error = ""
                 const options = {
                     translationId: provider.currentValue, offlineModel: pairChoice.currentValue,
                     language: page.offline ? page.config.language : language.currentValue,
@@ -607,8 +683,18 @@ ColumnLayout {
                     keys: {}, removeKeys: [], remember: remember.visible && remember.checked
                 }
                 page.collect(options)
-                page.controller.apply(options)
+                if (!page.error)
+                    page.controller.apply(options)
             }
         }
+    }
+    Button {
+        visible: page.mobile && !page.preset
+        Layout.fillWidth: true
+        implicitHeight: 48
+        flat: true
+        text: qsTrId("setup.import")
+        palette.buttonText: "#5149dd"
+        onClicked: page.importLink()
     }
 }

@@ -93,6 +93,14 @@ Log::write(Log::Debug, "capture.reading", {{"session", sessionId}});
 
 API 密钥通过 [CredentialStore](src/desktop/credentialstore.h) 在后台线程读写。一个应用条目保存用户明确提交的密钥集合，支持一次替换多份密钥，移除最后一份时删除条目。Windows 使用通用凭据，macOS 使用 Security 框架，Linux 通过标准输入将数据传给 `secret-tool`。读失败和条目不存在分别处理。已保存的密钥优先于同名环境变量。QML 的 `preferences` 只提供凭据名称与状态。保存时先校验地址，再写入密钥管理器，成功后才更新普通设置并发出 `saveFinished`。冒烟测试不访问系统凭据，界面测试使用注入的内存实现。
 
+### 首次向导与配置链接
+
+[构建脚本](cmake/SetupPresets.cmake)检查清单字段和类型，将指定的 JSON 嵌入 `:/presets.json`。[Presets](src/ui/presets.cpp) 分别读取编译期清单和 `underlined://import` 查询参数，共用服务能力、语言、枚举和地址校验。只向 QML 传递通过校验的非敏感字段，忽略无效的内置模式，整条拒绝无效链接。新增可预设字段时同步更新构建脚本和解析器。
+
+QML 加载后，`Controller::startSetup` 根据 `translationId`、旧版 `translator` 和 `setupSkipped` 判断是否展示模式选择。协议入口独立调用 `Controller::importLink`。Android 的 `ACTION_VIEW` 复用 Activity 的冷启动队列，通过单独的 JNI 回调进入 Qt。桌面使用命令行或 `QFileOpenEvent`，命令行唤起时由 [ImportLinks](src/desktop/importlinks.cpp) 尝试转发到当前用户的运行中实例。
+
+[Setup.qml](src/ui/qml/Setup.qml) 为选中的模式或有效链接单独创建设置表单。预设覆盖表单初值，返回时销毁草稿。基础地址变动需单独确认。保存沿用 `Controller::apply` 和现有密钥管理流程，普通保存成功后无需额外写入首次完成标记。ChatGPT 登录和离线模型下载仍由用户在对应面板中主动执行。
+
 ## 仪表盘与统计
 
 [HttpRequester](src/services/network/httprequester.cpp) 和 [OpenAI 流请求器](src/services/inference/openai/stream.cpp) 统计请求体和响应体大小。流请求器累计各分片字节数，从终止事件读取 Token 用量，使用 API 密钥时还读取限额响应头。会话只对仍有效的已结束请求发出一次 `measured`，携带结果类型和成功翻译的原文码点数。取消、过期响应及缓存切换不会重复计数。

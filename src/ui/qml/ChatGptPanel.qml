@@ -9,6 +9,9 @@ ColumnLayout {
     property bool mobile: false
     required property bool translates
     required property bool defines
+    property bool staging: false
+    property string preferredModel: ""
+    readonly property string selectedModel: modelChoice.currentValue || ""
     readonly property var connection: controller.chatgpt
     readonly property bool registered: !!connection.accounts?.length
     spacing: 10
@@ -110,13 +113,23 @@ ColumnLayout {
         }
     }
     Choice {
+        id: modelChoice
         objectName: "chatGptModels"
         visible: !!panel.connection.models?.length
         enabled: !panel.connection.busy
         model: panel.connection.models || []
         textRole: "label"; valueRole: "id"
-        currentIndex: model.findIndex(item => item.id === panel.connection.model)
-        onActivated: panel.controller.chooseChatGptModel(currentValue)
+        property string draft: ""
+        currentIndex: {
+            const preferred = model.findIndex(item => item.id === (draft || panel.preferredModel))
+            return preferred >= 0 ? preferred : model.findIndex(item => item.id === panel.connection.model)
+        }
+        onActivated: {
+            if (panel.staging)
+                draft = currentValue
+            else
+                panel.controller.chooseChatGptModel(currentValue)
+        }
     }
     RowLayout {
         visible: !!panel.connection.signedIn

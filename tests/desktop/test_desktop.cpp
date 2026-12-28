@@ -1,5 +1,7 @@
 #include "desktop/desktop.h"
+#include "desktop/importlinks.h"
 #include "desktop/screencapture.h"
+#include <QFileOpenEvent>
 #include <QPainter>
 #include <QRasterWindow>
 #include <QStandardPaths>
@@ -9,6 +11,22 @@ class Tests : public QObject
 {
     Q_OBJECT
 private slots:
+    void protocolActivation()
+    {
+        ImportLinks receiver;
+        QSignalSpy links(&receiver, &ImportLinks::received);
+        QVERIFY(!receiver.forwardOrListen({}));
+        const QString link = "underlined://import?translationId=deepl-free&language=JA";
+        ImportLinks sender;
+        QVERIFY(sender.forwardOrListen(link));
+        QTRY_COMPARE(links.size(), 1);
+        QCOMPARE(links.takeFirst().first().toString(), link);
+        QFileOpenEvent open{QUrl(link)};
+        QCoreApplication::sendEvent(qApp, &open);
+        QCOMPARE(links.size(), 1);
+        QCOMPARE(links.takeFirst().first().toString(), link);
+    }
+
     void crop()
     {
         QCOMPARE(Desktop::scaleCrop({5, 10, 40, 15}, {100, 50}, {200, 100}), QRect(10, 20, 80, 30));

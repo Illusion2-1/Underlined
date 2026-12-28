@@ -4,9 +4,29 @@ Underlined 是用 Qt Quick / QML 和 C++17 编写的划词翻译工具，支持 
 
 ## 使用
 
+### 首次配置
+
+首次启动时选择翻译模式，再核对服务、目标语言、模型和其他选项。API 密钥由你填写，已配置的密钥可留空保留。使用 ChatGPT 需自行登录，离线模型需手动下载。点「保存设置」（Android 点「完成」）后生效，之后随时可以在设置中修改。
+
+「返回」会放弃本次草稿并重新选择模式。「跳过」保留当前设置，以后启动时直接进入首页。已保存翻译服务的用户升级后不会重复进入向导。分发方可以[定制模式列表](#分发时定制首次向导)。
+
+### 配置链接
+
+打开 `underlined://import` 链接，或在「设置 → 导入配置链接」中粘贴并预览。导入随时可用，直接进入可编辑的详情页。核对后保存，取消会丢弃草稿。登录账号和下载模型是单独的操作。
+
+```text
+underlined://import?translationId=deepl-free&dictionaryId=free-dictionary&language=JA
+underlined://import?translationId=openai-responses&dictionaryId=openai-responses&baseUrl=https%3A%2F%2Fgateway.example%2Fv1&model=gpt-4.1-mini&language=ZH-HANS
+underlined://import?translationId=bergamot&offlineModel=en_zh-Hans
+```
+
+每个链接都要指定 `translationId`。其他参数见[配置字段](#配置字段)，省略时沿用本机设置。用 UTF-8 百分号编码参数值，例如 `ocr=eng%2Bchi_sim`。布尔值用 `true` 或 `false`。链接最长 8192 个字符，重复、未知或不适用于所选服务的参数会使整条链接失效。
+
+**请勿在链接中放密钥或登录令牌**，包括模型名称和地址路径。网址可能进入浏览器历史和命令行。修改基础地址时，需核对完整地址并勾选「我信任此地址」。该地址将收到对应的密钥和提交的内容。
+
 ### Android
 
-安装 [Android 调试包](#构建-android) 后，点右上角齿轮选择服务，再点右上角的 ✓ 保存。在线服务需要密钥或登录账号。想完全在本机翻译，可以选择 Bergamot，下载对应方向的模型。
+安装 [Android 调试包](#构建-android) 后，可随时点右上角齿轮修改服务，再点右上角的 ✓ 保存。在线服务需要密钥或登录账号。想完全在本机翻译，可以选择 Bergamot，下载对应方向的模型。
 
 - **切换服务和语言**。首页和图片预览页顶部可直接选择服务、目标语言或离线方向。已配置的选项立即生效。需要登录、填写密钥或下载模型时会打开对应设置。长按图标可查看名称，点首页的问号可查看使用帮助。
 - **查看译文**。点铅笔编辑原文。在线文字翻译和 OCR 结果可在「译文」与「词典」之间切换。点复制图标复制当前内容。进入设置后直接返回会保留结果，放弃未保存的修改需要确认。保存新设置后回到输入或框选页，由你决定是否重新提交。
@@ -190,6 +210,38 @@ UNDERLINED_LOG_LEVEL=debug ./build/linux-x64/Underlined | tee build/underlined.j
 所有日志等级都不记录原文、译文、推理摘要、截图、工具参数内容、密钥、登录令牌或请求地址。只有本轮声明的工具名会写入日志，其余统一记为 `unknown`。
 
 ## 构建
+
+### 分发时定制首次向导
+
+默认模式来自 [presets.json](src/ui/presets.json)。通过 CMake 的 `UNDERLINED_SETUP_PRESETS` 指定自己的 JSON 数组，顺序就是展示顺序。同一服务可以配置多个模式，分别指定名称、用途、模型和服务地址。清单在构建时打包，用户无需携带 JSON 文件。使用空数组 `[]` 可关闭首次向导，配置链接仍可用。
+
+```sh
+cmake --preset linux-x64 -DUNDERLINED_SETUP_PRESETS="$PWD/examples/oem-presets.json"
+cmake --build --preset linux-x64
+make android CMAKE_ARGS="-DUNDERLINED_SETUP_PRESETS=$PWD/examples/oem-presets.json"
+```
+
+[OEM 示例](examples/oem-presets.json)里的 `gateway.example` 仅作演示，请换成自己的兼容服务。CMake 会缓存路径，配置时传 `-UUNDERLINED_SETUP_PRESETS` 可恢复默认清单。请勿将密钥写入清单。构建时检查字段名和类型，运行时按服务能力和语言目录筛选可用模式。
+
+#### 配置字段
+
+| 字段 | 用法 |
+| --- | --- |
+| `name`、`description` | 仅供编译时清单使用。省略时显示服务名和内置说明 |
+| `translationId` | 必填，支持 `openai-responses`、`chatgpt`、`deepl-free`、`deepl-pro`、`bergamot` |
+| `dictionaryId` | 在线模式可用 `openai-responses`、`chatgpt` 或 `free-dictionary` |
+| `baseUrl`、`dictionaryBaseUrl` | [基础地址](#界面语言与服务地址)。仅用于可改地址的服务。词典地址需要指定词典，翻译和词典共用服务时只填一个地址。空字符串恢复默认 |
+| `model`、`chatgptModel` | 分别指定 OpenAI 兼容 API 的模型 ID 和 ChatGPT 账号模型 ID。ChatGPT 仅能选用登录后实际可用的模型，未匹配时保留账号当前选择 |
+| `reasoningEffort` | 大模型翻译支持 `default`、`none`、`minimal`、`low`、`medium`、`high`、`xhigh`、`max` |
+| `glossaryStrategy`、`sourceTolerance` | 大模型翻译的收词策略（`reader`、`translator`、`innovator`）和原文处理（`strict`、`names`、`unchecked`） |
+| `sequentialThinking`、`loopConfirm` | 布尔值，控制大模型分步推理和循环检查 |
+| `language`、`ocr`、`uiLanguage` | 对应[语言目录](src/ui/i18n/languages.json)中的 `targets`、`ocr`、`ui` ID。仅在线模式使用 `language` |
+| `offlineModel` | 仅限 Bergamot，按[模型清单](src/services/translation/bergamot/models.json)填写 `来源_目标`，如 `en_zh-Hans` |
+| `closeOnClickOutside` | 布尔值，控制桌面小窗在失去焦点后自动关闭 |
+
+### 系统协议关联
+
+Android 安装包和 macOS 应用包已声明 `underlined` 协议。Linux 安装桌面入口后，可用 `xdg-mime default io.underlined.Underlined.desktop x-scheme-handler/underlined` 设置处理程序。Windows 分发时，将程序放在最终位置后运行 `./packaging/register-protocol.ps1 -Executable 'C:\Apps\Underlined\Underlined.exe'`，为当前用户注册协议。桌面端也支持直接传入带引号的完整链接，例如 `Underlined 'underlined://import?translationId=bergamot&offlineModel=en_zh-Hans'`。
 
 ### 构建 Android
 

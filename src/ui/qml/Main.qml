@@ -105,6 +105,8 @@ ApplicationWindow {
             }
         }
         Preferences {
+            id: prefs
+            onImportLink: setup.pasteLink()
             objectName: "preferences"
             shortcutPanel: ShortcutSettings { controller: root.controller }
             x: 36 + pages.width * (1 - root.slide)
@@ -126,6 +128,12 @@ ApplicationWindow {
         }
     }
 
+    Setup {
+        id: setup
+        controller: root.controller
+        unsaved: prefs.dirty
+        onOpened: if (root.visibility === Window.Minimized) root.showNormal()
+    }
     Selection { controller: root.controller }
     Result { controller: root.controller }
     Connections {

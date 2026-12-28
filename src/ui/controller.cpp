@@ -1,6 +1,8 @@
 #include "controller.h"
+#include "presets.h"
 #include "uimodels.h"
 #include "core/log.h"
+#include "storage/appsettings.h"
 #include "storage/glossaryfile.h"
 #include <QClipboard>
 #include <QDesktopServices>
@@ -167,6 +169,30 @@ QString Controller::exportGlossary(const QUrl &file) const
 QVariantMap Controller::preferences() const
 {
     return UiModels::preferences(config.current, catalog, config.languages, credentials, models.get());
+}
+
+void Controller::startSetup()
+{
+    AppSettings store;
+    // A successful settings save already records translationId, including after a link import.
+    if (store.contains("translationId") || store.contains("translator") || store.value("setupSkipped").toBool())
+        return;
+    const auto modes = Presets::bundled(catalog, config.languages);
+    if (!modes.isEmpty())
+        emit setupRequested(modes);
+}
+
+bool Controller::skipSetup()
+{
+    AppSettings store;
+    store.setValue("setupSkipped", true);
+    store.sync();
+    return store.status() == QSettings::NoError;
+}
+
+void Controller::importLink(const QString &link)
+{
+    emit importRequested(Presets::fromLink(link, catalog, config.languages));
 }
 
 QVariantMap Controller::offline() const
