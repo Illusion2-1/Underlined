@@ -18,6 +18,15 @@ struct GlossaryTerm {
     QString translation;
     bool automatic = false;
     int contextCount = 0;
+    static bool validSource(const QString &source);
+};
+
+// Portable rows have a target language and no database identity or selection history.
+struct SharedTerm {
+    QString language;
+    QString source;
+    QString translation;
+    bool automatic = false;
 };
 
 struct GlossarySnapshot {

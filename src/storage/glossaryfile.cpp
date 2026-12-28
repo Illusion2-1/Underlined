@@ -1,0 +1,76 @@
+#include "glossaryfile.h"
+#include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QRegularExpression>
+#include <QSaveFile>
+#include <QSet>
+
+namespace GlossaryFile {
+namespace {
+constexpr int maxBytes = 16 * 1024 * 1024;
+constexpr auto format = "underlined.glossary";
+constexpr int version = 1;
+}
+
+tl::expected<Contents, QString> read(const QUrl &url)
+{
+    QFile file(url.toLocalFile());
+    if (!url.isLocalFile() || !QFileInfo(file).isFile() || !file.open(QIODevice::ReadOnly))
+        return tl::make_unexpected(qtTrId("glossary.readError"));
+    const auto bytes = file.read(maxBytes + 1);
+    if (file.error() != QFileDevice::NoError)
+        return tl::make_unexpected(qtTrId("glossary.readError"));
+    if (bytes.size() > maxBytes)
+        return tl::make_unexpected(qtTrId("glossary.tooLarge"));
+    const auto root = QJsonDocument::fromJson(bytes).object();
+    if (root["format"].toString() != format || root["version"].toInt() != version)
+        return tl::make_unexpected(qtTrId("glossary.fileFormat"));
+
+    Contents result{root["name"].toString().trimmed(), root["description"].toString(),
+                    root["threshold"].toInt(), {}};
+    if (result.name.isEmpty() || result.name.size() > 80 || !root["description"].isString()
+        || result.description.size() > 2000 || result.threshold < 1 || result.threshold > 20
+        || !root["terms"].isArray())
+        return tl::make_unexpected(qtTrId("glossary.invalidFile"));
+
+    static const QRegularExpression languageId(R"(^[A-Z]{2,3}(-[A-Z0-9]{2,8})*$)");
+    QSet<QPair<QString, QString>> seen;
+    const auto entries = root["terms"].toArray();
+    for (const QJsonValue entry : entries) {
+        SharedTerm term{entry["language"].toString(), entry["source"].toString().trimmed(),
+                        entry["translation"].toString().trimmed(), entry["automatic"].toBool()};
+        const auto key = qMakePair(term.language, term.source);
+        if (term.language.size() > 32 || !languageId.match(term.language).hasMatch()
+            || !GlossaryTerm::validSource(term.source) || !entry["translation"].isString()
+            || term.translation.size() > 320 || (!entry["automatic"].isUndefined() && !entry["automatic"].isBool())
+            || (term.automatic && term.translation.isEmpty()) || seen.contains(key))
+            return tl::make_unexpected(qtTrId("glossary.invalidRow").replace("%1", QString::number(result.terms.size() + 1)));
+        seen.insert(key);
+        result.terms.append(std::move(term));
+    }
+    return result;
+}
+
+QString write(const QUrl &url, const GlossaryBook &book, const QList<SharedTerm> &terms)
+{
+    // Only these fields are portable. Keep summaries, fingerprints and provider settings local.
+    QJsonArray entries;
+    for (const auto &term : terms) {
+        entries.append(QJsonObject{{"language", term.language}, {"source", term.source},
+                                   {"translation", term.translation}, {"automatic", term.automatic}});
+    }
+    const QJsonDocument document(QJsonObject{{"format", format}, {"version", version}, {"name", book.name},
+                                             {"description", book.description}, {"threshold", book.threshold},
+                                             {"terms", entries}});
+    const auto bytes = document.toJson();
+    if (bytes.size() > maxBytes)
+        return qtTrId("glossary.tooLarge");
+    QSaveFile file(url.toLocalFile());
+    if (!url.isLocalFile() || !file.open(QIODevice::WriteOnly)
+        || file.write(bytes) != bytes.size() || !file.commit())
+        return qtTrId("glossary.writeError");
+    return {};
+}
+}

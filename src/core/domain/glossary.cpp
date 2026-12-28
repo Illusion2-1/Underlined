@@ -2,6 +2,11 @@
 #include <QSet>
 #include <algorithm>
 
+bool GlossaryTerm::validSource(const QString &source)
+{
+    return !source.isEmpty() && source.size() <= 160 && !source.contains('\n') && !source.contains('\r');
+}
+
 const GlossaryTerm *GlossarySnapshot::find(const QString &source) const
 {
     const auto it = std::find_if(entries.cbegin(), entries.cend(),

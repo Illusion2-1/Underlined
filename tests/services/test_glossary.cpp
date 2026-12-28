@@ -1,4 +1,5 @@
 #include "storage/sqliteglossary.h"
+#include "storage/glossaryfile.h"
 #include "core/application/glossaryservice.h"
 #include "storage/appsettings.h"
 #include "services/providers.h"
@@ -48,6 +49,119 @@ class GlossaryTests : public QObject
 private slots:
     void initTestCase() { QStandardPaths::setTestModeEnabled(true); }
     void cleanup() { QDir(AppSettings::directory()).removeRecursively(); }
+
+    void shareAllLanguagesWithoutPrivateState()
+    {
+        FakeFactory factory;
+        factory.features = ApiFactory::defaultInference;
+        SqliteGlossary repository;
+        GlossaryService glossary(factory, repository);
+        auto settings = config();
+        glossary.configure(settings);
+        QList<SharedTerm> rows;
+        QVERIFY(!glossary.sharedTerms(rows));
+        const QString name = "星海 🚀";
+        const QString description = "舰船\nUse \"short\" names.";
+        QVERIFY(glossary.saveBook(0, name, description, 5, "private-model", "high"));
+        const int original = glossary.snapshot().active.id;
+        glossary.record("private selection: Nova", {{"Nova", "private summary"}});
+        const int nova = glossary.snapshot().find("Nova")->id;
+        QVERIFY(repository.resolve({original, description, settings.language, nova, "Nova", "新星"}));
+        QVERIFY(glossary.saveTerm(0, "ship", "飞船"));
+        glossary.record("Eos", {{"Eos", "pending summary"}});
+        settings.language = "FR";
+        glossary.configure(settings);
+        QVERIFY(glossary.saveTerm(0, "ship", "vaisseau"));
+        QVERIFY(glossary.sharedTerms(rows));
+        QCOMPARE(rows.size(), 4);
+        QTemporaryDir dir;
+        const auto url = QUrl::fromLocalFile(dir.filePath("分享 #1.json"));
+        QVERIFY(GlossaryFile::write(url, glossary.snapshot().active, rows).isEmpty());
+        QFile file(url.toLocalFile());
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        const auto bytes = file.readAll();
+        QVERIFY(!bytes.contains("private") && !bytes.contains("summary") && !bytes.contains("high"));
+        const auto root = QJsonDocument::fromJson(bytes).object();
+        QCOMPARE(root.keys(), (QStringList{"description", "format", "name", "terms", "threshold", "version"}));
+        QCOMPARE(root["terms"][0].toObject().keys(), (QStringList{"automatic", "language", "source", "translation"}));
+        const auto imported = GlossaryFile::read(url);
+        QVERIFY(imported);
+        QCOMPARE(imported->name, name);
+        QCOMPARE(imported->description, description);
+        QCOMPARE(imported->threshold, 5);
+        const auto suggested = glossary.availableName(imported->name);
+        QCOMPARE(suggested, name + " (2)");
+        QVERIFY(glossary.saveBook(0, suggested, imported->description, imported->threshold, {}, {}, imported->terms));
+        QCOMPARE(glossary.availableName(name), name + " (3)");
+        QCOMPARE(glossary.lookup("ships").matches.first().rendering(), "vaisseau");
+        QVERIFY(glossary.snapshot().active.models.isEmpty());
+        QVERIFY(glossary.snapshot().active.reasoningEfforts.isEmpty());
+        settings.language = "ZH-HANS";
+        glossary.configure(settings);
+        QCOMPARE(glossary.snapshot().entries.size(), 3);
+        QVERIFY(glossary.snapshot().find("Nova")->automatic);
+        QVERIFY(!glossary.snapshot().find("ship")->automatic);
+        QCOMPARE(glossary.lookup("ships").matches.first().rendering(), "飞船");
+        QVERIFY(glossary.snapshot().find("Eos")->translation.isEmpty());
+        for (const auto &entry : glossary.snapshot().entries)
+            QCOMPARE(entry.contextCount, 0);
+        QVERIFY(glossary.activate(original));
+        QCOMPARE(glossary.contexts(nova), QStringList{"private summary"});
+        QCOMPARE(glossary.snapshot().active.models.value(settings.translator), "private-model");
+    }
+
+    void invalidGlossaryFiles()
+    {
+        QTemporaryDir dir;
+        const auto url = QUrl::fromLocalFile(dir.filePath("terms.json"));
+        QVERIFY(!GlossaryFile::read(url));
+        QVERIFY(!GlossaryFile::read(QUrl("https://example.com/terms.json")));
+        QVERIFY(!GlossaryFile::write(QUrl::fromLocalFile(dir.path()), {}, {}).isEmpty());
+        QVERIFY(GlossaryFile::write(url, {0, "Book", {}, 2}, {}).isEmpty());
+        const auto empty = GlossaryFile::read(url);
+        QVERIFY(empty && empty->terms.isEmpty());
+        const auto invalid = [&](const QByteArray &bytes) {
+            QFile file(url.toLocalFile());
+            QVERIFY(file.open(QIODevice::WriteOnly));
+            QCOMPARE(file.write(bytes), bytes.size());
+            file.close();
+            QVERIFY(!GlossaryFile::read(url));
+        };
+        invalid("broken");
+        QJsonObject root{{"format", "underlined.glossary"}, {"version", 2}, {"name", "Book"},
+                         {"description", ""}, {"threshold", 2}, {"terms", QJsonArray{}}};
+        invalid(QJsonDocument(root).toJson());
+        root["version"] = 1;
+        const QJsonObject term{{"language", "FR"}, {"source", "ship"}, {"translation", ""}};
+        root["terms"] = QJsonArray{term, term};
+        invalid(QJsonDocument(root).toJson());
+        const QJsonObject badValues{{"language", ""}, {"source", "two\nlines"},
+                                    {"translation", 123}, {"automatic", true}};
+        for (auto it = badValues.begin(); it != badValues.end(); ++it) {
+            auto row = term;
+            row[it.key()] = it.value();
+            root["terms"] = QJsonArray{row};
+            invalid(QJsonDocument(root).toJson());
+        }
+        root["threshold"] = 21;
+        root["terms"] = QJsonArray{term};
+        invalid(QJsonDocument(root).toJson());
+    }
+
+    void importRollsBackOnDuplicate()
+    {
+        SqliteGlossary repository;
+        GlossarySnapshot state;
+        QVERIFY(repository.load(state, "FR"));
+        QVERIFY(repository.saveBook({0, "Original", {}, 3}));
+        const SharedTerm row{"FR", "ship", "navire"};
+        QVERIFY(!repository.saveBook({0, "Other", {}, 2}, {row, row}));
+        QVERIFY(repository.load(state, "FR"));
+        QCOMPARE(state.books.size(), 1);
+        QCOMPARE(state.active.name, "Original");
+        QVERIFY(!repository.saveBook(state.active, {row}));
+        QVERIFY(state.entries.isEmpty());
+    }
 
     void schemaFailureRollsBackAndCanRetry()
     {

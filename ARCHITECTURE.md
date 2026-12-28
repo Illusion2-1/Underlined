@@ -153,6 +153,8 @@ API 密钥通过 [CredentialStore](src/desktop/credentialstore.h) 在后台线�
 
 ## 术语表和关联语境
 
+[GlossaryFile](src/storage/glossaryfile.cpp) 读写独立的 `underlined.glossary` 版本 1 JSON 文件。[示例文件](examples/glossary.json) 展示了可分享字段。导出按原词条 ID 升序读取活动表的所有语言，保留自动译法冲突时的优先顺序，用 `QSaveFile` 原子保存。导入先检查文件版本、字段、长度、目标语言和重复词条。预览期间由控制器暂存已解析的词条，取消时释放。确认后，在同一个 SQLite 事务中创建新表、写入词条并切换活动表。与新建术语表一样，成功后会取消过期的推理任务。
+
 控制器在加载设置、凭据或切换账号时更新 [GlossaryService](src/core/application/glossaryservice.cpp) 的配置。[SqliteGlossary](src/storage/sqliteglossary.cpp) 读写 SQLite 文件 `glossaries.sqlite`。`books` 用部分唯一索引限制活动表数量。`terms` 按术语表、目标语言和原词唯一，空译法表示待定。`contexts` 以词条 ID 外键关联，按词条和规范化选区的 SHA-256 指纹去重，级联删除。每条摘要最长 480 个 UTF-16 单元，每词最多 20 条。列表只加载条数，打开词条或发起定译时才按 ID 读取摘要。
 
 `glossary_models` 按 `(book_id, provider_id)` 保存定译模型和推理强度。首次打开无版本号的旧库时，仓库把所有术语表的非空 `api_model` 和 `chat_model` 分别迁入 `openai-responses` 和 `chatgpt`。旧列保留，后续只使用新表。无版本号和版本 1 的库都会添加默认为空的 `reasoning_effort` 列并将 `PRAGMA user_version` 设为 2，整个升级在一个事务中完成。保存术语表只更新当前支持定译的服务。模型留空沿用当前翻译模型，推理强度留空使用模型默认值。两项都为空时删除该服务的记录。

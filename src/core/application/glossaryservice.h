@@ -17,8 +17,10 @@ public:
     bool failed() const { return resolver.hasFailures(); }
     QString error() const { return problem.isEmpty() ? resolver.error() : problem; }
     QStringList contexts(int termId) const;
+    bool sharedTerms(QList<SharedTerm> &rows) const;
+    QString availableName(const QString &name) const;
     bool saveBook(int id, const QString &name, const QString &description, int threshold,
-                  const QString &model, const QString &effort = {});
+                  const QString &model, const QString &effort = {}, const QList<SharedTerm> &initial = {});
     bool activate(int id);
     bool removeBook(int id);
     bool saveTerm(int id, const QString &source, const QString &translation);

@@ -7,8 +7,10 @@
 #include "desktop/desktop.h"
 #include "core/application/session.h"
 #include "core/application/glossaryservice.h"
+#include <QUrl>
 #include <QWindow>
 #include <QtQml/qqmlregistration.h>
+#include <optional>
 
 class Controller final : public QObject
 {
@@ -40,9 +42,13 @@ public:
     Q_INVOKABLE void refreshQuota();
     QVariantMap preferences() const;
     QVariantMap glossary() const;
+    Q_INVOKABLE QVariantMap previewGlossary(const QUrl &file);
+    Q_INVOKABLE void discardGlossaryImport() { pendingImport.reset(); }
+    Q_INVOKABLE QUrl glossaryExportUrl() const;
+    Q_INVOKABLE QString exportGlossary(const QUrl &file) const;
     Q_INVOKABLE bool saveGlossary(int id, const QString &name, const QString &description,
-                                  int threshold, const QString &model, const QString &effort = {})
-    { return terms.saveBook(id, name, description, threshold, model, effort); }
+                                  int threshold, const QString &model, const QString &effort = {},
+                                  bool importing = false);
     Q_INVOKABLE bool activateGlossary(int id) { return terms.activate(id); }
     Q_INVOKABLE bool removeGlossary(int id) { return terms.removeBook(id); }
     Q_INVOKABLE QStringList termContexts(int id) const { return terms.contexts(id); }
@@ -111,6 +117,7 @@ private:
 
     Session &session;
     GlossaryService &terms;
+    std::optional<QList<SharedTerm>> pendingImport;
     ScreenCapture &capture;
     Shortcuts &hotkeys;
     const ApiCatalog catalog;

@@ -1,5 +1,6 @@
 add_library(underlined_storage STATIC
     appsettings.h appsettings.cpp
+    glossaryfile.h glossaryfile.cpp
     sqliteglossary.h sqliteglossary.cpp
     usagestore.h usagestore.cpp
 )

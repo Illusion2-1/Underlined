@@ -13,7 +13,8 @@ public:
 
     bool load(GlossarySnapshot &snapshot, const QString &language) override;
     QStringList contexts(int bookId, const QString &language, int termId) const override;
-    bool saveBook(const GlossaryBook &book) override;
+    bool sharedTerms(int bookId, QList<SharedTerm> &terms) const override;
+    bool saveBook(const GlossaryBook &book, const QList<SharedTerm> &initial = {}) override;
     bool activate(int bookId) override;
     bool removeBook(int bookId) override;
     bool saveTerm(int bookId, const QString &language, const GlossaryTerm &term,

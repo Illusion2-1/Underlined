@@ -4,6 +4,7 @@
 #include <QDir>
 #include <QFile>
 #include <QSqlDatabase>
+#include <QSqlError>
 #include <QSqlQuery>
 #include <QUuid>
 
@@ -173,8 +174,23 @@ QStringList SqliteGlossary::contexts(int active, const QString &language, int te
     return summaries;
 }
 
-bool SqliteGlossary::saveBook(const GlossaryBook &book)
+bool SqliteGlossary::sharedTerms(int bookId, QList<SharedTerm> &terms) const
 {
+    // Re-create in original order so the oldest automatic variant still wins.
+    QSqlQuery query(QSqlDatabase::database(connection));
+    if (!run(query, "SELECT language,source,translation,automatic FROM terms WHERE book=? ORDER BY id", {bookId}))
+        return false;
+    terms.clear();
+    while (query.next())
+        terms.append({query.value(0).toString(), query.value(1).toString(), query.value(2).toString(),
+                      query.value(3).toBool()});
+    return !query.lastError().isValid();
+}
+
+bool SqliteGlossary::saveBook(const GlossaryBook &book, const QList<SharedTerm> &initial)
+{
+    if (book.id && !initial.isEmpty())
+        return false;
     const QVariantList fields{book.name, book.description, book.threshold};
     return transaction([&] {
         QSqlQuery query(QSqlDatabase::database(connection));
@@ -188,6 +204,19 @@ bool SqliteGlossary::saveBook(const GlossaryBook &book)
                 || !run(query, "INSERT INTO books(name,description,threshold,active) VALUES(?,?,?,1)", fields))
                 return false;
             id = query.lastInsertId().toInt();
+            if (!initial.isEmpty()) {
+                if (!query.prepare("INSERT INTO terms(book,language,source,translation,automatic) VALUES(?,?,?,?,?)"))
+                    return false;
+                for (const auto &term : initial) {
+                    query.bindValue(0, id);
+                    query.bindValue(1, term.language);
+                    query.bindValue(2, term.source);
+                    query.bindValue(3, term.translation.isEmpty() ? QStringLiteral("") : term.translation);
+                    query.bindValue(4, term.automatic);
+                    if (!query.exec())
+                        return false;
+                }
+            }
         }
         for (auto it = book.models.cbegin(); it != book.models.cend(); ++it) {
             const auto effort = book.reasoningEfforts.value(it.key());

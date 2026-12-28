@@ -3,13 +3,6 @@
 #include <algorithm>
 #include <QSet>
 
-namespace {
-bool validTerm(const QString &source)
-{
-    return !source.isEmpty() && source.size() <= 160 && !source.contains('\n') && !source.contains('\r');
-}
-}
-
 GlossaryService::GlossaryService(const RequestFactory &factory, GlossaryRepository &repository)
     : factory(factory), repository(repository), resolver(factory)
 {
@@ -78,8 +71,29 @@ bool GlossaryService::afterWrite(bool saved, bool manual)
     return true;
 }
 
+bool GlossaryService::sharedTerms(QList<SharedTerm> &rows) const
+{
+    return data.active.id && repository.sharedTerms(data.active.id, rows);
+}
+
+QString GlossaryService::availableName(const QString &name) const
+{
+    QSet<QString> names;
+    for (const auto &book : data.books)
+        names.insert(book.name);
+    QString candidate = name;
+    for (int n = 2; names.contains(candidate); ++n) {
+        const auto suffix = QStringLiteral(" (%1)").arg(n);
+        auto prefix = name.left(80 - suffix.size());
+        if (!prefix.isEmpty() && prefix.back().isHighSurrogate())
+            prefix.chop(1);
+        candidate = prefix.trimmed() + suffix;
+    }
+    return candidate;
+}
+
 bool GlossaryService::saveBook(int id, const QString &name, const QString &description, int threshold,
-                               const QString &model, const QString &effort)
+                               const QString &model, const QString &effort, const QList<SharedTerm> &initial)
 {
     const auto title = name.trimmed();
     if ((id && id != data.active.id) || title.isEmpty() || title.size() > 80 || description.size() > 2000
@@ -100,7 +114,7 @@ bool GlossaryService::saveBook(int id, const QString &name, const QString &descr
         }
         book.reasoningEfforts.insert(settings.translator, level);
     }
-    const bool saved = afterWrite(repository.saveBook(book), true);
+    const bool saved = afterWrite(repository.saveBook(book, initial), true);
     if (saved && id && canResolve())
         resolver.schedule();
     return saved;
@@ -123,7 +137,7 @@ bool GlossaryService::saveTerm(int id, const QString &source, const QString &tra
 {
     const auto key = source.trimmed();
     const auto value = translation.trimmed();
-    if (!data.active.id || !validTerm(key) || value.size() > 320)
+    if (!data.active.id || !GlossaryTerm::validSource(key) || value.size() > 320)
         return reject("glossary.invalid");
     const GlossaryTerm *old = nullptr;
     for (const auto &term : std::as_const(data.entries)) {
@@ -154,7 +168,7 @@ void GlossaryService::record(const QString &source, const QList<TermObservation>
     QList<TermObservation> accepted;
     for (const auto &item : observations) {
         const auto form = TermMatch::withoutPossessive(item.source);
-        if (!validTerm(form) || TermMatch::find(source, form) < 0
+        if (!GlossaryTerm::validSource(form) || TermMatch::find(source, form) < 0
             || item.context.trimmed().isEmpty() || item.context.size() > 480)
             continue;
         const auto *term = index.value(form);

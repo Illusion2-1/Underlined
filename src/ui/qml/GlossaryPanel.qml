@@ -1,6 +1,7 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls.Basic
+import QtQuick.Dialogs
 import QtQuick.Layouts
 
 Item {
@@ -18,6 +19,36 @@ Item {
         const key = search.text.trim().toLowerCase()
         return dataSet.entries.filter(row => (!pending.checked || (!row.translation && !row.inheritedFrom)) &&
             (!key || row.source.toLowerCase().includes(key) || row.translation.toLowerCase().includes(key)))
+    }
+
+    function previewImport(file: url) {
+        feedback.text = ""
+        const preview = controller.previewGlossary(file)
+        if (preview.error)
+            feedback.show(preview.error, true)
+        else
+            editor.edit(preview)
+    }
+
+    FileDialog {
+        id: openFile
+        objectName: "openGlossaryFile"
+        title: qsTrId("glossary.importTitle")
+        fileMode: FileDialog.OpenFile
+        nameFilters: [qsTrId("glossary.fileFilter")]
+        onAccepted: page.previewImport(selectedFile)
+    }
+    FileDialog {
+        id: saveFile
+        objectName: "saveGlossaryFile"
+        title: qsTrId("glossary.exportTitle")
+        fileMode: FileDialog.SaveFile
+        nameFilters: [qsTrId("glossary.fileFilter")]
+        defaultSuffix: "json"
+        onAccepted: {
+            const error = page.controller.exportGlossary(selectedFile)
+            feedback.show(error || qsTrId("glossary.exported"), !!error)
+        }
     }
 
     component Caption: Text {
@@ -107,13 +138,30 @@ Item {
                     Action {
                         objectName: "editGlossary"
                         visible: page.active
-                        text: qsTrId("glossary.edit")
+                        text: qsTrId("glossary.editAction")
                         onClicked: editor.edit(page.book)
+                    }
+                    Action {
+                        objectName: "exportGlossary"
+                        visible: page.active
+                        text: qsTrId("glossary.export")
+                        ToolTip.visible: hovered
+                        ToolTip.delay: 400
+                        ToolTip.text: qsTrId("glossary.shareDetails")
+                        onClicked: {
+                            saveFile.selectedFile = page.controller.glossaryExportUrl()
+                            saveFile.open()
+                        }
+                    }
+                    Action {
+                        objectName: "importGlossary"
+                        text: qsTrId("glossary.import")
+                        onClicked: openFile.open()
                     }
                     Action {
                         objectName: "newGlossary"
                         primary: !page.active
-                        text: qsTrId("glossary.create")
+                        text: page.active ? qsTrId("glossary.newAction") : qsTrId("glossary.create")
                         onClicked: editor.edit({})
                     }
                 }
@@ -140,6 +188,18 @@ Item {
                     }
                 }
             }
+        }
+        Caption {
+            id: feedback
+            objectName: "glossaryFeedback"
+            Layout.fillWidth: true; wrapMode: Text.Wrap
+            visible: !!text
+            function show(message: string, error: bool) {
+                text = message
+                color = error ? "#b53946" : "#107865"
+                timeout.restart()
+            }
+            Timer { id: timeout; interval: 6000; onTriggered: feedback.text = "" }
         }
         Caption {
             Layout.fillWidth: true; wrapMode: Text.Wrap
@@ -287,9 +347,13 @@ Item {
         id: editor
         property int bookId: 0
         property string problem: ""
+        property string importSummary: ""
+        readonly property bool importing: !!importSummary
+        onClosed: if (importing) page.controller.discardGlossaryImport()
         readonly property var models: [{id: "", label: qsTrId("glossary.defaultModel")}].concat(page.controller.chatgpt.models || [])
         function edit(item) {
             bookId = item.id || 0
+            importSummary = item.termCount === undefined ? "" : item.languages || qsTrId("glossary.count").arg(0)
             titleField.text = item.name || ""
             description.text = item.description || ""
             threshold.value = item.threshold || 3
@@ -303,8 +367,16 @@ Item {
         contentItem: ColumnLayout {
             spacing: 10
             Caption {
-                text: editor.bookId ? qsTrId("glossary.edit") : qsTrId("glossary.create")
+                text: editor.importing ? qsTrId("glossary.importTitle")
+                      : editor.bookId ? qsTrId("glossary.edit") : qsTrId("glossary.create")
                 font.pixelSize: 18; font.bold: true; color: "#202a42"
+            }
+            Caption {
+                objectName: "glossaryImportSummary"
+                visible: editor.importing
+                Layout.fillWidth: true; color: "#5149dd"
+                wrapMode: Text.Wrap; maximumLineCount: 2
+                text: editor.importSummary
             }
             Caption { text: qsTrId("glossary.name") }
             Field { id: titleField; objectName: "glossaryName"; maximumLength: 80 }
@@ -316,6 +388,7 @@ Item {
                 TextArea {
                     id: description
                     objectName: "glossaryDescription"
+                    textFormat: TextEdit.PlainText
                     padding: 10; wrapMode: TextEdit.Wrap; selectByMouse: true
                     placeholderText: qsTrId("glossary.example")
                     font.pixelSize: 14; color: "#202a42"; placeholderTextColor: "#8590a6"
@@ -374,11 +447,14 @@ Item {
                 Action {
                     objectName: "saveGlossary"
                     primary: true; enabled: !!titleField.text.trim() && description.length <= 2000
-                    text: editor.bookId ? qsTrId("glossary.save") : qsTrId("glossary.enable")
+                    text: editor.importing ? qsTrId("glossary.importEnable")
+                          : editor.bookId ? qsTrId("glossary.save") : qsTrId("glossary.enable")
                     onClicked: {
                         if (page.controller.saveGlossary(editor.bookId, titleField.text, description.text,
                                                          threshold.value, page.chat ? chatModel.currentValue || "" : apiModel.text,
-                                                         effort.currentValue || "default")) {
+                                                         effort.currentValue || "default", editor.importing)) {
+                            if (editor.importing)
+                                feedback.show(qsTrId("glossary.imported").arg(titleField.text.trim()), false)
                             editor.close()
                             if (!editor.bookId) {
                                 search.clear()
