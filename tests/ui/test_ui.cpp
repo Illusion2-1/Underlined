@@ -519,6 +519,79 @@ private slots:
         QCOMPARE(restored.logLevel(), "error");
     }
 
+    void reviewAnimation()
+    {
+        ScreenCapture screen;
+        FakeCapture capture;
+        FakeNetwork network;
+        auto factory = makeApiFactory(network);
+        SqliteGlossary repository;
+        GlossaryService glossary(factory, repository);
+        Session session(capture, factory, &glossary);
+        TestShortcuts keys;
+        Controller controller(session, glossary, screen, keys, factory.catalog());
+        QQmlApplicationEngine engine;
+        engine.setInitialProperties({{"controller", QVariant::fromValue(&controller)}});
+        engine.loadFromModule("Underlined", "Main");
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *popup = engine.rootObjects().first()->findChild<QQuickWindow *>("popup");
+        QVERIFY(popup);
+        auto *body = findItem(popup->contentItem(), "resultText");
+        auto *copy = findItem(popup->contentItem(), "copyResult");
+        QVERIFY(body && copy);
+        Settings settings;
+        settings.translator = "openai-responses";
+        settings.apiKeys["OPENAI_API_KEY"] = "test";
+        settings.translationPolicy.loopConfirm = true;
+        session.begin(CaptureMode::Text, settings);
+        capture.select("A misty morning by the lake.");
+        QVERIFY(QTest::qWaitForWindowExposed(popup));
+        const auto send = [&](const QJsonObject &event) {
+            network.reply->chunk("data: " + QJsonDocument(event).toJson(QJsonDocument::Compact) + "\n\n");
+        };
+        const auto announce = [&](const QString &name) {
+            send({{"type", "response.output_item.added"}, {"output_index", 0},
+                  {"item", QJsonObject{{"type", "function_call"}, {"name", name}}}});
+        };
+        int sequence = 0;
+        const auto finish = [&](const QString &name, const QJsonObject &args) {
+            const QJsonObject call{{"type", "function_call"}, {"name", name}, {"call_id", QString::number(++sequence)},
+                {"arguments", QString::fromUtf8(QJsonDocument(args).toJson(QJsonDocument::Compact))}};
+            send({{"type", "response.completed"}, {"response", QJsonObject{{"status", "completed"},
+                 {"output", QJsonArray{call}}}}});
+        };
+        const auto uuid = [&] {
+            const auto history = QJsonDocument::fromJson(network.body)["input"].toArray();
+            return QJsonDocument::fromJson(history.last()["output"].toString().toUtf8())["uuid"].toString();
+        };
+        const auto running = [&] { return body->property("animating").toBool(); };
+        const QString first = "清晨，薄雾笼罩着湖面。\n远处的山峰慢慢变得清晰。\n一只白鹭悄悄掠过水面。";
+        const auto second = QString(first).replace("山峰慢慢变得清晰", "山峦渐渐显出轮廓");
+        const auto third = QString(second).replace("悄悄掠过", "无声地掠过");
+        announce("write_translation");
+        send({{"type", "response.function_call_arguments.delta"}, {"output_index", 0},
+              {"delta", "{\"translation\":\"清晨，薄雾"}});
+        QVERIFY(running() && !copy->isVisible());
+        finish("write_translation", {{"translation", first}});
+        QCOMPARE(body->property("text").toString(), first);
+        QTRY_VERIFY(!running());
+        for (const auto &version : {second, third}) {
+            announce("edit-uuid");
+            QVERIFY(!running());
+            finish("edit-uuid", {{"uuid", uuid()}, {"translation", version}});
+            QCOMPARE(body->property("text").toString(), version);
+            QVERIFY(running() && !copy->isVisible());
+            QTRY_VERIFY(!running());
+        }
+        announce("confirm-uuid");
+        finish("confirm-uuid", {{"uuid", uuid()}});
+        QVERIFY(!running() && copy->isVisible());
+        QCOMPARE(body->property("text").toString(), third);
+        QCOMPARE(controller.count(), 1);
+        controller.dismiss();
+        QVERIFY(body->property("text").toString().isEmpty());
+    }
+
     void translationPreview()
     {
         ScreenCapture screen;
@@ -622,7 +695,7 @@ private slots:
         QTRY_VERIFY(popup->height() < 200);
         QCOMPARE(scroll->property("contentY").toInt(), 0);
         if (qEnvironmentVariableIsSet("UNDERLINED_PREVIEW")) {
-            QTest::qWait(100);
+            QTRY_VERIFY(!body->property("animating").toBool());
             popup->grabWindow().save("popup-complete.png");
         }
         controller.dismiss();
@@ -1098,10 +1171,16 @@ private slots:
         resultScroll->setProperty("contentY", 50);
         emit controller.result(longDraft + "末尾", false, false, true, {}, false, true, lines);
         QCOMPARE(resultScroll->property("contentY").toInt(), 50);
-        emit controller.result(longDraft + "末尾", false, false, true, {}, false, false);
+        const auto revised = QString(longDraft).replace(9, 2, "列车") + "末尾";
+        emit controller.result(revised, false, false, true, {}, false, true, lines);
+        QVERIFY(body->property("animating").toBool());
+        QCOMPARE(resultScroll->property("contentY").toInt(), 50);
+        emit controller.result(revised, false, false, true, {}, false, false, {}, true);
+        QVERIFY(body->property("animating").toBool());
         QTRY_COMPARE(progress->height(), 0);
         QCOMPARE(resultScroll->property("contentY").toInt(), 50);
         emit controller.result("火车", false, false, true, {}, false, false);
+        QVERIFY(!body->property("animating").toBool());
         QCOMPARE(resultScroll->property("contentY").toInt(), 0);
         QVERIFY(root->property("showing").toBool());
         QVERIFY(QMetaObject::invokeMethod(root, "openSettings", Q_ARG(QString, QString()), Q_ARG(QString, QString())));

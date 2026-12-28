@@ -2,6 +2,7 @@
 #include "support/testvault.h"
 #include "ui/credentials.h"
 #include "ui/settings.h"
+#include "ui/textreveal.h"
 #include "ui/uimodels.h"
 #include "ui/usagetracker.h"
 #include <QtTest>
@@ -17,6 +18,55 @@ private slots:
     }
 
     void cleanup() { AppSettings().clear(); }
+
+    void revealTracksGraphemesAndBursts()
+    {
+        TextReveal reveal;
+        const QString combined = QStringLiteral("e\u0301");
+        const QString emoji = QStringLiteral("👩‍🚀");
+        const auto text = combined + emoji + "月";
+        reveal.revise(text, 100);
+        QCOMPARE(reveal.starts.size(), text.size());
+        QCOMPARE(reveal.starts[0], 100);
+        QCOMPARE(reveal.starts[1], 100);
+        for (int i = 2; i < text.size() - 1; ++i)
+            QCOMPARE(reveal.starts[i], 124);
+        QCOMPARE(reveal.starts.last(), 148);
+        const auto starts = reveal.starts;
+        reveal.revise(text + "光", 150);
+        QCOMPARE(reveal.starts.first(starts.size()), starts);
+        QVERIFY(reveal.starts.last() > 150);
+        reveal.revise(text + QString("光").repeated(8000), 160);
+        QCOMPARE(reveal.starts.first(starts.size()), starts);
+        QVERIFY(reveal.lastStart <= 160 + 621);
+        QVERIFY(reveal.active(160));
+        QVERIFY(!reveal.active(1300));
+    }
+
+    void revealRetainsUnchangedSpans()
+    {
+        TextReveal reveal;
+        reveal.revise("晨雾漫过湖面，远山渐渐清晰。", 0);
+        const auto first = reveal.starts;
+        reveal.revise("薄雾漫过湖面，远山逐渐清晰。", 2000);
+        QCOMPARE(reveal.starts[0], 2000);
+        QCOMPARE(reveal.starts.sliced(1, 8), first.sliced(1, 8));
+        QVERIFY(reveal.starts[9] > 2000);
+        QCOMPARE(reveal.starts.sliced(10), first.sliced(10));
+        const auto revised = reveal.starts;
+        reveal.revise(reveal.text, 2200);
+        QCOMPARE(reveal.starts, revised);
+        reveal.revise("薄雾漫过湖面，山逐渐清晰。", 3000);
+        QCOMPARE(reveal.starts.sliced(8), revised.sliced(9));
+        QVERIFY(!reveal.active(3000));
+        reveal.revise("薄雾漫过湖面，群山逐渐清晰。", 4000);
+        QCOMPARE(reveal.starts[7], 4000);
+        QCOMPARE(reveal.starts.sliced(8), revised.sliced(8));
+        reveal.revise("薄雾漫过湖面，青山清晰可见。", 4010);
+        QCOMPARE(reveal.starts.first(7), revised.first(7));
+        QVERIFY(reveal.starts[7] >= 4010);
+        QCOMPARE(reveal.starts[8], revised[8]);
+    }
 
     void draftDoesNotChangeRuntimeSettings()
     {

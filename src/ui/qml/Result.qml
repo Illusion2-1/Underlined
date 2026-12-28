@@ -34,8 +34,8 @@ Window {
             popup.moved = false
             popup.answer = null
         }
-        function onResult(content, dictionary, error, switchable, entries, retryable, preview, progress) {
-            popup.answer = { content, dictionary, error, switchable, entries, retryable, preview, progress }
+        function onResult(content, dictionary, error, switchable, entries, retryable, preview, progress, streamed) {
+            popup.answer = { content, dictionary, error, switchable, entries, retryable, preview, progress, streamed }
             if (!popup.visible)
                 popup.place()
         }

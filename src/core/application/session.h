@@ -17,6 +17,7 @@ struct Presentation {
     bool retryable = false;
     bool preview = false;
     QStringList progress;
+    bool streamed = false;
 };
 
 // Owns one selection. A new selection invalidates every outstanding callback.

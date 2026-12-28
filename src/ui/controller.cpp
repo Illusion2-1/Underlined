@@ -88,7 +88,7 @@ Controller::Controller(Session &session, GlossaryService &terms,
     connect(&session, &Session::present, this, [this](const Presentation &data) {
         anchor = data.anchor;
         emit result(data.content, data.view == View::Dictionary, data.error, data.switchable,
-                    UiModels::dictionary(data.entries), data.retryable, data.preview, data.progress);
+                    UiModels::dictionary(data.entries), data.retryable, data.preview, data.progress, data.streamed);
     });
 }
 

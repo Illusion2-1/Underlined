@@ -276,9 +276,12 @@ void Session::show(const QString &message, bool error, bool retryable)
 {
     Log::write(Log::Debug, "session.presenting", {{"session", sessionId}, {"view", viewName(query.view)},
                {"error", error}, {"retryable", retryable}});
+    const bool streamed = phase == Phase::Waiting && query.view == View::Translation && !error
+        && capabilities.testFlag(Capability::Streaming);
     phase = retryable ? Phase::Retryable : Phase::Showing;
     emit status(error ? qtTrId("status.error") : qtTrId("status.done"));
     Presentation data{anchor, query.view, message, error, switchable(), {}, retryable};
+    data.streamed = streamed;
     if (!error && query.view == View::Dictionary)
         data.entries = cache.entries;
     emit present(data);

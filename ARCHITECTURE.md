@@ -151,7 +151,9 @@ API 密钥通过 [CredentialStore](src/desktop/credentialstore.h) 在后台线�
 
 [Preview](src/services/inference/openai/preview.cpp) 按输出索引和条目 ID 区分并行调用，从 `write_translation` 的参数增量中解码译文。允许文本回退时，译文出现前可先显示普通文本。工具名与摘要标题独立于草稿策略。摘要按条目和分段更新，仅读取公开摘要的标题或首行，最多保留 120 个 UTF-16 单元。
 
-`Requester::preview(text, progress)` 同时替换当前草稿和进度。进入下一轮时丢弃草稿，保留上一轮工具提示直到新进度到达。会话只在翻译视图展示这两个临时字段，结束或取消后清空，均不写入结果缓存。[ResultBody](src/ui/qml/ResultBody.qml) 供小窗和移动端共用，灰色进度行独立于可滚动的正文，追加内容时保留阅读位置。
+`Requester::preview(text, progress)` 同时替换当前草稿和进度。普通纠正清空被拒绝的草稿。循环检查的首稿按 `write_translation` 增量预览，后续轮次保留 `InferencePlan::reviewDraft`。只有写入或编辑成功创建版本后才替换草稿，回看、无效版本和被拒绝的确认不改变显示内容。会话只在翻译视图展示这两个临时字段，结束或取消后清空，均不写入结果缓存。
+
+桌面与移动端共用 [ResultBody](src/ui/qml/ResultBody.qml)。[TextReveal](src/ui/textreveal.cpp) 按字素簇安排出字时间，追加时沿用已出现字符的时间戳，修订时用 Myers 差异算法保留未改动的片段。编辑距离超过 256 时保留公共前后缀，重新呈现中间区域。待显示队列约束在 620 毫秒内。[TranslationText](src/ui/translationtext.cpp) 用同一份 `QTextLayout` 绘制浅灰字和延迟上浮的深色字，绘制范围限于可见区域。动画由帧时钟驱动，复制和确认直接使用完整文本，不等待动画结束。
 
 [Codec](src/services/inference/openai/codec.cpp) 负责请求体、命名空间、工具调用及历史回放，遵循 [Responses 函数调用协议](https://developers.openai.com/api/docs/guides/function-calling)。程序仅接受完成的响应，从 `function_call.arguments` 解码 JSON。两条认证路径都使用 `store: false`。当 `Continue.appendReply` 为真时，保留原始用户消息（含图片），依次追加服务返回的推理项、工具调用及对应 `call_id` 的 `function_call_output`。普通纠正只重用上一次有效历史。普通消息、推理内容和 Markdown 都不作为译文来源。
 
@@ -174,7 +176,7 @@ API 密钥通过 [CredentialStore](src/desktop/credentialstore.h) 在后台线�
 
 ### 大模型翻译策略与草稿
 
-[TranslationPolicy](src/core/domain/translationpolicy.h) 只作用于前台大模型翻译。配置项为 `glossaryStrategy`、`sourceTolerance`、`sequentialThinking` 和 `loopConfirm`。前两项默认 `translator` 和 `names`，后两项独立且默认关闭。术语查询、分步记录、草稿和确认共用一次请求的历史，查询取消或结束后释放。严格模式与循环检查都隐藏译文草稿，保留进度。
+[TranslationPolicy](src/core/domain/translationpolicy.h) 只作用于前台大模型翻译。配置项为 `glossaryStrategy`、`sourceTolerance`、`sequentialThinking` 和 `loopConfirm`。前两项默认 `translator` 和 `names`，后两项独立且默认关闭。术语查询、分步记录、草稿和确认共用一次请求的历史，查询取消或结束后释放。严格模式单独使用时隐藏草稿，与循环检查同时开启时预览草稿，最终确认仍需通过严格校验。
 
 - **翻译前**。可选的 [分步工具](src/services/inference/tools/review.cpp) 参考 [MCP Sequential Thinking](https://github.com/modelcontextprotocol/servers/tree/main/src/sequentialthinking) 的编号和续步字段。在术语查询之后、写入之前，从 1 开始逐轮核对编号并回送本轮简短的用词决定。每步最多 480 个 UTF-16 单元，遇到 `nextThoughtNeeded=false` 或达到 4 步即进入写入阶段。
 - **循环检查**。首次只开放 `write_translation`，之后每轮从写入、查看、编辑和确认中调用一个工具。每次写入和编辑都会生成不可变的 UUID 版本，并返回校验结果和剩余轮数。可从任意旧版继续分支。未知 UUID 或校验不通过时返回错误供下一轮修正。只有 `confirm-uuid` 命中有效版本才能返回译文和语境。含首稿和确认最多 12 轮，超限后返回可重试错误。词典在切换视图时单独查询。

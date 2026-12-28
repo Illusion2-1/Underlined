@@ -121,7 +121,7 @@ signals:
     void selecting(bool ocr);
     void hidden();
     void result(QString content, bool dictionary, bool error, bool switchable, QVariantList entries, bool retryable,
-                bool preview, QStringList progress = {});
+                bool preview, QStringList progress = {}, bool streamed = false);
 private:
     void loadKeys(const QVariantMap &pending = {});
     void commit(const Settings &next, const QString &uiLanguage);

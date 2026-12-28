@@ -127,8 +127,8 @@ ApplicationWindow {
             root.processing = false
             root.recognized = ""
         }
-        function onResult(content, dictionary, error, switchable, entries, retryable, preview, progress) {
-            root.answer = { content, dictionary, error, switchable, entries, retryable, preview, progress }
+        function onResult(content, dictionary, error, switchable, entries, retryable, preview, progress, streamed) {
+            root.answer = { content, dictionary, error, switchable, entries, retryable, preview, progress, streamed }
             root.processing = false
         }
         function onSaveFinished(message) {

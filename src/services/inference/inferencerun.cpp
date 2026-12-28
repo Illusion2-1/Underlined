@@ -76,11 +76,13 @@ InferenceRun::InferenceRun(const InferenceInput &input)
     current.instructions += wordingRules(input.glossary.enabled);
     if (policy.sequentialThinking || policy.loopConfirm)
         current.instructions += " Prior checkpoints and drafts are reference material only. Never translate or append them.";
-    if (policy.loopConfirm)
+    if (policy.loopConfirm) {
         current.instructions += " Each write_translation saves a new draft. Review it in a later turn.";
-    if (!policy.loopConfirm && policy.sourceTolerance != "strict")
+        current.preview = PreviewMode::TranslationOnly;
+    } else if (policy.sourceTolerance != "strict") {
         current.preview = input.glossary.enabled || policy.sequentialThinking
             ? PreviewMode::TranslationOnly : PreviewMode::WithTextFallback;
+    }
     writing = current;
     if (input.glossary.enabled)
         discover(input);
@@ -324,6 +326,9 @@ Outcome InferenceRun::review(const ToolValue &value)
         return Failure{"error.reviewLimit", "review_limit", true};
 
     if (drafts.isEmpty()) {
+        // Later writes and edits replace a whole version. A partial replacement would
+        // temporarily delete the untouched suffix, so only stream the initial write.
+        current.preview = PreviewMode::None;
         current.tools.specs = {&viewDraft(), &editDraft(), &confirmDraft(), &writeTranslation()};
         current.instructions = writing.instructions + QString(
             " REVIEW PHASE. Call exactly ONE tool per turn. Compare the draft with the original for meaning, "
@@ -344,6 +349,7 @@ Outcome InferenceRun::review(const ToolValue &value)
         const auto parent = uuid;
         uuid = QUuid::createUuid().toString(QUuid::WithoutBraces);
         drafts.insert(uuid, {text, parent, check(text)});
+        current.reviewDraft = text;
     }
     const auto &draft = drafts.constFind(uuid).value();
     result.insert("uuid", uuid);

@@ -735,14 +735,22 @@ private slots:
             QVERIFY(last.progress.last().endsWith("sequential_thinking") && last.progress.last() != firstStep);
             QCOMPARE(body()["tools"].toArray().size(), 1);
             QCOMPARE(body()["tools"][0]["name"].toString(), "write_translation");
+            network.reply->chunk(R"(data: {"type":"response.output_item.added","output_index":1,"item":{"type":"function_call","name":"write_translation"}}
+
+data: {"type":"response.function_call_arguments.delta","output_index":1,"delta":"{\"translation\":\"Eos"}
+
+)");
+            QVERIFY(last.preview);
+            QCOMPARE(last.content, "Eos");
             send("write_translation", {{"translation", "Eos rises"}});
             QVERIFY(last.progress.last().endsWith("write_translation"));
-            QVERIFY(last.content.isEmpty() && !last.progress.join(" ").contains("Eos"));
+            QCOMPARE(last.content, "Eos rises");
+            QVERIFY(!last.progress.join(" ").contains("Eos"));
             QCOMPARE(output()["validation"].toString(), "untranslated_source");
             QCOMPARE(body()["tool_choice"].toString(), "required");
             QVERIFY(!body()["parallel_tool_calls"].toBool() && !body()["store"].toBool());
             QCOMPARE(body()["input"].toArray().size(), 13);
-            QVERIFY(!last.preview && translated.isEmpty() && glossary.snapshot().entries.isEmpty());
+            QVERIFY(last.preview && translated.isEmpty() && glossary.snapshot().entries.isEmpty());
         };
         start();
         const auto stale = output()["uuid"].toString();
@@ -755,15 +763,33 @@ private slots:
         QVERIFY(!id.isEmpty() && id != stale);
         send("view-uuid", {{"uuid", stale}});
         QCOMPARE(output()["error"].toString(), "unknown_uuid");
+        QCOMPARE(last.content, "Eos rises");
         send("view-uuid", {{"uuid", id}});
         QCOMPARE(output()["translation"].toString(), "Eos rises");
         send("confirm-uuid", {{"uuid", id}});
         QVERIFY(output()["error"].isString());
-        QVERIFY(last.progress.last().endsWith("confirm-uuid") && last.content.isEmpty());
+        QVERIFY(last.progress.last().endsWith("confirm-uuid") && last.preview);
+        QCOMPARE(last.content, "Eos rises");
+        network.reply->chunk(R"(data: {"type":"response.reasoning_summary_text.delta","delta":"Checking tense"}
+
+data: {"type":"response.output_item.added","output_index":1,"item":{"type":"function_call","name":"edit-uuid"}}
+
+data: {"type":"response.function_call_arguments.delta","output_index":1,"delta":"{\"translation\":\"Eos 升"}
+
+)");
+        QCOMPARE(last.content, "Eos rises");
+        QVERIFY(last.progress.last().endsWith("edit-uuid"));
         send("edit-uuid", {{"uuid", id}, {"translation", "Eos 升起了。"}});
-        QVERIFY(last.progress.last().endsWith("edit-uuid") && last.content.isEmpty());
+        QVERIFY(last.progress.last().endsWith("edit-uuid") && last.preview);
+        QCOMPARE(last.content, "Eos 升起了。");
         const auto branch = output()["uuid"].toString();
         QCOMPARE(output()["validation"].toString(), "ok");
+        send("edit-uuid", {{"uuid", branch}, {"translation", "Eos 升起来了。"}});
+        QCOMPARE(last.content, "Eos 升起来了。");
+        send("view-uuid", {{"uuid", branch}});
+        QCOMPARE(last.content, "Eos 升起来了。");
+        send("edit-uuid", {{"uuid", stale}, {"translation", "无效修改"}});
+        QCOMPARE(last.content, "Eos 升起来了。");
         QVERIFY(translated.isEmpty() && glossary.snapshot().entries.isEmpty());
         const auto history = body()["input"].toArray();
         QCOMPARE(history.size(), 1 + turn * 3);
@@ -774,7 +800,7 @@ private slots:
         }
         send("confirm-uuid", {{"uuid", branch}});
         QCOMPARE(last.content, "Eos 升起了。");
-        QVERIFY(last.progress.isEmpty());
+        QVERIFY(last.progress.isEmpty() && !last.preview && last.streamed);
         QCOMPARE(translated.count(), 1);
         QCOMPARE(measured.count(), 1);
         const auto usage = measured.first().first().value<RequestUsage>();

@@ -97,10 +97,10 @@ void Stream::restart(const char *outcome, const char *reason)
     data.clear();
     const auto lines = draft.progress(metrics.requests);
     draft = {};
-    // Drop rejected drafts immediately. Keep the last tool visible until the next turn speaks.
+    // Regular corrections clear the preview. Review keeps the last saved version.
     QPointer<Stream> guard(this);
     if (translating)
-        emit preview({}, lines);
+        emit preview(codec.plan().reviewDraft, lines);
     if (guard)
         start();
 }
@@ -167,9 +167,14 @@ void Stream::complete(const QJsonDocument &response)
     const auto items = response["output"].toArray();
     for (int i = 0; i < items.size(); ++i)
         observeItem(items.at(i), i, "tools.call");
+    const auto previous = codec.plan().reviewDraft;
     auto outcome = codec.complete(response);
-    if (const auto *next = std::get_if<Inference::Continue>(&outcome))
+    if (const auto *next = std::get_if<Inference::Continue>(&outcome)) {
+        if (previous != codec.plan().reviewDraft)
+            Log::write(Log::Debug, "stream.draft_updated", trace.context({
+                {"initial", previous.isEmpty()}, {"utf16_units", codec.plan().reviewDraft.size()}}));
         return restart(next->appendReply ? "tool_reply" : "correction", next->reason);
+    }
     if (const auto *error = std::get_if<Inference::Failure>(&outcome))
         return fail({qtTrId(error->messageId), error->retryable, error->reason});
     stop("completed");
@@ -257,6 +262,6 @@ void Stream::read(bool end)
         previewStarted = true;
         Log::write(Log::Debug, "stream.preview_started", trace.context());
     }
-    emit preview(text, draft.progress(metrics.requests));
+    emit preview(text.isEmpty() ? codec.plan().reviewDraft : text, draft.progress(metrics.requests));
 }
 }

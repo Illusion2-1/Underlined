@@ -12,6 +12,7 @@ struct InferencePlan {
     QString instructions;
     QString content;
     PreviewMode preview = PreviewMode::None;
+    QString reviewDraft; // Latest saved version stays visible while another tool is running.
     QString toolOutput;
     QByteArray jpeg;
 };

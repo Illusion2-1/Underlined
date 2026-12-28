@@ -27,6 +27,8 @@ qt_add_qml_module(underlined_ui STATIC
     QML_FILES ${views}
     SOURCES
         controller.h controller.cpp
+        translationtext.h translationtext.cpp
+        textreveal.h textreveal.cpp
         settings.h settings.cpp
         credentials.h credentials.cpp
         usagetracker.h usagetracker.cpp

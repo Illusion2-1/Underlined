@@ -211,7 +211,7 @@ private slots:
         input.language = "ZH-HANS";
         input.policy.loopConfirm = true;
         InferenceRun run(input);
-        QCOMPARE(run.plan().preview, PreviewMode::None);
+        QCOMPARE(run.plan().preview, PreviewMode::TranslationOnly);
         const auto send = [&](const ToolCall &call) {
             const auto outcome = run.advance({call});
             QVERIFY(std::holds_alternative<Continue>(outcome));
@@ -219,6 +219,8 @@ private slots:
         };
         const auto result = [&] { return QJsonDocument::fromJson(run.plan().toolOutput.toUtf8()); };
         send({"write_translation", {{"translation", "foreign text"}}});
+        QCOMPARE(run.plan().preview, PreviewMode::None);
+        QCOMPARE(run.plan().reviewDraft, "foreign text");
         const auto root = result()["uuid"].toString();
         QVERIFY(!QUuid(root).isNull());
         send({"confirm-uuid", {{"uuid", root}}});
@@ -234,8 +236,10 @@ private slots:
         QVERIFY(result()["parent_uuid"].isUndefined());
         send({"view-uuid", {{"uuid", first}}});
         QCOMPARE(result()["translation"].toString(), "初版");
+        QCOMPARE(run.plan().reviewDraft, "全新版本");
         send({"view-uuid", {{"uuid", QUuid::createUuid().toString(QUuid::WithoutBraces)}}});
         QCOMPARE(result()["error"].toString(), "unknown_uuid");
+        QCOMPARE(run.plan().reviewDraft, "全新版本");
         const auto confirmed = run.advance({{"confirm-uuid", {{"uuid", first}}}});
         QVERIFY(std::holds_alternative<LookupOutput>(confirmed));
         QCOMPARE(std::get<LookupOutput>(confirmed).translation, "初版");
