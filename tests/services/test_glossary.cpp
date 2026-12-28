@@ -556,7 +556,7 @@ private slots:
             QVERIFY(!network.body.contains("Unrelated"));
             auto *initial = network.reply;
             initial->chunk("data: {\"type\":\"response.output_text.delta\",\"delta\":\"private\"}\n\n");
-            QVERIFY(!last.preview);
+            QVERIFY(last.state == ResultState::Waiting);
             initial->chunk(discovery(summary));
             QVERIFY(network.reply != initial);
             body = QJsonDocument::fromJson(network.body);
@@ -680,7 +680,7 @@ private slots:
 data: {"type":"response.function_call_arguments.delta","output_index":1,"delta":"{\"translation\":\"Eos"}
 
 )");
-            QVERIFY(last.preview);
+            QVERIFY(last.state == ResultState::Preview);
             QCOMPARE(last.content, "Eos");
             send("write_translation", {{"translation", "Eos rises"}});
             QVERIFY(last.progress.last().endsWith("write_translation"));
@@ -690,7 +690,7 @@ data: {"type":"response.function_call_arguments.delta","output_index":1,"delta":
             QCOMPARE(body()["tool_choice"].toString(), "required");
             QVERIFY(!body()["parallel_tool_calls"].toBool() && !body()["store"].toBool());
             QCOMPARE(body()["input"].toArray().size(), 13);
-            QVERIFY(last.preview && translated.isEmpty() && glossary.snapshot().entries().isEmpty());
+            QVERIFY(last.state == ResultState::Preview && translated.isEmpty() && glossary.snapshot().entries().isEmpty());
         };
         start();
         const auto stale = output()["uuid"].toString();
@@ -708,7 +708,7 @@ data: {"type":"response.function_call_arguments.delta","output_index":1,"delta":
         QCOMPARE(output()["translation"].toString(), "Eos rises");
         send("confirm-uuid", {{"uuid", id}});
         QVERIFY(output()["error"].isString());
-        QVERIFY(last.progress.last().endsWith("confirm-uuid") && last.preview);
+        QVERIFY(last.progress.last().endsWith("confirm-uuid") && last.state == ResultState::Preview);
         QCOMPARE(last.content, "Eos rises");
         network.reply->chunk(R"(data: {"type":"response.reasoning_summary_text.delta","delta":"Checking tense"}
 
@@ -720,7 +720,7 @@ data: {"type":"response.function_call_arguments.delta","output_index":1,"delta":
         QCOMPARE(last.content, "Eos rises");
         QVERIFY(last.progress.last().endsWith("edit-uuid"));
         send("edit-uuid", {{"uuid", id}, {"translation", "Eos 升起了。"}});
-        QVERIFY(last.progress.last().endsWith("edit-uuid") && last.preview);
+        QVERIFY(last.progress.last().endsWith("edit-uuid") && last.state == ResultState::Preview);
         QCOMPARE(last.content, "Eos 升起了。");
         const auto branch = output()["uuid"].toString();
         QCOMPARE(output()["validation"].toString(), "ok");
@@ -740,7 +740,7 @@ data: {"type":"response.function_call_arguments.delta","output_index":1,"delta":
         }
         send("confirm-uuid", {{"uuid", branch}});
         QCOMPARE(last.content, "Eos 升起了。");
-        QVERIFY(last.progress.isEmpty() && !last.preview && last.streamed);
+        QVERIFY(last.progress.isEmpty() && last.state == ResultState::Complete && last.streamed);
         QCOMPARE(translated.count(), 1);
         QCOMPARE(measured.count(), 1);
         const auto usage = measured.first().first().value<RequestUsage>();
@@ -830,7 +830,7 @@ data: {"type":"response.function_call_arguments.delta","output_index":1,"delta":
         session.begin(CaptureMode::Text, settings);
         capture.select("Eos left");
         network.reply->respond(response("glossary", {{"terms", "bad"}}));
-        QVERIFY(last.error);
+        QVERIFY(last.state == ResultState::Failed);
         session.begin(CaptureMode::Text, settings);
         capture.select("Eos left");
         network.reply->respond(discovery("a goddess"));
@@ -842,20 +842,20 @@ data: {"type":"response.function_call_arguments.delta","output_index":1,"delta":
                                {"arguments", "{\"translation\":\"wrong\"}"}};
         const QJsonObject added{{"type", "response.output_item.added"}, {"output_index", 0}, {"item", item}};
         first->chunk("data: " + QJsonDocument(added).toJson(QJsonDocument::Compact) + "\n\n");
-        QVERIFY(last.preview);
+        QVERIFY(last.state == ResultState::Preview);
         QCOMPARE(last.content, "wrong");
         first->respond(response("write_translation", {{"translation", "她走了。"}}, true));
         QVERIFY(network.reply != first);
-        QVERIFY(!last.preview && last.content != "wrong");
+        QVERIFY(last.state == ResultState::Waiting && last.content != "wrong");
         session.toggle();
         session.toggle();
-        QVERIFY(!last.preview && last.content != "wrong");
+        QVERIFY(last.state == ResultState::Waiting && last.content != "wrong");
         const auto corrected = QJsonDocument::fromJson(network.body);
         QCOMPARE(corrected["input"], initial["input"]);
         QCOMPARE(corrected["tools"], initial["tools"]);
         QVERIFY(corrected["instructions"] != initial["instructions"]);
         network.reply->respond(missing);
-        QVERIFY(last.error && last.retryable);
+        QVERIFY(last.state == ResultState::Failed && last.retryable);
         QCOMPARE(measured.size(), 1);
         const auto usage = measured.first()[0].value<RequestUsage>();
         QCOMPARE(usage.requests, 3);
@@ -1010,7 +1010,7 @@ data: {"type":"response.function_call_arguments.delta","output_index":1,"delta":
         const auto dropped = deepLResponse("跟随诺瓦，然后是伊奥斯。");
         reply->respond(dropped);
         QCOMPARE(network.reply, reply);
-        QVERIFY(!last.error && !last.retryable);
+        QVERIFY(last.state == ResultState::Complete && !last.retryable);
         QCOMPARE(last.content, "跟随诺瓦，然后是伊奥斯。");
         QCOMPARE(translated.count(), 1);
         QCOMPARE(measured.count(), 1);
@@ -1022,12 +1022,12 @@ data: {"type":"response.function_call_arguments.delta","output_index":1,"delta":
         session.begin(CaptureMode::Text, settings);
         capture.select(source);
         network.reply->respond(deepLResponse("<text/>"));
-        QVERIFY(last.error);
+        QVERIFY(last.state == ResultState::Failed);
         QCOMPARE(last.content, qtTrId("error.noText"));
         session.begin(CaptureMode::Text, settings);
         capture.select(source);
         network.reply->respond(deepLResponse("<!DOCTYPE text [<!ENTITY x 'bad'>]><text>&x;</text>"));
-        QVERIFY(last.error);
+        QVERIFY(last.state == ResultState::Failed);
         QCOMPARE(last.content, qtTrId("error.noText"));
         QCOMPARE(translated.count(), 1);
     }

@@ -207,10 +207,10 @@ private slots:
         capture.select("stone");
         const auto body = network.body;
         network.reply->fail(QNetworkReply::HostNotFoundError);
-        QVERIFY(latest.error && latest.retryable);
+        QVERIFY(latest.state == ResultState::Failed && latest.retryable);
         QCOMPARE(usage.failureReason, "network_error");
         session.retry();
-        QVERIFY(!latest.error && !latest.retryable);
+        QVERIFY(latest.state == ResultState::Waiting && !latest.retryable);
         QCOMPARE(network.body, body);
         auto *retry = network.reply;
         session.retry();
@@ -233,7 +233,7 @@ private slots:
         session.retry();
         auto *last = network.reply;
         last->respond({}, 404);
-        QVERIFY(latest.error && !latest.retryable);
+        QVERIFY(latest.state == ResultState::Failed && !latest.retryable);
         QCOMPARE(usage.failureReason, "not_found");
         session.retry();
         session.toggle();

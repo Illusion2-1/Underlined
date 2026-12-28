@@ -6,19 +6,20 @@ Window {
     id: popup
     objectName: "popup"
     required property Controller controller
+    required property var desktop
     transientParent: null
     flags: Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint
     color: "transparent"
-    property var answer: null
-    readonly property bool dictionary: !!answer?.dictionary
-    readonly property bool switchable: !!answer?.switchable
-    readonly property bool error: !!answer?.error
-    readonly property bool retryable: !!answer?.retryable
-    readonly property bool preview: !!answer?.preview
+    readonly property resultModel answer: controller.result
+    readonly property bool dictionary: answer.dictionary
+    readonly property bool switchable: answer.switchable
+    readonly property bool error: answer.error
+    readonly property bool retryable: answer.retryable
+    readonly property bool preview: answer.preview
     property bool moved: false
     property point offset
     function place(dx = 0, dy = 0) {
-        offset = controller.place(popup, Qt.size(card.width, card.height), moved, Qt.point(dx, dy))
+        offset = desktop.place(popup, Qt.size(card.width, card.height), moved, Qt.point(dx, dy))
     }
     onClosing: controller.dismiss()
     onActiveChanged: {
@@ -32,13 +33,11 @@ Window {
         function onHidden() {
             popup.hide()
             popup.moved = false
-            popup.answer = null
         }
-        function onResult(content, dictionary, error, switchable, entries, retryable, preview, progress, streamed) {
-            popup.answer = { content, dictionary, error, switchable, entries, retryable, preview, progress, streamed }
-            if (!popup.visible)
-                popup.place()
-        }
+    }
+    onAnswerChanged: {
+        if (answer.active && !visible)
+            place()
     }
     Rectangle {
         id: card
@@ -81,7 +80,7 @@ Window {
             AbstractButton {
                 objectName: "copyResult"
                 implicitWidth: 32; implicitHeight: 28
-                visible: !popup.error && !popup.preview && popup.controller.status === qsTrId("status.done")
+                visible: popup.answer.complete
                 contentItem: Text {
                     text: qsTrId("result.copy"); font.pixelSize: 12; color: "#69738a"
                     verticalAlignment: Text.AlignVCenter

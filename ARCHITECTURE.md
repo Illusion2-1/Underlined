@@ -13,14 +13,17 @@
 | [Bergamot / Marian](cmake/bergamot/CMakeLists.txt) | `underlined_decoder` | 进程内 CPU 推理、模型加载和释放 |
 | [src/desktop](src/desktop) | `underlined_desktop` | 取词、OCR、全局热键和系统密钥管理器 |
 | [src/android](src/android) 与 [packaging/android](packaging/android) | `underlined_android` 和 Android Activity | 系统选区与分享、图片输入、本机 OCR、Android Keystore |
-| [src/ui](src/ui) | `underlined_ui` | 控制器、设置、浮窗定位与 [QML 组件](src/ui/qml) |
+| [src/ui](src/ui) | `underlined_ui` | 控制器、设置、结果模型与 [QML 组件](src/ui/qml) |
+| [DesktopActions](src/app/desktopactions.cpp) | `underlined_desktop_ui` | 桌面快捷键、选区提示、框选层和浮窗定位 |
 | [src/app](src/app) | `Underlined` | 组装上述模块、启动程序与辅助取词进程 |
 
 核心层分为三个目录。
 
 - [domain](src/core/domain) 定义查询、结果、用量、术语表快照和匹配规则。
-- [ports](src/core/ports) 定义取词、请求器、服务目录、术语持久化等接口。
+- [ports](src/core/ports) 定义取词、请求器、服务目录、术语持久化和系统凭据读写接口。
 - [application](src/core/application) 负责划词会话、术语管理与后台定译的生命周期。应用入口将同一个术语服务注入会话和控制器，控制器负责向 QML 暴露数据。
+
+[应用入口](src/app/main.cpp) 在桌面端注入 `Controller` 和 `DesktopActions`，在 Android 端注入 `Controller` 和 `AndroidInput`。共享的 `underlined_ui` 只依赖核心层、存储层和 Qt。桌面应用通过 `underlined_desktop_ui` 连接共享 UI 与桌面后端，Android 应用直接链接 `underlined_android`。
 
 桌面端和 Android 端分别实现取词接口。存储层实现 [GlossaryRepository](src/core/ports/glossaryrepository.h)，每次修改在一个事务中完成。推理计划和工具可以仅链接核心层运行。具体网络协议和认证实现在 `underlined_services` 中，界面层和服务适配器通过存储层访问本地配置。
 
@@ -42,13 +45,17 @@ Log::write(Log::Debug, "capture.reading", {{"session", sessionId}});
 
 ## 一次划词
 
-1. 系统热键和仪表盘按钮都调用 `Controller::begin`。[Session](src/core/application/session.cpp) 结束上一轮工作，记录设置快照并进入 `Selecting`。
+1. 系统热键和仪表盘按钮都调用 [DesktopActions::begin](src/app/desktopactions.cpp)。读取凭据期间忽略触发，重复触发原生划词会取消当前选区。其余请求由 `Controller::begin` 附上当前设置。[Session](src/core/application/session.cpp) 结束上一轮工作，记录设置快照并进入 `Selecting`。
 2. [ScreenCapture](src/desktop/screencapture.cpp) 选择目标屏幕。直接划词优先由源程序选中和高亮文字，截图模式由 QML 记录矩形。程序保存松手位置作为结果窗锚点，进入 `Reading`。业务坐标使用 Qt 逻辑像素。
 3. Linux 原生划词监听本次新产生的 PRIMARY 选区。Windows 和 macOS 通过子进程读取 UI Automation 或 Accessibility 的已选文本。OCR 先裁剪截图，再通过标准输入把 PNG 交给本机 Tesseract。
 4. 选区有效且缓存未命中时，会话调用 [RequestFactory::create](src/core/ports/requestfactory.h)。创建失败时显示错误。成功后进入 `Waiting`，连接结果信号并调用 `Requester::start()`。
 5. 请求器通过 `finished(LookupResult, bool retryable)` 返回结构化数据或错误。会话分别缓存译文和词典条目，在 `Showing` 阶段展示当前视图。网络错误、超时和 HTTP 5xx 会进入 `Retryable`，允许用户用原选区和设置重试，保留另一视图已取得的结果。关闭回到 `Idle`，清空选区数据。
 
-[结果窗](src/ui/qml/Result.qml) 在标题区启动系统拖动。Wayland 下小窗位于全屏透明窗口中，[Controller::place](src/ui/controller.cpp) 同步移动卡片和可接收鼠标输入的区域。拖动后按当前位置适应内容高度，下一次划词再使用新锚点。启用点击外部关闭时，仅在首次显示小窗时请求激活，失去焦点后关闭。
+[Session](src/core/application/session.h) 通过 `Presentation` 描述当前视图。只有进度、没有草稿时状态为 `Waiting`，出现译文草稿后为 `Preview`，最终结果和缓存命中为 `Complete`，失败为 `Failed`。能否重试由失败结果的 `retryable` 决定。关闭时 `hidden` 还会通知选区层和正在识别图片的页面，即使此时尚无译文。
+
+[Controller](src/ui/controller.cpp) 每次接收展示数据时构造一份只读 [ResultModel](src/ui/resultmodel.h)，关闭时将其重置为 `Hidden`。[桌面浮窗](src/ui/qml/Result.qml) 和[移动结果页](src/ui/qml/MobileResult.qml) 读取同一个 `controller.result` 属性。只有 `complete` 为真时才显示复制按钮。[ResultBody](src/ui/qml/ResultBody.qml) 直接读取完整译文或将词典条目排成纯文本，状态文案和动画进度均不参与判断。
+
+[结果窗](src/ui/qml/Result.qml) 在标题区启动系统拖动。Wayland 下小窗位于全屏透明窗口中，[DesktopActions::place](src/app/desktopactions.cpp) 同步移动卡片和可接收鼠标输入的区域。拖动后按当前位置适应内容高度，下一次划词再使用新锚点。启用点击外部关闭时，仅在首次显示小窗时请求激活，失去焦点后关闭。
 
 每轮操作使用递增序号，过期回调无法写回当前会话。会话独占请求器，销毁未完成的请求器会取消工作。等待双工具结果时右键只改变当前视图，其余情况下切换视图会取消原请求并优先读取缓存。
 
@@ -56,7 +63,7 @@ Log::write(Log::Debug, "capture.reading", {{"session", sessionId}});
 
 [ReceiveActivity](packaging/android/src/io/underlined/app/ReceiveActivity.java) 接收 [PROCESS_TEXT](https://developer.android.com/reference/android/content/Intent#ACTION_PROCESS_TEXT) 和 [SEND](https://developer.android.com/training/sharing/receive)。系统文本控件可能要求返回结果，接收页只提取文字或单张图片的 `content://` URI，转发到应用自己的任务并结束，不回写选区。这样能复用已有 Qt 实例。[MainActivity](packaging/android/src/io/underlined/app/MainActivity.java) 在冷启动时保留最新输入，等 QML 和 JNI 就绪后交付，热启动由 `onNewIntent` 交付。
 
-[Mobile.qml](src/ui/qml/Mobile.qml) 等待密钥加载完成后提交文字。分享、系统选图和系统相机共用后台解码与 [框选预览](src/ui/qml/ImageSelection.qml)。框选坐标相对于实际绘制区域归一化，旋转时保留选区。Java 在裁剪前核对图片编号。[AndroidInput](src/android/androidinput.cpp) 把结果排队交给 Qt 线程，会话序号过滤迟到的识别结果。原始位图只留在 Java 侧，预览不进入服务请求。
+[Mobile.qml](src/ui/qml/Mobile.qml) 负责页面布局、弹层与键盘。[MobileFlow](src/ui/qml/MobileFlow.qml) 接收输入、等待凭据加载并提交文字，协调图片预览、设置覆盖和返回动作。分享、系统选图和系统相机共用后台解码与 [框选预览](src/ui/qml/ImageSelection.qml)。框选坐标相对于实际绘制区域归一化，旋转时保留选区。Java 在裁剪前核对图片编号 `imageToken`。同一张图可以多次框选，每次都有新的会话请求序号。[AndroidInput](src/android/androidinput.cpp) 在 Qt 线程核对 `activeRequest` 后才通知页面识别文本，`Session` 再检查序号和取词阶段。原始位图只留在 Java 侧，预览不进入服务请求。
 
 [MobileSheet](src/ui/qml/MobileSheet.qml) 提供首页快捷选择和设置页的触控菜单。设置页由 Loader 按需创建，返回时销毁表单草稿。只打开设置不会结束已有会话，提交配置时由 `SettingsFlow::commit` 结束会话。图片结果返回预览时保留框选范围，关闭预览时释放位图。从外部应用唤起时，“返回原应用”会清空此次输入和结果，再将任务移到后台。
 
@@ -72,7 +79,7 @@ Log::write(Log::Debug, "capture.reading", {{"session", sessionId}});
 
 ## 界面控制器
 
-[Controller](src/ui/controller.cpp) 保留 QML 使用的属性、信号和方法，负责连接会话、术语表、快捷键、取词与窗口操作。它持有一份服务目录，供以下组件在控制器存活期间使用。
+[Controller](src/ui/controller.cpp) 保留 QML 使用的属性、信号和方法，负责连接会话、术语表、设置、账号和用量统计。它持有一份服务目录，供以下组件在控制器存活期间使用。
 
 | 组件 | 职责 |
 | --- | --- |
@@ -97,7 +104,7 @@ Log::write(Log::Debug, "capture.reading", {{"session", sessionId}});
 
 [AppSettings](src/storage/appsettings.cpp) 将 [设置读写](src/ui/settings.cpp) 和用量统计统一到 `QStandardPaths::GenericConfigLocation` 下的 `.Underlined/settings.ini`。文件首次创建时，按白名单导入旧 QSettings 的服务、语言、模型、合法基础地址和每日数值，保留原存储。测试模式使用临时目录。
 
-API 密钥通过 [CredentialStore](src/desktop/credentialstore.h) 在后台线程读写。一个应用条目保存用户明确提交的密钥集合，支持一次替换多份密钥，移除最后一份时删除条目。Windows 使用通用凭据，macOS 使用 Security 框架，Linux 通过标准输入将数据传给 `secret-tool`。读失败和条目不存在分别处理。已保存的密钥优先于同名环境变量。QML 的 `preferences` 只提供凭据名称与状态。保存时先校验地址，再写入密钥管理器，成功后才更新普通设置并发出 `saveFinished`。冒烟测试不访问系统凭据，界面测试使用注入的内存实现。
+[CredentialStore](src/core/ports/credentialstore.h) 只定义读写协议。[systemCredentialStore](src/platform/credentials.h) 由各平台实现，应用入口将实例注入控制器，`Credentials` 在后台线程读写 API 密钥。一个应用条目保存用户明确提交的密钥集合，支持一次替换多份密钥，移除最后一份时删除条目。Windows 使用通用凭据，macOS 使用 Security 框架，Linux 通过标准输入将数据传给 `secret-tool`。读失败和条目不存在分别处理。已保存的密钥优先于同名环境变量。QML 的 `preferences` 只提供凭据名称与状态。保存时先校验地址，再写入密钥管理器，成功后才更新普通设置并发出 `saveFinished`。冒烟测试不访问系统凭据，界面测试使用注入的内存实现。
 
 ### 首次向导与配置链接
 
@@ -219,7 +226,7 @@ QML 加载后，`Controller::startSetup` 调用 `UserSettings::setupNeeded`，�
 1. 在 [src/services](src/services) 的对应目录新增适配器，在 [makeApiFactory](src/services/providers.h) 中注册并更新 [服务层构建文件](src/services/CMakeLists.txt)。同一视图的服务 ID 必须唯一。密钥字段留空表示无需密钥，使用同一环境变量名的服务共享凭据。设置页和仪表盘根据目录生成选项。
 2. 新推理服务按声明的能力处理对应的 `Translation`、`Dictionary`、`Both` 或 `Glossary` 任务，在适配器内部将目标协议转换为统一结果。可以复用现有 HTTP 请求器，也可以实现自定义 `Requester`，在销毁时终止未完成的操作。
 3. 更换取词技术时遵守 [Capture](src/core/ports/capture.h) 的 `reading → finished`（文本）、`reading → imageReady`（图片）或 `cancelled` 信号约定。新增桌面平台时在 [src/desktop](src/desktop) 实现平台接口，在该目录的 CMake 分支中选取源文件，并添加预设和 Conan 配置。
-4. `make test` 运行启动、[会话](tests/core/test_session.cpp)、[术语匹配](tests/core/test_terminology.cpp)、[日志](tests/core/test_logging.cpp)、[服务](tests/services/test_services.cpp)、[离线翻译](tests/services/test_offline.cpp)、[术语表](tests/services/test_glossary.cpp)、[推理计划与工具](tests/services/test_inference.cpp)、[Responses 协议](tests/services/test_responses.cpp)、[ChatGPT 授权和流式推理](tests/services/test_chatgpt.cpp)、[桌面](tests/desktop/test_desktop.cpp)、[界面组件逻辑](tests/ui/test_uimodels.cpp) 和 [界面](tests/ui/test_ui.cpp) 十三组检查。ChatGPT 测试使用临时签名密钥与真实本机回调，不使用个人账号。外部网络由 [FakeNetwork](tests/support/fakenetwork.h) 拦截。安装 Tesseract 和英文语言包后可测试合成截图识别。`UNDERLINED_PREVIEW=1 make test` 在原生构建目录输出仪表盘、设置、译文和词典预览。仪表盘预览使用合成数据，包含空状态、混合服务与小窗口布局。
+4. `make test` 运行启动、[会话](tests/core/test_session.cpp)、[术语匹配](tests/core/test_terminology.cpp)、[日志](tests/core/test_logging.cpp)、[服务](tests/services/test_services.cpp)、[离线翻译](tests/services/test_offline.cpp)、[术语表](tests/services/test_glossary.cpp)、[推理计划与工具](tests/services/test_inference.cpp)、[Responses 协议](tests/services/test_responses.cpp)、[ChatGPT 授权和流式推理](tests/services/test_chatgpt.cpp)、[桌面](tests/desktop/test_desktop.cpp)、[界面组件逻辑](tests/ui/test_uimodels.cpp)、[设置](tests/ui/test_settings.cpp) 和[界面](tests/ui/test_ui.cpp) 十四组检查。Qt 6.6 及以上版本还在桌面测试中加载移动页面，向两端回放相同的进度、草稿、切换、失败、重试和完成事件，检查复制内容与请求次数。ChatGPT 测试使用临时签名密钥与真实本机回调，不使用个人账号。外部网络由 [FakeNetwork](tests/support/fakenetwork.h) 拦截。安装 Tesseract 和英文语言包后可测试合成截图识别。`UNDERLINED_PREVIEW=1 make test` 在原生构建目录输出仪表盘、设置、译文和词典预览。仪表盘预览使用合成数据，包含空状态、混合服务与小窗口布局。
 
 [术语表性能基准](tests/core/bench_glossary.cpp) 仅链接核心层，按需构建，不参与常规测试。Linux Release 构建下可运行以下命令，参数为词条数，默认 10,000。首次建索引单独计时，其余各项预热一次后取九次中位数。重建计时不含 SQLite 读取和界面更新。
 

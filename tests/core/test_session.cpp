@@ -15,13 +15,15 @@ private slots:
         session.begin(CaptureMode::Text, {});
         capture.select("  about ");
         QCOMPARE(factory.calls.last().text, "about");
+        QCOMPARE(latest.state, ResultState::Waiting);
         QCOMPARE(latest.anchor, QPoint(33, 77));
         emit factory.current->finished(LookupOutput{"关于", {}});
+        QCOMPARE(latest.state, ResultState::Complete);
         session.toggle();
         QCOMPARE(factory.calls.last().view, View::Dictionary);
         const auto late = factory.current;
         session.toggle();
-        QCOMPARE(latest.content, "关于");
+        QCOMPARE(latest.state, ResultState::Complete);
         QVERIFY(late.isNull());
         QCOMPARE(latest.content, "关于");
         session.toggle();
@@ -32,7 +34,7 @@ private slots:
         QCOMPARE(factory.calls.size(), 3);
         session.begin(CaptureMode::Ocr, {});
         capture.select(" ");
-        QVERIFY(latest.error && !latest.switchable);
+        QVERIFY(latest.state == ResultState::Failed && !latest.switchable);
         QCOMPARE(factory.calls.size(), 3);
     }
 

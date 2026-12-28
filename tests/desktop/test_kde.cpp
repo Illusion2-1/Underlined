@@ -1,3 +1,4 @@
+#include "app/desktopactions.h"
 #include "storage/sqliteglossary.h"
 #include "core/application/glossaryservice.h"
 #include "desktop/desktop.h"
@@ -58,14 +59,16 @@ private slots:
         GlossaryService glossary(factory, repository);
         Session session(capture, factory, &glossary);
         std::unique_ptr<Shortcuts> keys(Shortcuts::create(nullptr));
-        Controller controller(session, glossary, screen, *keys, {});
+        Controller controller(session, glossary, {});
+        DesktopActions desktop(controller, screen, *keys);
         controller.apply({{"closeOnClickOutside", true}});
         QQmlApplicationEngine engine;
-        engine.setInitialProperties({{"controller", QVariant::fromValue(&controller)}});
+        engine.setInitialProperties({{"controller", QVariant::fromValue(&controller)},
+                                     {"desktop", QVariant::fromValue(&desktop)}});
         engine.loadFromModule("Underlined", "Result");
         QVERIFY(!engine.rootObjects().isEmpty());
         auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
-        controller.begin(false);
+        desktop.begin(false);
         capture.select("stone");
         QVERIFY(window && QTest::qWaitForWindowActive(window));
         const auto start = window->mask().boundingRect().topLeft();

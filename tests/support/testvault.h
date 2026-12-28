@@ -1,6 +1,6 @@
 #pragma once
 
-#include "desktop/credentialstore.h"
+#include "core/ports/credentialstore.h"
 
 class TestVault final : public CredentialStore
 {

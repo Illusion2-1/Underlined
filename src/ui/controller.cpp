@@ -11,16 +11,9 @@
 #include <QStandardPaths>
 
 Controller::Controller(Session &session, GlossaryService &terms,
-#ifndef Q_OS_ANDROID
-                       ScreenCapture &capture, Shortcuts &keys,
-#endif
                        const ApiCatalog &catalog,
                        std::shared_ptr<CredentialStore> vault)
-    : session(session), terms(terms),
-#ifndef Q_OS_ANDROID
-      capture(capture), hotkeys(keys),
-#endif
-      catalog(catalog),
+    : session(session), terms(terms), catalog(catalog),
       credentials(this->catalog, std::move(vault)), config(this->catalog, credentials.initialKeys()),
       tracker(this->catalog), settingsFlow(config, credentials, session, terms, tracker)
 {
@@ -42,7 +35,6 @@ Controller::Controller(Session &session, GlossaryService &terms,
         }
     }
     connect(&config, &UserSettings::changed, this, &Controller::settingsChanged);
-    connect(&config, &UserSettings::changed, this, &Controller::shortcutsChanged);
     connect(&credentials, &Credentials::busyChanged, this, &Controller::keyringBusyChanged);
     connect(&settingsFlow, &SettingsFlow::keysReady, this, &Controller::settingsChanged);
     connect(&settingsFlow, &SettingsFlow::saveFinished, this, &Controller::saveFinished);
@@ -50,26 +42,13 @@ Controller::Controller(Session &session, GlossaryService &terms,
     connect(&terms, &GlossaryService::statusChanged, this, &Controller::glossaryStatusChanged);
     settingsFlow.start(models.get(), account.get());
 
-#ifndef Q_OS_ANDROID
-    connect(&keys, &Shortcuts::activated, this, [this](CaptureMode mode) {
-        Log::write(Log::Debug, "shortcuts.activated", {{"mode", mode == CaptureMode::Ocr ? "ocr" : "text"}});
-        begin(mode == CaptureMode::Ocr);
+    connect(&session, &Session::hidden, this, [this] {
+        const bool visible = currentResult.active();
+        currentResult = {};
+        emit hidden();
+        if (visible)
+            emit resultChanged();
     });
-    connect(&keys, &Shortcuts::bindings, this, [this](QString text, QString ocr, QString state) {
-        Log::write(state == "shortcuts.enabled" ? Log::Info : Log::Warning, "shortcuts.bindings",
-                   {{"status", state}, {"text", !text.isEmpty()}, {"ocr", !ocr.isEmpty()}});
-        labels = {text, ocr, state};
-        emit shortcutsChanged();
-    });
-    connect(&keys, &Shortcuts::configurationFailed, this, &Controller::shortcutConfigurationFailed);
-    connect(this, &Controller::shortcutConfigurationFailed, this, [] {
-        Log::write(Log::Warning, "shortcuts.configuration_failed");
-    });
-    connect(&capture, &ScreenCapture::nativeHint, this, &Controller::nativeHint);
-    connect(&capture, &ScreenCapture::selectionEnded, this, &Controller::selectionEnded);
-    connect(&capture, &ScreenCapture::selecting, this, &Controller::selecting);
-#endif
-    connect(&session, &Session::hidden, this, &Controller::hidden);
     connect(&tracker, &UsageTracker::usageChanged, this, &Controller::usageChanged);
     connect(&tracker, &UsageTracker::quotasChanged, this, &Controller::quotasChanged);
     connect(&session, &Session::measured, &tracker, &UsageTracker::record);
@@ -82,9 +61,8 @@ Controller::Controller(Session &session, GlossaryService &terms,
         emit statusChanged();
     });
     connect(&session, &Session::present, this, [this](const Presentation &data) {
-        anchor = data.anchor;
-        emit result(data.content, data.view == View::Dictionary, data.error, data.switchable,
-                    UiModels::dictionary(data.entries), data.retryable, data.preview, data.progress, data.streamed);
+        currentResult = ResultModel(data);
+        emit resultChanged();
     });
 }
 
@@ -246,96 +224,3 @@ void Controller::copy(const QString &text)
 {
     QGuiApplication::clipboard()->setText(text);
 }
-
-#ifndef Q_OS_ANDROID
-QStringList Controller::shortcuts() const
-{
-    const auto unbound = qtTrId("shortcuts.unbound");
-    return {labels[0].isEmpty() ? unbound : labels[0], labels[1].isEmpty() ? unbound : labels[1],
-            qtTrId(qPrintable(labels[2]))};
-}
-
-bool Controller::hasOcr() const
-{
-    return !QStandardPaths::findExecutable("tesseract").isEmpty();
-}
-
-void Controller::begin(bool ocr)
-{
-    if (keyringBusy()) {
-        Log::write(Log::Debug, "capture.keyring_busy");
-        return;
-    }
-    if (!ocr && capture.awaitingSelection()) {
-        Log::write(Log::Debug, "capture.cancel_requested", {{"reason", "repeated_activation"}});
-        return session.dismiss();
-    }
-    session.begin(ocr ? CaptureMode::Ocr : CaptureMode::Text, config.current());
-}
-
-void Controller::configureShortcuts()
-{
-    if (!hotkeys.configure())
-        emit shortcutConfigurationFailed();
-}
-
-void Controller::showHint(QWindow *window)
-{
-    const auto area = capture.screen()->availableGeometry();
-    window->setScreen(capture.screen());
-    window->setPosition(area.center().x() - window->width() / 2, area.top() + 36);
-    window->show();
-}
-
-void Controller::showOverlay(QWindow *window)
-{
-    window->setScreen(capture.screen());
-    window->setGeometry(capture.screen()->geometry());
-    window->showFullScreen();
-    window->requestActivate();
-}
-
-QPoint Controller::place(QWindow *window, QSize size, bool moved, QPoint delta)
-{
-    const bool wayland = QGuiApplication::platformName().startsWith("wayland");
-    const bool opening = !window->isVisible();
-    auto *screen = moved ? window->screen() : QGuiApplication::screenAt(anchor);
-    if (!screen)
-        screen = QGuiApplication::primaryScreen();
-    const auto area = screen->availableGeometry();
-    QPoint pos;
-    if (moved) {
-        pos = wayland ? screen->geometry().topLeft() + window->mask().boundingRect().topLeft()
-                      : window->position();
-        pos += delta;
-    } else {
-        const auto offset = [](int x, int end, int extent) {
-            return x + 14 + extent <= end ? x + 14 : x - extent - 14;
-        };
-        pos = {offset(anchor.x(), area.right() + 1, size.width()),
-               offset(anchor.y(), area.bottom() + 1, size.height())};
-    }
-    pos.setX(qMax(area.left(), qMin(pos.x(), area.right() + 1 - size.width())));
-    pos.setY(qMax(area.top(), qMin(pos.y(), area.bottom() + 1 - size.height())));
-
-    if (opening)
-        window->setScreen(screen);
-    // Wayland does not allow absolute positioning of top-level windows.
-    if (wayland) {
-        pos -= screen->geometry().topLeft();
-        window->setMask(QRegion(QRect(pos, size)));
-        if (opening)
-            window->showFullScreen();
-    } else {
-        window->setGeometry(QRect(pos, size));
-        if (opening) {
-            window->show();
-            if (QGuiApplication::platformName() != "offscreen")
-                window->raise();
-        }
-    }
-    if (opening && config.current().closeOnClickOutside)
-        window->requestActivate();
-    return wayland ? pos : QPoint{};
-}
-#endif

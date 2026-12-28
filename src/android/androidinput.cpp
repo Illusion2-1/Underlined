@@ -47,9 +47,9 @@ bool AndroidInput::attach()
     const auto complete = +[](JNIEnv *, jclass, jlong id, jstring text, jbyteArray jpeg) {
         auto bytes = jpeg ? QJniArray<jbyte>(jpeg).toContainer() : QByteArray{};
         deliver([id = quint64(id), value = QJniObject(text).toString(), bytes](AndroidInput *input) {
-            if (input->active != id)
+            if (input->activeRequest != id)
                 return;
-            input->active = 0;
+            input->activeRequest = 0;
             if (!bytes.isEmpty())
                 emit input->imageReady(id, bytes);
             else if (!value.trimmed().isEmpty()) {
@@ -94,7 +94,7 @@ void AndroidInput::translate(const QString &text)
 
 void AndroidInput::crop(int token, QRectF area, bool direct)
 {
-    image = token;
+    imageToken = token;
     region = area.normalized().intersected({0, 0, 1, 1});
     emit requested(direct ? CaptureMode::Image : CaptureMode::Ocr);
 }
@@ -106,9 +106,9 @@ void AndroidInput::start(quint64 id, CaptureMode mode, const QString &languages)
         return emit finished(id, std::exchange(selection, {}));
     if (region.isEmpty())
         return emit finished(id, tl::make_unexpected(qtTrId("error.area")));
-    active = id;
+    activeRequest = id;
     sendingImage = mode == CaptureMode::Image;
-    Android::context().callMethod<void>("process", jlong(id), jint(image),
+    Android::context().callMethod<void>("process", jlong(id), jint(imageToken),
         jfloat(region.left()), jfloat(region.top()), jfloat(region.right()), jfloat(region.bottom()),
         jboolean(sendingImage), languages);
 }

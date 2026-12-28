@@ -63,15 +63,15 @@ Session::Session(Capture &capture, const RequestFactory &factory, GlossaryServic
         }
         if (!result) {
             Log::write(Log::Warning, "capture.failed", {{"session", sessionId}, {"elapsed_ms", phaseTimer.elapsed()}});
-            return show(result.error(), true);
+            return show(result.error(), ResultState::Failed);
         }
         if (captureMode == CaptureMode::Image)
-            return show(qtTrId("error.image"), true);
+            return show(qtTrId("error.image"), ResultState::Failed);
         const QString text = result->trimmed();
         if (text.isEmpty() || text.size() > 8000) {
             Log::write(Log::Warning, "capture.rejected", {{"session", sessionId},
                        {"reason", text.isEmpty() ? "empty" : "too_long"}});
-            return show(text.isEmpty() ? qtTrId("error.empty") : qtTrId("error.length"), true);
+            return show(text.isEmpty() ? qtTrId("error.empty") : qtTrId("error.length"), ResultState::Failed);
         }
         Log::write(Log::Debug, "capture.finished", {{"session", sessionId}, {"utf16_units", text.size()},
                    {"elapsed_ms", phaseTimer.elapsed()}});
@@ -82,7 +82,7 @@ Session::Session(Capture &capture, const RequestFactory &factory, GlossaryServic
         if (id != generation || phase != Phase::Reading || captureMode != CaptureMode::Image)
             return;
         if (jpeg.isEmpty() || jpeg.size() > 8 * 1024 * 1024)
-            return show(qtTrId("error.image"), true);
+            return show(qtTrId("error.image"), ResultState::Failed);
         query.jpeg = std::move(jpeg);
         lookup();
     });
@@ -100,7 +100,7 @@ void Session::begin(CaptureMode mode, const Settings &settings)
     query = {View::Translation, {}, settings};
     capabilities = factory.translationCapabilities(settings.translator);
     if (mode == CaptureMode::Image && !capabilities.testFlag(Capability::ImageInput))
-        return show(qtTrId("error.service"), true);
+        return show(qtTrId("error.service"), ResultState::Failed);
     emit status(mode == CaptureMode::Text ? qtTrId("status.text") : qtTrId("status.ocr"));
     capture.start(generation, mode, settings.ocrLanguages);
 }
@@ -178,7 +178,7 @@ void Session::lookup()
         context["view"] = viewName(query.view);
         context["elapsed_ms"] = phaseTimer.elapsed();
         Log::write(request ? Log::Error : Log::Warning, "lookup.create_failed", context);
-        return show(request ? qtTrId("error.create") : request.error(), true);
+        return show(request ? qtTrId("error.create") : request.error(), ResultState::Failed);
     }
     const auto id = generation;
     phase = Phase::Waiting;
@@ -233,9 +233,10 @@ void Session::waiting()
 void Session::presentWaiting()
 {
     if (query.view == View::Dictionary)
-        return emit present({anchor, query.view, qtTrId("status.dictionary"), false, switchable(), {}});
+        return emit present({anchor, query.view, qtTrId("status.dictionary"), ResultState::Waiting, switchable(), {}});
     const auto content = draft.isEmpty() && progress.isEmpty() ? qtTrId("status.translating") : draft;
-    emit present({anchor, query.view, content, false, switchable(), {}, false, !draft.isEmpty(), progress});
+    const auto state = draft.isEmpty() ? ResultState::Waiting : ResultState::Preview;
+    emit present({anchor, query.view, content, state, switchable(), {}, false, progress});
 }
 
 void Session::accept(LookupResult result, bool retryable)
@@ -244,7 +245,7 @@ void Session::accept(LookupResult result, bool retryable)
     pendingBoth = false;
     if (!result) {
         query.initial = retryable && combined && query.view == View::Translation;
-        return show(result.error(), true, retryable);
+        return show(result.error(), ResultState::Failed, retryable);
     }
 
     if (!result->translation.isEmpty() && cache.translation.isEmpty()) {
@@ -269,18 +270,19 @@ void Session::accept(LookupResult result, bool retryable)
         return lookup();
     }
     Log::write(Log::Warning, "lookup.empty", {{"session", sessionId}, {"view", viewName(query.view)}});
-    show(translating ? qtTrId("error.translation") : qtTrId("error.dictionary"), true);
+    show(translating ? qtTrId("error.translation") : qtTrId("error.dictionary"), ResultState::Failed);
 }
 
-void Session::show(const QString &message, bool error, bool retryable)
+void Session::show(const QString &message, ResultState state, bool retryable)
 {
+    const bool error = state == ResultState::Failed;
     Log::write(Log::Debug, "session.presenting", {{"session", sessionId}, {"view", viewName(query.view)},
                {"error", error}, {"retryable", retryable}});
     const bool streamed = phase == Phase::Waiting && query.view == View::Translation && !error
         && capabilities.testFlag(Capability::Streaming);
     phase = retryable ? Phase::Retryable : Phase::Showing;
     emit status(error ? qtTrId("status.error") : qtTrId("status.done"));
-    Presentation data{anchor, query.view, message, error, switchable(), {}, retryable};
+    Presentation data{anchor, query.view, message, state, switchable(), {}, retryable};
     data.streamed = streamed;
     if (!error && query.view == View::Dictionary)
         data.entries = cache.entries;

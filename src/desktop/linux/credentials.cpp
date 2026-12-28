@@ -1,4 +1,4 @@
-#include "desktop/credentialstore.h"
+#include "platform/credentials.h"
 #include <QProcess>
 #include <QStandardPaths>
 
@@ -50,7 +50,7 @@ private:
 };
 }
 
-std::shared_ptr<CredentialStore> CredentialStore::system()
+std::shared_ptr<CredentialStore> systemCredentialStore()
 {
     return std::make_shared<SecretService>();
 }

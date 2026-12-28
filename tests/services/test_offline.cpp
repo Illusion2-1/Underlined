@@ -35,7 +35,7 @@ private slots:
         connect(&session, &Session::present, this, [&](Presentation value) { last = value; });
         session.begin(CaptureMode::Text, settings);
         capture.select("hello");
-        QVERIFY(last.error && !last.switchable);
+        QVERIFY(last.state == ResultState::Failed && !last.switchable);
         QCOMPARE(last.content, "offline.missing");
         session.toggle();
         QVERIFY(!factory.create({View::Dictionary, "hello", settings}));
@@ -169,7 +169,7 @@ private slots:
             session.toggle();
             QTRY_VERIFY_WITH_TIMEOUT(!measured.isEmpty(), 30000);
             QCOMPARE(measured.size(), 1);
-            QVERIFY2(!last.error, qPrintable(last.content));
+            QVERIFY2(last.state == ResultState::Complete, qPrintable(last.content));
             QVERIFY(!last.content.isEmpty());
             QVERIFY(!last.switchable);
             qInfo() << id << last.content;
@@ -187,7 +187,7 @@ private slots:
             session.begin(CaptureMode::Text, settings);
             capture.select("I saw Eos and two Novas with a crystal and three crystals today.");
             QTRY_COMPARE_WITH_TIMEOUT(measured.size(), 1, 30000);
-            QVERIFY2(!last.error, qPrintable(last.content));
+            QVERIFY2(last.state == ResultState::Complete, qPrintable(last.content));
             QVERIFY(last.content.contains("★") && last.content.contains("Novas"));
             QCOMPARE(last.content.count("◆"), 2);
             QVERIFY(!disconnected.reply);
@@ -200,7 +200,7 @@ private slots:
         session.begin(CaptureMode::Text, settings);
         capture.select(id.startsWith("en_") ? first : QString("今天天气很好。"));
         QTRY_COMPARE_WITH_TIMEOUT(measured.size(), 1, 30000);
-        QVERIFY2(!last.error, qPrintable(last.content));
+        QVERIFY2(last.state == ResultState::Complete, qPrintable(last.content));
         QVERIFY(!disconnected.reply);
         local->remove(id);
         QVERIFY(!local->installed(id));

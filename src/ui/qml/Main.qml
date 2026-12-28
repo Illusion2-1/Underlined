@@ -5,6 +5,7 @@ import QtQuick.Controls.Basic
 ApplicationWindow {
     id: root
     required property Controller controller
+    required property var desktop
     width: 870
     height: 760
     minimumWidth: 730
@@ -98,17 +99,18 @@ ApplicationWindow {
             visible: root.slide < 1 || root.pageIndex === 0
             enabled: root.pageIndex === 0
             controller: root.controller
+            desktop: root.desktop
             onConfigure: root.editing = true
             onStartCapture: ocr => {
                 root.showMinimized()
-                root.controller.begin(ocr)
+                root.desktop.begin(ocr)
             }
         }
         Preferences {
             id: prefs
             onImportLink: setup.pasteLink()
             objectName: "preferences"
-            shortcutPanel: ShortcutSettings { controller: root.controller }
+            shortcutPanel: ShortcutSettings { desktop: root.desktop }
             x: 36 + pages.width * (1 - root.slide)
             width: pages.width - 72
             height: pages.height
@@ -135,8 +137,8 @@ ApplicationWindow {
         onSaved: root.editing = false
         onOpened: if (root.visibility === Window.Minimized) root.showNormal()
     }
-    Selection { controller: root.controller }
-    Result { controller: root.controller }
+    Selection { controller: root.controller; desktop: root.desktop }
+    Result { controller: root.controller; desktop: root.desktop }
     Connections {
         target: root.controller
         function onChatGptWelcome() { welcome.open() }

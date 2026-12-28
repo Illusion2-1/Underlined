@@ -394,7 +394,7 @@ private slots:
         const auto body = QJsonDocument::fromJson(network.body).object();
         QCOMPARE(body["tool_choice"]["name"].toString(), "write_translation");
         retry->respond(response({message()}).toJson());
-        QVERIFY(latest.error);
+        QVERIFY(latest.state == ResultState::Failed);
         session.toggle();
         QCOMPARE(latest.entries.first().term, "stone");
         QCOMPARE(network.reply, retry);
@@ -446,7 +446,7 @@ private slots:
         reply->header("x-ratelimit-remaining-requests", "7");
         const auto push = [reply](const QJsonObject &event) { reply->chunk(frame(event)); };
         push({{"type", "response.output_item.added"}, {"item", QJsonObject{{"type", "reasoning"}}}});
-        QVERIFY(!last.preview && last.content.isEmpty());
+        QVERIFY(last.state == ResultState::Waiting && last.content.isEmpty());
         QCOMPARE(last.progress, QStringList{"result.thinking"});
         push({{"type", "response.reasoning_text.delta"}, {"delta", "private"}});
         QCOMPARE(last.progress, QStringList{"result.thinking"});
@@ -486,14 +486,14 @@ private slots:
         push(delta(2, "n\\\"A\\\"\\uD83D\\uD"));
         QCOMPARE(last.content, "初稿\n\"A\"");
         session.toggle();
-        QVERIFY(!last.preview && last.view == View::Dictionary);
+        QVERIFY(last.state == ResultState::Waiting && last.view == View::Dictionary);
         QVERIFY(last.progress.isEmpty());
         push(delta(2, "E00"));
-        QVERIFY(!last.preview && last.view == View::Dictionary);
+        QVERIFY(last.state == ResultState::Waiting && last.view == View::Dictionary);
         session.toggle();
         QCOMPARE(last.content, "初稿\n\"A\"😀");
         QCOMPARE(last.progress, progress);
-        QVERIFY(last.preview);
+        QVERIFY(last.state == ResultState::Preview);
         push(delta(1, "\"}"));
         QCOMPARE(last.content, "初稿\n\"A\"😀");
         push({{"type", "response.function_call_arguments.done"}, {"output_index", 2},
@@ -502,12 +502,12 @@ private slots:
         push({{"type", "response.output_item.done"}, {"output_index", 2},
               {"item", QJsonObject{{"type", "function_call"}, {"name", "write_translation"}, {"id", "2"}}}});
         QCOMPARE(last.content, "临时译文");
-        QVERIFY(last.preview && measured.isEmpty() && translated.isEmpty());
+        QVERIFY(last.state == ResultState::Preview && measured.isEmpty() && translated.isEmpty());
 
         auto final = response({dictionary(), translation()}).object();
         final["usage"] = QJsonObject{{"total_tokens", 150}};
         reply->chunk(frame({{"type", "response.completed"}, {"response", final}}));
-        QVERIFY(!last.preview && !last.error);
+        QVERIFY(last.state == ResultState::Complete);
         QVERIFY(last.progress.isEmpty());
         QCOMPARE(last.content, "石头");
         QCOMPARE(measured.size(), 1);
@@ -548,11 +548,11 @@ private slots:
         push({{"type", "response.function_call_arguments.done"}, {"output_index", 1},
               {"arguments", R"({"translation":"private"})"}});
         push({{"type", "response.output_item.done"}, {"output_index", 1}, {"item", translation()}});
-        QVERIFY(!last.preview && last.content.isEmpty());
+        QVERIFY(last.state == ResultState::Waiting && last.content.isEmpty());
         QCOMPARE(last.progress.size(), 2);
         QVERIFY(last.progress.last().endsWith("write_translation"));
         network.reply->respond({});
-        QVERIFY(last.error && last.progress.isEmpty());
+        QVERIFY(last.state == ResultState::Failed && last.progress.isEmpty());
         session.retry();
         QVERIFY(last.progress.isEmpty());
         push({{"type", "response.output_item.added"}, {"item", translation()}});
@@ -614,14 +614,14 @@ private slots:
         QCOMPARE(QJsonDocument::fromJson(network.body)["reasoning"]["effort"].toString(), "low");
         const auto draft = frame({{"type", "response.output_text.delta"}, {"delta", "discard me"}});
         network.reply->chunk(draft);
-        QVERIFY(last.preview);
+        QVERIFY(last.state == ResultState::Preview);
         network.reply->respond({});
-        QVERIFY(!last.preview && last.error && last.retryable);
+        QVERIFY(last.state == ResultState::Failed && last.retryable);
         session.retry();
-        QVERIFY(!last.preview && !last.error && last.content != "discard me");
+        QVERIFY(last.state == ResultState::Waiting && last.content != "discard me");
         network.reply->chunk(draft);
         network.reply->respond(frame({{"type", "response.completed"}, {"response", response({message()}).object()}}));
-        QVERIFY(!last.preview && last.error && translated.isEmpty());
+        QVERIFY(last.state == ResultState::Failed && translated.isEmpty());
         session.begin(CaptureMode::Text, config);
         capture.select("another");
         auto *cancelled = network.reply;
@@ -631,16 +631,16 @@ private slots:
         session.begin(CaptureMode::Text, config);
         capture.select("new");
         cancelled->chunk(draft);
-        QVERIFY(!last.preview && last.content != "discard me");
+        QVERIFY(last.state == ResultState::Waiting && last.content != "discard me");
         network.reply->chunk(draft);
         network.reply->respond(frame({{"type", "response.failed"}, {"response", QJsonObject{
                                  {"error", QJsonObject{{"code", "rate_limit_exceeded"}}}}}}));
-        QVERIFY(last.error && !last.preview && translated.isEmpty());
+        QVERIFY(last.state == ResultState::Failed && translated.isEmpty());
         QCOMPARE(last.content, "error.quota");
         session.begin(CaptureMode::Text, config);
         capture.select("another");
         network.reply->respond(R"({"error":{"code":"unsupported_value","param":"reasoning.effort"}})", 400);
-        QVERIFY(last.error && !last.retryable && !last.preview);
+        QVERIFY(last.state == ResultState::Failed && !last.retryable);
         QCOMPARE(last.content, "error.reasoningEffort");
     }
 

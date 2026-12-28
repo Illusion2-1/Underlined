@@ -2,6 +2,7 @@
 #include "storage/sqliteglossary.h"
 #include "core/log.h"
 #include "ui/controller.h"
+#include "platform/credentials.h"
 #include "services/providers.h"
 #include <QElapsedTimer>
 #include <QNetworkAccessManager>
@@ -15,6 +16,7 @@
 #include "android/androidinput.h"
 #else
 #include "desktop/importlinks.h"
+#include "desktopactions.h"
 namespace {
 int readRange(int &argc, char **argv)
 {
@@ -87,14 +89,14 @@ int main(int argc, char *argv[])
     GlossaryService glossary(factory, repository);
     Session session(capture, factory, &glossary);
 #ifdef Q_OS_ANDROID
-    Controller controller(session, glossary, factory.catalog(), CredentialStore::system());
+    Controller controller(session, glossary, factory.catalog(), systemCredentialStore());
     QObject::connect(&capture, &AndroidInput::requested, &controller, &Controller::begin);
     QObject::connect(&capture, &AndroidInput::importLink, &controller, &Controller::importLink);
 #else
     auto *keys = Shortcuts::create(&app);
-    Controller controller(session, glossary, capture, *keys, factory.catalog(),
-                          smokeTest ? nullptr : CredentialStore::system());
-    Log::write(Log::Debug, "desktop.initialized", {{"ocr_available", controller.hasOcr()},
+    Controller controller(session, glossary, factory.catalog(), smokeTest ? nullptr : systemCredentialStore());
+    DesktopActions desktop(controller, capture, *keys);
+    Log::write(Log::Debug, "desktop.initialized", {{"ocr_available", desktop.hasOcr()},
                {"shortcut_backend", keys->editor().isEmpty() ? QStringLiteral("native") : keys->editor()},
                {"elapsed_ms", lifetime.elapsed()}});
 #endif
@@ -105,7 +107,8 @@ int main(int argc, char *argv[])
                                  {"mobile", QVariant::fromValue(&capture)}});
     engine.loadFromModule("Underlined", "Mobile");
 #else
-    engine.setInitialProperties({{"controller", QVariant::fromValue(&controller)}});
+    engine.setInitialProperties({{"controller", QVariant::fromValue(&controller)},
+                                 {"desktop", QVariant::fromValue(&desktop)}});
     engine.loadFromModule("Underlined", "Main");
 #endif
     if (engine.rootObjects().isEmpty()) {

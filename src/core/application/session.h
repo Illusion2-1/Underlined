@@ -7,15 +7,16 @@
 
 class GlossaryService;
 
+enum class ResultState { Hidden, Waiting, Preview, Complete, Failed };
+
 struct Presentation {
     QPoint anchor;
-    View view;
+    View view = View::Translation;
     QString content;
-    bool error;
-    bool switchable;
+    ResultState state = ResultState::Hidden;
+    bool switchable = false;
     QList<DictionaryEntry> entries;
     bool retryable = false;
-    bool preview = false;
     QStringList progress;
     bool streamed = false;
 };
@@ -44,7 +45,7 @@ private:
     void waiting();
     void presentWaiting();
     void accept(LookupResult result, bool retryable);
-    void show(const QString &message, bool error = false, bool retryable = false);
+    void show(const QString &message, ResultState state = ResultState::Complete, bool retryable = false);
 
     Capture &capture;
     const RequestFactory &factory;

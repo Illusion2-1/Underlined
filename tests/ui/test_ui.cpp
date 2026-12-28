@@ -1,3 +1,4 @@
+#include "app/desktopactions.h"
 #include "storage/usagestore.h"
 #include "storage/sqliteglossary.h"
 #include "core/application/glossaryservice.h"
@@ -9,6 +10,7 @@
 #include "services/inference/chatgpt/profiles.h"
 #include "ui/controller.h"
 #include "ui/presets.h"
+#include <QClipboard>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -45,14 +47,46 @@ class MobileInput final : public QObject
 public:
     bool returned = false;
     QString selected;
+    int imageToken = 0;
+    QRectF area;
+    Q_INVOKABLE void crop(int token, QRectF region, bool direct)
+    {
+        imageToken = token;
+        area = region;
+        emit requested(direct ? CaptureMode::Image : CaptureMode::Ocr);
+    }
     Q_INVOKABLE void clearImage() {}
     Q_INVOKABLE void returnToSource() { returned = true; }
     Q_INVOKABLE void translate(const QString &value) { selected = value; }
 signals:
+    void requested(CaptureMode mode);
     void received(QString text, int token, QString preview, bool external);
     void recognized(QString text);
     void problem(QString message);
 };
+
+static void loadDesktop(QQmlApplicationEngine &engine, Controller &controller, DesktopActions &desktop)
+{
+    engine.setInitialProperties({{"controller", QVariant::fromValue(&controller)},
+                                 {"desktop", QVariant::fromValue(&desktop)}});
+    engine.loadFromModule("Underlined", "Main");
+}
+
+static void loadMobile(QQmlApplicationEngine &engine, Controller &controller, MobileInput &input)
+{
+    engine.setInitialProperties({{"controller", QVariant::fromValue(&controller)},
+                                 {"mobile", QVariant::fromValue(&input)}, {"width", 320}, {"height", 568}});
+    engine.load(QUrl("qrc:/qt/qml/Underlined/Mobile.qml"));
+}
+
+static void platformRows()
+{
+    QTest::addColumn<bool>("mobile");
+    QTest::newRow("desktop") << false;
+#if QT_VERSION >= QT_VERSION_CHECK(6, 6, 0)
+    QTest::newRow("mobile") << true;
+#endif
+}
 
 class Tests : public QObject
 {
@@ -150,14 +184,7 @@ private slots:
             QVERIFY2(parse(link).isEmpty(), qPrintable(link.left(150)));
     }
 
-    void setupAndImport_data()
-    {
-        QTest::addColumn<bool>("mobile");
-        QTest::newRow("desktop") << false;
-#if QT_VERSION >= QT_VERSION_CHECK(6, 6, 0)
-        QTest::newRow("mobile") << true;
-#endif
-    }
+    void setupAndImport_data() { platformRows(); }
 
     void setupAndImport()
     {
@@ -170,18 +197,15 @@ private slots:
         Session session(screen, factory, &glossary);
         TestShortcuts keys;
         auto vault = std::make_shared<TestVault>();
-        Controller controller(session, glossary, screen, keys, factory.catalog(), vault);
+        Controller controller(session, glossary, factory.catalog(), vault);
+        DesktopActions desktop(controller, screen, keys);
         QTRY_VERIFY(!controller.keyringBusy());
         MobileInput input;
         QQmlApplicationEngine engine;
-        QVariantMap props{{"controller", QVariant::fromValue(&controller)}};
-        if (mobile) {
-            props.insert("mobile", QVariant::fromValue(&input));
-            props.insert("width", 320);
-            props.insert("height", 568);
-        }
-        engine.setInitialProperties(props);
-        engine.load(QUrl(mobile ? "qrc:/qt/qml/Underlined/Mobile.qml" : "qrc:/qt/qml/Underlined/Main.qml"));
+        if (mobile)
+            loadMobile(engine, controller, input);
+        else
+            loadDesktop(engine, controller, desktop);
         QVERIFY(!engine.rootObjects().isEmpty());
         auto *root = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
         QVERIFY(root && QTest::qWaitForWindowExposed(root));
@@ -333,14 +357,12 @@ private slots:
         QVERIFY(factory.addInference({"lexicon", "Dictionary", "TEST_KEY", "Key", "https://dict.example"},
                                      infer, Capability::Dictionary));
         FakeCapture capture;
-        ScreenCapture screen;
-        TestShortcuts keys;
         SqliteGlossary repository;
         GlossaryService glossary(factory, repository);
         Session session(capture, factory, &glossary);
         const QString url = "https://proxy.example/dict";
         {
-            Controller controller(session, glossary, screen, keys, factory.catalog());
+            Controller controller(session, glossary, factory.catalog());
             const auto model = [&] { return controller.glossary()["book"].toMap()["model"].toString(); };
             QVERIFY(controller.saveGlossary(0, "Voyage", {}, 2, "first-editor"));
             const auto id = controller.glossary()["active"].toInt();
@@ -363,7 +385,7 @@ private slots:
             controller.apply({{"translationId", "openai-responses"}});
             QCOMPARE(model(), "first-editor");
         }
-        Controller restored(session, glossary, screen, keys, factory.catalog());
+        Controller restored(session, glossary, factory.catalog());
         QCOMPARE(restored.preferences()["baseUrls"].toMap()["lexicon"].toString(), url);
         restored.apply({{"translationId", "custom"}});
         QCOMPARE(restored.glossary()["book"].toMap()["model"].toString(), "second-editor");
@@ -372,18 +394,16 @@ private slots:
     void keyringLifecycle()
     {
         qputenv("OPENAI_API_KEY", "env-secret");
-        ScreenCapture screen;
         FakeCapture capture;
         FakeFactory factory;
         SqliteGlossary repository;
         GlossaryService glossary(factory, repository);
         Session session(capture, factory, &glossary);
-        TestShortcuts keys;
         FakeNetwork network;
         const auto catalog = makeApiFactory(network).catalog();
         auto vault = std::make_shared<TestVault>();
         {
-            Controller controller(session, glossary, screen, keys, catalog, vault);
+            Controller controller(session, glossary, catalog, vault);
             QTRY_VERIFY(!controller.keyringBusy());
             controller.apply({{"keys", QVariantMap{{"DEEPL_AUTH_KEY", "stored-secret"}, {"BAD", "unused"}}}});
             QTRY_VERIFY(!controller.keyringBusy());
@@ -392,12 +412,12 @@ private slots:
             QCOMPARE(stored.size(), 1);
             QCOMPARE(stored.value("DEEPL_AUTH_KEY").toString(), "stored-secret");
         }
-        Controller controller(session, glossary, screen, keys, catalog, vault);
+        Controller controller(session, glossary, catalog, vault);
         QTRY_VERIFY(!controller.keyringBusy());
         QVERIFY(!QJsonDocument::fromVariant(controller.preferences()).toJson().contains("secret"));
         controller.apply({{"keys", QVariantMap{{"DEEPL_AUTH_KEY", " "}}}});
         QCOMPARE(vault->writes, 1);
-        controller.begin(false);
+        controller.begin(CaptureMode::Text);
         capture.select("word");
         QCOMPARE(factory.calls.last().settings.apiKeys.value("DEEPL_AUTH_KEY"), "stored-secret");
         QCOMPARE(factory.calls.last().settings.apiKeys.value("OPENAI_API_KEY"), "env-secret");
@@ -411,7 +431,7 @@ private slots:
         QVERIFY(vault->data->contains("stored-secret"));
         QCOMPARE(hidden.size(), 0);
         controller.apply({{"keys", QVariantMap{{"OPENAI_API_KEY", "session-secret"}}}, {"remember", false}});
-        controller.begin(false);
+        controller.begin(CaptureMode::Text);
         capture.select("word");
         QCOMPARE(factory.calls.last().settings.apiKeys.value("OPENAI_API_KEY"), "session-secret");
         QCOMPARE(vault->writes, 2);
@@ -423,7 +443,7 @@ private slots:
         for (const auto &key : AppSettings().allKeys())
             QVERIFY(!AppSettings().value(key).toString().contains("secret"));
         vault->data = std::nullopt;
-        Controller unavailable(session, glossary, screen, keys, catalog, vault);
+        Controller unavailable(session, glossary, catalog, vault);
         QTRY_VERIFY(!unavailable.keyringBusy());
         QVERIFY(!unavailable.preferences().value("storeAvailable").toBool());
         unavailable.apply({{"keys", QVariantMap{{"OPENAI_API_KEY", "temporary"}}}});
@@ -442,7 +462,8 @@ private slots:
         TestShortcuts keys;
         auto vault = std::make_shared<TestVault>();
         vault->data = R"({"DEEPL_AUTH_KEY":"other-secret"})";
-        Controller controller(session, glossary, screen, keys, factory.catalog(), vault);
+        Controller controller(session, glossary, factory.catalog(), vault);
+        DesktopActions desktop(controller, screen, keys);
         QSignalSpy saved(&controller, &Controller::saveFinished);
         controller.apply({{"translationId", "openai-responses"},
                           {"baseUrls", QVariantMap{{"openai-responses", "http://remote.example"}}}});
@@ -460,13 +481,15 @@ private slots:
         });
         connect(&controller, &Controller::hidden, this, [&] { events << "hidden"; });
         connect(&controller, &Controller::quotasChanged, this, [&] { events << "quotas"; });
-        connect(&controller, &Controller::shortcutsChanged, this, [&] { events << "shortcuts"; });
+        connect(&desktop, &DesktopActions::shortcutsChanged, this, [&] { events << "shortcuts"; });
         connect(&controller, &Controller::saveFinished, this, [&] { events << "saved"; });
 
         // A programmatic switch can occur without opening the settings page first.
         controller.apply({{"translationId", "openai-responses"}, {"language", "JA"},
                           {"keys", QVariantMap{{"OPENAI_API_KEY", "new-secret"}}}});
         QVERIFY(controller.keyringBusy());
+        emit keys.activated(CaptureMode::Text);
+        QVERIFY(!events.contains("hidden"));
         controller.apply({{"language", "FR"}});
         controller.prepareOnline();
         QTRY_COMPARE(saved.size(), 1);
@@ -484,14 +507,13 @@ private slots:
 
     void quotaRefresh()
     {
-        ScreenCapture screen;
+        FakeCapture capture;
         FakeNetwork network;
         auto factory = makeApiFactory(network);
         SqliteGlossary repository;
         GlossaryService glossary(factory, repository);
-        Session session(screen, factory, &glossary);
-        TestShortcuts keys;
-        Controller controller(session, glossary, screen, keys, factory.catalog());
+        Session session(capture, factory, &glossary);
+        Controller controller(session, glossary, factory.catalog());
         controller.apply({{"translationId", "deepl-free"}, {"keys", QVariantMap{{"DEEPL_AUTH_KEY", "test"}}},
                           {"baseUrls", QVariantMap{{"deepl-free", "https://proxy.example/deepl/v2"}}}});
         QVERIFY(!network.reply);
@@ -563,17 +585,16 @@ private slots:
 
     void settingsDoNotPersistSecrets()
     {
+        FakeCapture capture;
         AppSettings saved;
         saved.setValue("translator", 2);
         saved.setValue("english", true);
-        ScreenCapture capture;
         FakeFactory factory;
         SqliteGlossary repository;
         GlossaryService glossary(factory, repository);
         Session session(capture, factory, &glossary);
-        std::unique_ptr<Shortcuts> keys(Shortcuts::create(nullptr));
         FakeNetwork network;
-        Controller controller(session, glossary, capture, *keys, makeApiFactory(network).catalog());
+        Controller controller(session, glossary, makeApiFactory(network).catalog());
         auto values = controller.preferences();
         QCOMPARE(values["credentials"].toList().size(), 2);
         values.insert("keys", QVariantMap{{"OPENAI_API_KEY", "demo-secret"}, {"DEEPL_AUTH_KEY", "demo-secret"}});
@@ -634,19 +655,20 @@ private slots:
         store.setValue("ocr", "jpn");
         const QString baseUrl = "https://gateway.example/v1";
         {
-            Controller controller(session, glossary, capture, *keys, factory.catalog());
+            Controller controller(session, glossary, factory.catalog());
+            DesktopActions desktop(controller, capture, *keys);
             QCOMPARE(controller.preferences()["uiLanguage"].toString(), "zh-CN");
             emit keys->bindings({}, {}, "shortcuts.failed");
-            QCOMPARE(controller.shortcuts().first(), "未绑定");
+            QCOMPARE(desktop.shortcuts().first(), "未绑定");
             const QVariantMap urls{{"openai-responses", baseUrl}};
             controller.apply({{"uiLanguage", "en"}, {"baseUrls", urls}});
-            QCOMPARE(controller.shortcuts().first(), "Unassigned");
-            QCOMPARE(controller.shortcuts().last(), "Couldn’t register shortcuts");
+            QCOMPARE(desktop.shortcuts().first(), "Unassigned");
+            QCOMPARE(desktop.shortcuts().last(), "Couldn’t register shortcuts");
             QCOMPARE(controller.preferences()["language"].toString(), "JA");
             QCOMPARE(controller.preferences()["ocr"].toString(), "jpn");
             QCOMPARE(store.value("baseUrls/openai-responses").toString(), baseUrl);
         }
-        Controller restored(session, glossary, capture, *keys, factory.catalog());
+        Controller restored(session, glossary, factory.catalog());
         const auto prefs = restored.preferences();
         QCOMPARE(prefs["uiLanguage"].toString(), "en");
         QCOMPARE(prefs["baseUrls"].toMap()["openai-responses"].toString(), baseUrl);
@@ -673,14 +695,14 @@ private slots:
         Session session(capture, factory, &glossary);
         TestShortcuts keys;
         {
-            Controller controller(session, glossary, capture, keys, factory.catalog());
+            Controller controller(session, glossary, factory.catalog());
+            DesktopActions desktop(controller, capture, keys);
             QCOMPARE(controller.logLevels(), QStringList({"debug", "info", "warn", "error"}));
             QCOMPARE(controller.logLevel(), "info");
             QVERIFY(!controller.setLogLevel("off"));
             QVERIFY(!controller.setLogLevel("unknown"));
             QQmlApplicationEngine engine;
-            engine.setInitialProperties({{"controller", QVariant::fromValue(&controller)}});
-            engine.loadFromModule("Underlined", "Main");
+            loadDesktop(engine, controller, desktop);
             QVERIFY(!engine.rootObjects().isEmpty());
             auto *root = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
             QVERIFY(root && QTest::qWaitForWindowExposed(root));
@@ -731,8 +753,86 @@ private slots:
                 root->grabWindow().save("settings-system-en-small.png");
             }
         }
-        Controller restored(session, glossary, capture, keys, factory.catalog());
+        Controller restored(session, glossary, factory.catalog());
         QCOMPARE(restored.logLevel(), "error");
+    }
+
+    void resultActions_data() { platformRows(); }
+
+    void resultActions()
+    {
+        QFETCH(bool, mobile);
+        FakeCapture capture;
+        FakeFactory factory;
+        factory.features = Capability::CombinedLookup | Capability::Streaming;
+        SqliteGlossary repository;
+        GlossaryService glossary(factory, repository);
+        Session session(capture, factory, &glossary);
+        FakeNetwork network;
+        Controller controller(session, glossary, makeApiFactory(network).catalog());
+        ScreenCapture screen;
+        TestShortcuts keys;
+        DesktopActions desktop(controller, screen, keys);
+        MobileInput input;
+        QQmlApplicationEngine engine;
+        if (mobile)
+            loadMobile(engine, controller, input);
+        else
+            loadDesktop(engine, controller, desktop);
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *root = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(root);
+        auto *window = mobile ? root : root->findChild<QQuickWindow *>("popup");
+        QVERIFY(window);
+        auto *copy = findItem(window->contentItem(), "copyResult");
+        auto *retry = findItem(window->contentItem(), "retry");
+        auto *progress = findItem(window->contentItem(), "resultProgress");
+        auto *body = findItem(window->contentItem(), "resultText");
+        QVERIFY(copy && retry && progress && body);
+        QVERIFY(!controller.result().active());
+
+        controller.begin(CaptureMode::Text);
+        capture.select("underlined");
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        QVERIFY(controller.result().switchable());
+        emit session.status(qtTrId("status.done"));
+        QVERIFY(!copy->isVisible() && !retry->isVisible());
+        const QStringList lines{"Refining"};
+        emit factory.current->preview({}, lines);
+        QTRY_VERIFY(progress->height() > 0 && progress->isVisible());
+        QVERIFY(!controller.result().preview() && !copy->isVisible());
+        emit factory.current->preview("草稿", lines);
+        QVERIFY(controller.result().preview() && !copy->isVisible());
+        controller.toggle();
+        QVERIFY(controller.result().dictionary() && !copy->isVisible());
+        QVERIFY(controller.result().progress().isEmpty());
+        controller.toggle();
+        QCOMPARE(body->property("text").toString(), "草稿");
+        QCOMPARE(controller.result().progress(), lines);
+        QCOMPARE(factory.calls.size(), 1);
+
+        emit factory.current->finished(tl::make_unexpected(QString("retry later")), true);
+        QVERIFY(retry->isVisible() && !copy->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(retry, "clicked"));
+        QCOMPARE(factory.calls.size(), 2);
+        QVERIFY(!retry->isVisible() && !copy->isVisible());
+        const auto translation = QString("完整译文").repeated(20);
+        emit factory.current->finished(LookupOutput{translation, {sampleEntry()}});
+        emit session.status("unrelated");
+        QVERIFY(copy->isVisible() && !retry->isVisible());
+        QVERIFY(body->property("animating").toBool());
+        QVERIFY(QMetaObject::invokeMethod(copy, "clicked"));
+        QCOMPARE(QGuiApplication::clipboard()->text(), translation);
+        controller.toggle();
+        QVERIFY(controller.result().dictionary() && copy->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(copy, "clicked"));
+        const auto entry = QGuiApplication::clipboard()->text();
+        QVERIFY(entry.startsWith("underlined") && entry.contains("标有下划线的"));
+        controller.toggle();
+        QCOMPARE(controller.result().content(), translation);
+        QCOMPARE(factory.calls.size(), 2);
+        controller.dismiss();
+        QVERIFY(!controller.result().active() && !copy->isVisible());
     }
 
     void reviewAnimation()
@@ -745,10 +845,10 @@ private slots:
         GlossaryService glossary(factory, repository);
         Session session(capture, factory, &glossary);
         TestShortcuts keys;
-        Controller controller(session, glossary, screen, keys, factory.catalog());
+        Controller controller(session, glossary, factory.catalog());
+        DesktopActions desktop(controller, screen, keys);
         QQmlApplicationEngine engine;
-        engine.setInitialProperties({{"controller", QVariant::fromValue(&controller)}});
-        engine.loadFromModule("Underlined", "Main");
+        loadDesktop(engine, controller, desktop);
         QVERIFY(!engine.rootObjects().isEmpty());
         auto *popup = engine.rootObjects().first()->findChild<QQuickWindow *>("popup");
         QVERIFY(popup);
@@ -821,10 +921,10 @@ private slots:
         AppSettings store;
         store.setValue("reasoningEffort/openai-responses", "invalid");
         store.setValue("reasoningEffort/chatgpt", "low");
-        Controller controller(session, glossary, screen, keys, factory.catalog());
+        Controller controller(session, glossary, factory.catalog());
+        DesktopActions desktop(controller, screen, keys);
         QQmlApplicationEngine engine;
-        engine.setInitialProperties({{"controller", QVariant::fromValue(&controller)}});
-        engine.loadFromModule("Underlined", "Main");
+        loadDesktop(engine, controller, desktop);
         QVERIFY(!engine.rootObjects().isEmpty());
         auto *root = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
         QVERIFY(root);
@@ -859,7 +959,7 @@ private slots:
         auto *body = findItem(popup->contentItem(), "resultText");
         auto *copy = findItem(popup->contentItem(), "copyResult");
         QVERIFY(body && copy);
-        controller.begin(false);
+        desktop.begin(false);
         capture.select("A quiet morning by the lake.");
         QCOMPARE(QJsonDocument::fromJson(network.body)["reasoning"]["effort"].toString(), "high");
         const auto send = [&](QJsonObject event) {
@@ -965,13 +1065,13 @@ private slots:
         Session session(screen, factory, &glossary);
         TestShortcuts keys;
         auto vault = std::make_shared<TestVault>();
-        Controller controller(session, glossary, screen, keys, factory.catalog(), vault);
+        Controller controller(session, glossary, factory.catalog(), vault);
+        DesktopActions desktop(controller, screen, keys);
         QCOMPARE(vault->reads, 0);
         QCOMPARE(network.request.url(), QUrl("https://api.openai.com/v1/models"));
         QCOMPARE(network.request.rawHeader("Authorization"), "Bearer only-oauth");
         QQmlApplicationEngine engine;
-        engine.setInitialProperties({{"controller", QVariant::fromValue(&controller)}});
-        engine.loadFromModule("Underlined", "Main");
+        loadDesktop(engine, controller, desktop);
         QVERIFY(!engine.rootObjects().isEmpty());
         auto *root = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
         QVERIFY(root);
@@ -1047,10 +1147,10 @@ private slots:
         Session session(screen, factory, &glossary);
         TestShortcuts keys;
         {
-            Controller controller(session, glossary, screen, keys, factory.catalog());
+            Controller controller(session, glossary, factory.catalog());
+            DesktopActions desktop(controller, screen, keys);
             QQmlApplicationEngine engine;
-            engine.setInitialProperties({{"controller", QVariant::fromValue(&controller)}});
-            engine.loadFromModule("Underlined", "Main");
+            loadDesktop(engine, controller, desktop);
             QVERIFY(!engine.rootObjects().isEmpty());
             auto *root = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
             QVERIFY(root);
@@ -1101,7 +1201,8 @@ private slots:
         FakeNetwork disconnected;
         auto vault = std::make_shared<TestVault>();
         vault->data = R"({"OPENAI_API_KEY":"stored"})";
-        Controller restored(session, glossary, screen, keys, makeApiFactory(disconnected).catalog(), vault);
+        Controller restored(session, glossary, makeApiFactory(disconnected).catalog(), vault);
+        DesktopActions desktop(restored, screen, keys);
         QVERIFY(!restored.keyringBusy());
         QCOMPARE(restored.preferences()["translationId"].toString(), "bergamot");
         QCOMPARE(restored.preferences()["offlineModel"].toString(), "zh-Hans_en");
@@ -1113,8 +1214,7 @@ private slots:
         QCOMPARE(vault->writes, 0);
 
         QQmlApplicationEngine engine;
-        engine.setInitialProperties({{"controller", QVariant::fromValue(&restored)}});
-        engine.loadFromModule("Underlined", "Main");
+        loadDesktop(engine, restored, desktop);
         QVERIFY(!engine.rootObjects().isEmpty());
         auto *root = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
         QVERIFY(root);
@@ -1141,11 +1241,11 @@ private slots:
         GlossaryService glossary(factory, repository);
         Session session(capture, factory, &glossary);
         TestShortcuts keys;
-        Controller controller(session, glossary, screen, keys, factory.catalog());
+        Controller controller(session, glossary, factory.catalog());
+        DesktopActions desktop(controller, screen, keys);
         controller.apply({{"translationId", "deepl-free"}, {"keys", QVariantMap{{"DEEPL_AUTH_KEY", "test"}}}});
         QQmlApplicationEngine engine;
-        engine.setInitialProperties({{"controller", QVariant::fromValue(&controller)}});
-        engine.loadFromModule("Underlined", "Main");
+        loadDesktop(engine, controller, desktop);
         QVERIFY(!engine.rootObjects().isEmpty());
         auto *root = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
         QVERIFY(root && QTest::qWaitForWindowExposed(root));
@@ -1153,7 +1253,7 @@ private slots:
         QVERIFY(popup);
         auto *retry = findItem(popup->contentItem(), "retry");
         QVERIFY(retry);
-        controller.begin(false);
+        desktop.begin(false);
         capture.select("stone");
         QVERIFY(QTest::qWaitForWindowActive(popup));
         const QPoint start = popup->position();
@@ -1184,7 +1284,7 @@ private slots:
         QVERIFY(popup->isVisible());
 
         controller.apply({{"closeOnClickOutside", true}});
-        controller.begin(false);
+        desktop.begin(false);
         capture.select("another");
         QVERIFY(QTest::qWaitForWindowActive(popup));
         QCOMPARE(popup->position(), start);
@@ -1199,12 +1299,10 @@ private slots:
         FakeFactory factory;
         factory.features = ApiFactory::defaultInference;
         FakeCapture capture;
-        ScreenCapture screen;
-        TestShortcuts keys;
         SqliteGlossary repository;
         GlossaryService glossary(factory, repository);
         Session session(capture, factory, &glossary);
-        Controller controller(session, glossary, screen, keys, {});
+        Controller controller(session, glossary, {});
         QVERIFY(controller.saveGlossary(0, "Book", {}, 1, {}));
         QQmlApplicationEngine engine;
         engine.setInitialProperties({{"controller", QVariant::fromValue(&controller)}});
@@ -1245,10 +1343,10 @@ private slots:
         SqliteGlossary repository;
         GlossaryService glossary(factory, repository);
         Session session(capture, factory, &glossary);
-        Controller controller(session, glossary, screen, keys, factory.catalog());
+        Controller controller(session, glossary, factory.catalog());
+        DesktopActions desktop(controller, screen, keys);
         QQmlApplicationEngine engine;
-        engine.setInitialProperties({{"controller", QVariant::fromValue(&controller)}});
-        engine.loadFromModule("Underlined", "Main");
+        loadDesktop(engine, controller, desktop);
         QVERIFY(!engine.rootObjects().isEmpty());
         auto *root = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
         QVERIFY(root && QTest::qWaitForWindowExposed(root));
@@ -1400,20 +1498,17 @@ private slots:
 #if QT_VERSION >= QT_VERSION_CHECK(6, 6, 0)
     void mobileNavigation()
     {
+        FakeCapture capture;
         qputenv("OPENAI_API_KEY", "test-key");
-        ScreenCapture capture;
         FakeFactory factory;
         SqliteGlossary repository;
         GlossaryService glossary(factory, repository);
         Session session(capture, factory, &glossary);
-        TestShortcuts keys;
         FakeNetwork network;
-        Controller controller(session, glossary, capture, keys, makeApiFactory(network).catalog());
+        Controller controller(session, glossary, makeApiFactory(network).catalog());
         MobileInput input;
         QQmlApplicationEngine engine;
-        engine.setInitialProperties({{"controller", QVariant::fromValue(&controller)},
-                                     {"mobile", QVariant::fromValue(&input)}, {"width", 320}, {"height", 568}});
-        engine.load(QUrl("qrc:/qt/qml/Underlined/Mobile.qml"));
+        loadMobile(engine, controller, input);
         QVERIFY(!engine.rootObjects().isEmpty());
         auto *root = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
         QVERIFY(root && QTest::qWaitForWindowExposed(root));
@@ -1422,7 +1517,7 @@ private slots:
         emit input.received("train", 0, {}, true);
         QCOMPARE(input.selected, "train");
         const QStringList lines{"思考中… Refining the wording", "工具调用 #1 · write_translation"};
-        emit controller.result({}, false, false, true, {}, false, false, lines);
+        emit session.present({{}, View::Translation, {}, ResultState::Waiting, true, {}, false, lines});
         auto *body = findItem(root->contentItem(), "resultText");
         auto *progress = findItem(root->contentItem(), "resultProgress");
         auto *resultScroll = findItem(root->contentItem(), "resultScroll");
@@ -1434,21 +1529,21 @@ private slots:
             root->grabWindow().save("mobile-progress.png");
         }
         const auto longDraft = QString("火车\n").repeated(40);
-        emit controller.result(longDraft, false, false, true, {}, false, true, lines);
+        emit session.present({{}, View::Translation, longDraft, ResultState::Preview, true, {}, false, lines});
         QTRY_VERIFY(resultScroll->height() > 100 && !resultScroll->property("atYEnd").toBool());
         QCOMPARE(resultScroll->property("contentY").toInt(), 0);
         resultScroll->setProperty("contentY", 50);
-        emit controller.result(longDraft + "末尾", false, false, true, {}, false, true, lines);
+        emit session.present({{}, View::Translation, longDraft + "末尾", ResultState::Preview, true, {}, false, lines});
         QCOMPARE(resultScroll->property("contentY").toInt(), 50);
         const auto revised = QString(longDraft).replace(9, 2, "列车") + "末尾";
-        emit controller.result(revised, false, false, true, {}, false, true, lines);
+        emit session.present({{}, View::Translation, revised, ResultState::Preview, true, {}, false, lines});
         QVERIFY(body->property("animating").toBool());
         QCOMPARE(resultScroll->property("contentY").toInt(), 50);
-        emit controller.result(revised, false, false, true, {}, false, false, {}, true);
+        emit session.present({{}, View::Translation, revised, ResultState::Complete, true, {}, false, {}, true});
         QVERIFY(body->property("animating").toBool());
         QTRY_COMPARE(progress->height(), 0);
         QCOMPARE(resultScroll->property("contentY").toInt(), 50);
-        emit controller.result("火车", false, false, true, {}, false, false);
+        emit session.present({{}, View::Translation, "火车", ResultState::Complete, true});
         QVERIFY(!body->property("animating").toBool());
         QCOMPARE(resultScroll->property("contentY").toInt(), 0);
         QVERIFY(root->property("showing").toBool());
@@ -1492,6 +1587,105 @@ private slots:
         expected["language"] = "JA";
         QCOMPARE(controller.preferences(), expected);
         QCOMPARE(AppSettings().value("language").toString(), "JA");
+    }
+
+    void mobileImageNavigation()
+    {
+        qputenv("OPENAI_API_KEY", "test-key");
+        FakeCapture capture;
+        FakeFactory factory;
+        factory.features = Capability::ImageInput;
+        SqliteGlossary repository;
+        GlossaryService glossary(factory, repository);
+        Session session(capture, factory, &glossary);
+        FakeNetwork network;
+        Controller controller(session, glossary, makeApiFactory(network).catalog());
+        MobileInput input;
+        connect(&input, &MobileInput::requested, &controller, &Controller::begin);
+        QQmlApplicationEngine engine;
+        loadMobile(engine, controller, input);
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *root = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(root && QTest::qWaitForWindowExposed(root));
+        auto *source = findItem(root->contentItem(), "mobileSource");
+        auto *picture = findItem(root->contentItem(), "imageSelection");
+        auto *scan = findItem(root->contentItem(), "scanSelection");
+        auto *direct = findItem(root->contentItem(), "sendSelection");
+        QVERIFY(source && picture && scan && direct);
+        const auto back = [&] { return QMetaObject::invokeMethod(root, "back"); };
+        QImage sample(200, 100, QImage::Format_RGB32);
+        sample.fill(Qt::white);
+        const auto file = directory.filePath("selection.png");
+        QVERIFY(sample.save(file));
+        const auto url = QUrl::fromLocalFile(file).toString();
+        source->setProperty("text", "local draft");
+        emit input.received({}, 41, url, false);
+        QTRY_VERIFY(scan->isVisible() && scan->isEnabled());
+        const QRectF area(0.2, 0.1, 0.6, 0.4);
+        picture->setProperty("area", area);
+        QVERIFY(QMetaObject::invokeMethod(scan, "clicked"));
+        QCOMPARE(input.imageToken, 41);
+        QCOMPARE(input.area, area);
+        const auto first = capture.current;
+        emit capture.reading(first, {});
+        QVERIFY(root->property("showing").toBool());
+        QVERIFY(back());
+        QVERIFY(scan->isVisible() && !input.returned);
+        QCOMPARE(picture->property("area").toRectF(), area);
+
+        // A new request on the same bitmap must reject the old OCR completion.
+        QVERIFY(QMetaObject::invokeMethod(scan, "clicked"));
+        QCOMPARE(input.imageToken, 41);
+        QVERIFY(capture.current != first);
+        emit capture.reading(capture.current, {});
+        emit capture.finished(first, QString("stale"));
+        QVERIFY(factory.calls.isEmpty());
+        emit input.recognized("new");
+        emit capture.finished(capture.current, QString("new"));
+        QCOMPARE(factory.calls.size(), 1);
+        QCOMPARE(factory.calls.first().text, "new");
+        emit factory.current->finished(LookupOutput{"新", {}});
+        QVERIFY(QMetaObject::invokeMethod(root, "openSettings", Q_ARG(QString, QString()), Q_ARG(QString, QString())));
+        QVERIFY(back());
+        QVERIFY(controller.result().complete() && root->property("showing").toBool());
+        QVERIFY(QMetaObject::invokeMethod(root, "openSettings", Q_ARG(QString, QString()), Q_ARG(QString, QString())));
+        auto *language = findItem(root->contentItem(), "language");
+        QVERIFY(language);
+        const int next = language->property("currentIndex").toInt() == 0 ? 1 : 0;
+        language->setProperty("currentIndex", next);
+        QVERIFY(QMetaObject::invokeMethod(language, "activated", Q_ARG(int, next)));
+        const auto chosen = language->property("currentValue").toString();
+        auto *preferences = root->property("preferences").value<QObject *>();
+        QVERIFY(preferences && preferences->property("dirty").toBool());
+        QVERIFY(QMetaObject::invokeMethod(preferences, "saveChanges"));
+        QTRY_VERIFY(!root->property("settings").toBool());
+        QCOMPARE(controller.preferences()["language"].toString(), chosen);
+        QVERIFY(!controller.result().active() && scan->isVisible());
+        QCOMPARE(picture->property("area").toRectF(), area);
+        QVERIFY(back());
+        QVERIFY(!input.returned);
+        QCOMPARE(source->property("text").toString(), "local draft");
+
+        emit input.received({}, 42, url, true);
+        QTRY_VERIFY(direct->isVisible() && direct->isEnabled());
+        QVERIFY(QMetaObject::invokeMethod(direct, "clicked"));
+        QCOMPARE(input.imageToken, 42);
+        const auto oldImage = capture.current;
+        emit capture.reading(oldImage, {});
+        emit input.received({}, 43, url, true);
+        QVERIFY(QMetaObject::invokeMethod(direct, "clicked"));
+        QCOMPARE(input.imageToken, 43);
+        QCOMPARE(input.area, QRectF(0, 0, 1, 1));
+        emit capture.reading(capture.current, {});
+        emit capture.imageReady(oldImage, "old");
+        QCOMPARE(factory.calls.size(), 1);
+        emit capture.imageReady(capture.current, "new");
+        QCOMPARE(factory.calls.size(), 2);
+        QCOMPARE(factory.calls.last().jpeg, "new");
+        QVERIFY(back());
+        QVERIFY(!input.returned && factory.current.isNull() && direct->isVisible());
+        QVERIFY(back());
+        QVERIFY(input.returned && source->property("text").toString().isEmpty());
     }
 
     void mobileCrop()
@@ -1543,12 +1737,12 @@ private slots:
         auto keys = std::make_unique<TestShortcuts>();
         FakeNetwork network;
         auto vault = std::make_shared<TestVault>();
-        Controller controller(session, glossary, capture, *keys, makeApiFactory(network).catalog(), vault);
+        Controller controller(session, glossary, makeApiFactory(network).catalog(), vault);
+        DesktopActions desktop(controller, capture, *keys);
         QTRY_VERIFY(!controller.keyringBusy());
         keys->bind();
         QQmlApplicationEngine engine;
-        engine.setInitialProperties({{"controller", QVariant::fromValue(&controller)}});
-        engine.loadFromModule("Underlined", "Main");
+        loadDesktop(engine, controller, desktop);
         QVERIFY(!engine.rootObjects().isEmpty());
         auto *root = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
         QVERIFY(root);
@@ -1742,7 +1936,7 @@ private slots:
         QCOMPARE(controller.preferences().value("translationId").toString(), "deepl-free");
         QCOMPARE(controller.preferences().value("dictionaryId").toString(), "free-dictionary");
         QSignalSpy reading(&capture, &Capture::reading);
-        controller.begin(false);
+        desktop.begin(false);
         QVERIFY(QTest::qWaitForWindowExposed(overlay));
         QTest::keyClick(overlay, Qt::Key_Escape);
         QTRY_VERIFY(!overlay->isVisible());
@@ -1783,7 +1977,7 @@ private slots:
         QCOMPARE(factory.calls.size(), 2);
         QTest::keyClick(popup, Qt::Key_Escape);
         QTRY_VERIFY(!popup->isVisible());
-        controller.begin(true);
+        desktop.begin(true);
         QVERIFY(QTest::qWaitForWindowExposed(overlay));
         QTest::mouseClick(overlay, Qt::RightButton, {}, {42, 20});
         QVERIFY(!overlay->isVisible());

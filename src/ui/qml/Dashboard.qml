@@ -6,6 +6,7 @@ import QtQuick.Layouts
 Flickable {
     id: page
     required property Controller controller
+    required property var desktop
     signal configure()
     signal startCapture(bool ocr)
     boundsBehavior: Flickable.StopAtBounds
@@ -92,7 +93,7 @@ Flickable {
                     fontSizeMode: Text.HorizontalFit; minimumPixelSize: 11
                     color: "#b8c5df"; font.pixelSize: 14
                     text: qsTrId("dashboard.count").arg(page.controller.count) + "    /    " +
-                          (page.controller.hasOcr ? qsTrId("dashboard.ocr") : qsTrId("dashboard.noOcr"))
+                          (page.desktop.hasOcr ? qsTrId("dashboard.ocr") : qsTrId("dashboard.noOcr"))
                 }
             }
         }
@@ -101,7 +102,7 @@ Flickable {
             Layout.fillWidth: true
             Text { text: qsTrId("dashboard.capture"); font.pixelSize: 17; font.bold: true; color: "#202a42" }
             Item { Layout.fillWidth: true }
-            Text { text: page.controller.shortcuts[2]; color: "#68738a"; font.pixelSize: 13 }
+            Text { text: page.desktop.shortcuts[2]; color: "#68738a"; font.pixelSize: 13 }
         }
 
         RowLayout {
@@ -168,7 +169,7 @@ Flickable {
                                     anchors.centerIn: parent
                                     width: parent.width - 16
                                     horizontalAlignment: Text.AlignHCenter; elide: Text.ElideRight
-                                    text: page.controller.shortcuts[action.index]; font.pixelSize: 12; color: "#475571"
+                                    text: page.desktop.shortcuts[action.index]; font.pixelSize: 12; color: "#475571"
                                 }
                             }
                         }

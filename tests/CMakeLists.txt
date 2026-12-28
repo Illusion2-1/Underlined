@@ -32,7 +32,7 @@ underlined_test(uimodels ui/test_uimodels.cpp underlined_storage underlined_ui)
 underlined_test(settings ui/test_settings.cpp underlined_services underlined_storage underlined_ui)
 target_compile_definitions(test_settings PRIVATE TEST_CMAKE="${CMAKE_COMMAND}"
     TEST_PRESET_VALIDATOR="${PROJECT_SOURCE_DIR}/cmake/ValidatePresets.cmake")
-underlined_test(ui ui/test_ui.cpp underlined_services underlined_storage underlined_ui underlined_uiplugin)
+underlined_test(ui ui/test_ui.cpp underlined_services underlined_storage underlined_desktop_ui underlined_uiplugin)
 
 # Exercise the touch UI with a fake Activity without adding it to desktop packages.
 if(Qt6_VERSION VERSION_GREATER_EQUAL 6.6)
@@ -49,7 +49,7 @@ if(UNDERLINED_KDE_TESTS AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
     pkg_check_modules(XTEST REQUIRED IMPORTED_TARGET xcb-xtest xcb)
     qt_add_executable(test_kde desktop/test_kde.cpp)
     target_include_directories(test_kde PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
-    target_link_libraries(test_kde PRIVATE underlined_storage underlined_ui underlined_uiplugin Qt6::Widgets Qt6::Test PkgConfig::XTEST)
+    target_link_libraries(test_kde PRIVATE underlined_storage underlined_desktop_ui underlined_uiplugin Qt6::Widgets Qt6::Test PkgConfig::XTEST)
     add_test(NAME kde COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/desktop/kde-session.sh" $<TARGET_FILE:test_kde>)
     set_tests_properties(kde PROPERTIES TIMEOUT 30)
 endif()

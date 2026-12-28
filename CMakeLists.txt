@@ -31,9 +31,19 @@ else()
 endif()
 add_subdirectory(src/ui)
 
+if(NOT ANDROID)
+    add_library(underlined_desktop_ui STATIC src/app/desktopactions.h src/app/desktopactions.cpp)
+    target_link_libraries(underlined_desktop_ui PUBLIC underlined_ui underlined_desktop)
+endif()
+
 qt_add_executable(Underlined src/app/main.cpp)
 target_compile_definitions(Underlined PRIVATE UNDERLINED_VERSION="${PROJECT_VERSION}")
 target_link_libraries(Underlined PRIVATE underlined_storage underlined_services underlined_ui underlined_uiplugin)
+if(ANDROID)
+    target_link_libraries(Underlined PRIVATE underlined_android)
+else()
+    target_link_libraries(Underlined PRIVATE underlined_desktop_ui)
+endif()
 set_target_properties(Underlined PROPERTIES
     WIN32_EXECUTABLE TRUE
     MACOSX_BUNDLE TRUE

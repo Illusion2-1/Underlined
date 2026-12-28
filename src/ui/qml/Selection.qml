@@ -4,6 +4,7 @@ Window {
     id: overlay
     objectName: "overlay"
     required property Controller controller
+    required property var desktop
     transientParent: null
     flags: Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint
     color: "transparent"
@@ -14,13 +15,16 @@ Window {
 
     Connections {
         target: overlay.controller
-        function onNativeHint() { overlay.controller.showHint(hint) }
-        function onSelectionEnded() { hint.hide() }
         function onHidden() { hint.hide(); overlay.hide() }
+    }
+    Connections {
+        target: overlay.desktop
+        function onNativeHint() { overlay.desktop.showHint(hint) }
+        function onSelectionEnded() { hint.hide() }
         function onSelecting(ocr) {
             overlay.ocr = ocr
             overlay.dragging = false
-            overlay.controller.showOverlay(overlay)
+            overlay.desktop.showOverlay(overlay)
         }
     }
     Window {
@@ -96,7 +100,7 @@ Window {
             overlay.dragging = false
             overlay.end = point(mouse.x, mouse.y)
             overlay.hide()
-            overlay.controller.select(overlay.start, overlay.end)
+            overlay.desktop.select(overlay.start, overlay.end)
         }
         onCanceled: { if (overlay.dragging) overlay.controller.dismiss() }
     }

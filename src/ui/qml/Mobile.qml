@@ -23,48 +23,28 @@ ApplicationWindow {
     readonly property bool ready: config.offline ? !!controller.offline.installed?.includes(config.offlineModel)
         : service?.chatgpt ? !!controller.chatgpt.ready : !!service?.ready
     readonly property bool busy: controller.keyringBusy || (config.translationChatGpt && !!controller.chatgpt.busy)
-    property bool settings: false
-    property bool external: false
-    property bool pending: false
-    property bool processing: false
-    property int token: 0
-    property string problem: ""
-    property string recognized: ""
-    property var answer: null
-    readonly property bool showing: processing || answer !== null
-    readonly property bool typing: !settings && !showing && !token && InputMethod.visible
+    property alias settings: flow.settingsOpen
+    readonly property bool showing: flow.showing
+    readonly property bool typing: !settings && !showing && !flow.imageToken && InputMethod.visible
     readonly property bool wide: width > 560 && height < 580
     readonly property Preferences preferences: settingsLoader.item as Preferences
 
-    function submit() {
-        if (busy || !pending || settings)
-            return
-        pending = false
-        if (ready)
-            mobile.translate(source.text)
-    }
-    onBusyChanged: if (!busy) Qt.callLater(submit)
-    function dismiss() {
-        pending = false
-        controller.dismiss()
-        problem = ""
-    }
-    function clearInput() {
-        dismiss()
-        if (!token || external)
-            source.clear()
-        picture.source = ""
-        token = 0
-        mobile.clearImage()
-        if (external) {
-            external = false
-            mobile.returnToSource()
+    MobileFlow {
+        id: flow
+        controller: root.controller
+        mobile: root.mobile
+        editor: source
+        selection: picture
+        busy: root.busy
+        ready: root.ready
+        onReceiving: {
+            InputMethod.hide()
+            sheet.close()
         }
     }
     function openSettings(serviceId: string, pair: string) {
         InputMethod.hide()
-        pending = false
-        settings = true
+        flow.openSettings()
         preferencesScroll.contentY = 0
         preferences.preselect(serviceId, pair)
     }
@@ -81,62 +61,18 @@ ApplicationWindow {
                 sheet.askDiscard()
             else
                 settings = false
-        } else if (showing && (token || !external)) {
-            dismiss()
         } else {
-            clearInput()
+            flow.back()
         }
     }
     onClosing: event => {
-        if (setupFlow.visible || sheet.visible || settings || showing || token || external || pending) {
+        if (setupFlow.visible || sheet.visible || flow.canGoBack) {
             event.accepted = false
             root.back()
         }
     }
-    function process(direct: bool) {
-        problem = ""
-        mobile.crop(token, picture.area, direct)
-        processing = !answer
-    }
-    Connections {
-        target: root.mobile
-        function onReceived(text, token, url, external) {
-            InputMethod.hide()
-            sheet.close()
-            root.dismiss()
-            root.settings = false
-            root.external = external
-            root.token = token
-            picture.reset()
-            picture.source = url
-            if (!token || external)
-                source.text = text
-            root.pending = token === 0
-            root.submit()
-        }
-        function onRecognized(text) { root.recognized = text }
-        function onProblem(message) {
-            root.dismiss()
-            root.token = 0
-            picture.source = ""
-            root.problem = message
-        }
-    }
     Connections {
         target: root.controller
-        function onHidden() {
-            root.answer = null
-            root.processing = false
-            root.recognized = ""
-        }
-        function onResult(content, dictionary, error, switchable, entries, retryable, preview, progress, streamed) {
-            root.answer = { content, dictionary, error, switchable, entries, retryable, preview, progress, streamed }
-            root.processing = false
-        }
-        function onSaveFinished(message) {
-            if (!root.settings)
-                root.problem = message
-        }
         function onChatGptWelcome() {
             sheet.mode = "info"
             sheet.show(qsTrId("chatgpt.using"), [{ label: qsTrId("chatgpt.welcome") },
@@ -178,7 +114,7 @@ ApplicationWindow {
             MobileButton {
                 id: backButton
                 Layout.leftMargin: -10
-                visible: root.settings || root.showing || root.token > 0 || root.external
+                visible: root.settings || root.showing || flow.imageToken > 0 || flow.external
                 glyph: "back"; text: qsTrId("mobile.back")
                 onClicked: root.back()
             }
@@ -189,7 +125,7 @@ ApplicationWindow {
                 Text {
                     Layout.fillWidth: true
                     text: root.settings ? qsTrId("nav.settings") : root.showing ? qsTrId("mobile.result")
-                        : root.token ? qsTrId("mobile.image") : "Underlined"
+                        : flow.imageToken ? qsTrId("mobile.image") : "Underlined"
                     font.pixelSize: backButton.visible ? 20 : 22; font.bold: true
                     font.letterSpacing: -0.5; color: "#1a2035"; elide: Text.ElideRight
                 }
@@ -206,12 +142,12 @@ ApplicationWindow {
                 Layout.preferredWidth: 400; Layout.maximumWidth: 470
             }
             MobileButton {
-                visible: !root.settings && !root.showing && !root.token
+                visible: !root.settings && !root.showing && !flow.imageToken
                 glyph: "help"; text: qsTrId("mobile.help")
                 onClicked: sheet.help()
             }
             MobileButton {
-                visible: !root.settings && root.token > 0 && !root.showing
+                visible: !root.settings && flow.imageToken > 0 && !root.showing
                 enabled: picture.cropped
                 glyph: "retry"; text: qsTrId("mobile.full")
                 onClicked: picture.reset()
@@ -237,7 +173,7 @@ ApplicationWindow {
         }
         Note {
             visible: !!text
-            text: root.settings ? root.preferences?.error || "" : root.problem
+            text: root.settings ? root.preferences?.error || "" : flow.problem
             color: "#a13d28"
         }
         Flickable {
@@ -290,7 +226,7 @@ ApplicationWindow {
         Switcher { visible: !root.settings && !root.showing && !root.wide && !(root.typing && page.height < 420) }
         Flickable {
             id: home
-            visible: !root.settings && !root.showing && !root.token
+            visible: !root.settings && !root.showing && !flow.imageToken
             Layout.fillWidth: true; Layout.fillHeight: true
             clip: true
             contentHeight: input.implicitHeight
@@ -351,9 +287,7 @@ ApplicationWindow {
                                 InputMethod.hide()
                                 if (!root.ready)
                                     return root.openSettings("", "")
-                                root.problem = ""
-                                root.pending = true
-                                root.submit()
+                                flow.translate()
                             }
                         }
                     }
@@ -403,7 +337,7 @@ ApplicationWindow {
             }
         }
         GridLayout {
-            visible: !root.settings && !root.showing && root.token > 0
+            visible: !root.settings && !root.showing && flow.imageToken > 0
             Layout.fillWidth: true; Layout.fillHeight: true
             columns: root.wide ? 2 : 1
             columnSpacing: 16; rowSpacing: 12
@@ -411,7 +345,11 @@ ApplicationWindow {
                 Layout.fillWidth: true; Layout.fillHeight: true
                 Layout.preferredWidth: 1; Layout.preferredHeight: 1
                 color: "#1e263a"; radius: 16
-                ImageSelection { id: picture; anchors { fill: parent; margins: 8 } }
+                ImageSelection {
+                    id: picture
+                    objectName: "imageSelection"
+                    anchors { fill: parent; margins: 8 }
+                }
             }
             ColumnLayout {
                 Layout.preferredWidth: root.wide ? 290 : 360
@@ -448,16 +386,18 @@ ApplicationWindow {
                     MobileButton {
                         visible: root.ready
                         Layout.fillWidth: true; Layout.preferredWidth: 1
+                        objectName: "scanSelection"
                         glyph: "scan"; labeled: true; text: qsTrId("mobile.ocr")
                         primary: !root.service?.imageInput; raised: !primary
-                        onClicked: root.process(false)
+                        onClicked: flow.process(false)
                     }
                     MobileButton {
                         visible: root.ready && !!root.service?.imageInput
                         Layout.fillWidth: true; Layout.preferredWidth: 1
+                        objectName: "sendSelection"
                         glyph: "photo"; labeled: true; text: qsTrId("mobile.direct")
                         primary: true
-                        onClicked: root.process(true)
+                        onClicked: flow.process(true)
                     }
                 }
             }
@@ -466,12 +406,12 @@ ApplicationWindow {
             visible: !root.settings && root.showing
             Layout.fillHeight: true; Layout.fillWidth: true
             controller: root.controller
-            answer: root.answer
-            original: root.token ? root.recognized : source.text
-            imageInput: root.token > 0
-            external: root.external
-            onEdit: root.dismiss()
-            onDone: root.clearInput()
+            answer: root.controller.result
+            original: flow.imageToken ? flow.recognized : source.text
+            imageInput: flow.imageToken > 0
+            external: flow.external
+            onEdit: flow.dismiss()
+            onDone: flow.clearInput()
         }
     }
 

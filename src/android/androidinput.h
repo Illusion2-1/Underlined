@@ -10,7 +10,7 @@ class AndroidInput final : public Capture
 public:
     bool attach(); // True when a pending import takes precedence over first-run setup.
     void start(quint64 id, CaptureMode mode, const QString &languages) override;
-    void cancel() override { active = 0; }
+    void cancel() override { activeRequest = 0; }
 
     Q_INVOKABLE void pick(bool camera);
     Q_INVOKABLE void clearImage();
@@ -28,7 +28,7 @@ signals:
 private:
     QString selection;
     QRectF region;
-    int image = 0;
-    quint64 active = 0;
+    int imageToken = 0;
+    quint64 activeRequest = 0;
     bool sendingImage = false;
 };

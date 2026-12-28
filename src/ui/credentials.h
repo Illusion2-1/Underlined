@@ -1,10 +1,11 @@
 #pragma once
 
-#include "desktop/credentialstore.h"
+#include "core/ports/credentialstore.h"
 #include <QHash>
 #include <QJsonObject>
 #include <QObject>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <tl/expected.hpp>
 

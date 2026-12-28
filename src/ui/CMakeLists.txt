@@ -10,7 +10,7 @@ set(views
     qml/ResultBody.qml
 )
 set(mobile_views
-    qml/Mobile.qml qml/MobileButton.qml qml/MobileIcon.qml qml/MobileSheet.qml
+    qml/Mobile.qml qml/MobileFlow.qml qml/MobileButton.qml qml/MobileIcon.qml qml/MobileSheet.qml
     qml/MobileResult.qml qml/ImageSelection.qml
 )
 if(ANDROID)
@@ -29,7 +29,7 @@ qt_add_qml_module(underlined_ui STATIC
     VERSION 1.0
     QML_FILES ${views}
     SOURCES
-        controller.h controller.cpp
+        controller.h controller.cpp resultmodel.h
         translationtext.h translationtext.cpp
         textreveal.h textreveal.cpp
         settings.h settings.cpp
@@ -47,9 +47,5 @@ qt_add_resources(underlined_ui languages
     FILES i18n/languages.json i18n/zh-CN.json i18n/en.json
 )
 target_include_directories(underlined_ui PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
-target_link_libraries(underlined_ui PUBLIC Qt6::Quick Qt6::QuickControls2 PRIVATE underlined_storage Qt6::Concurrent)
-if(ANDROID)
-    target_link_libraries(underlined_ui PUBLIC underlined_android)
-else()
-    target_link_libraries(underlined_ui PUBLIC underlined_desktop)
-endif()
+target_link_libraries(underlined_ui PUBLIC underlined_core Qt6::Quick Qt6::QuickControls2
+    PRIVATE underlined_storage Qt6::Concurrent)

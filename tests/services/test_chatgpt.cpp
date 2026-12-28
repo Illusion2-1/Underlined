@@ -411,9 +411,9 @@ private slots:
         foreign["namespace"] = "another";
         const auto invalid = "data: " + json({{"type", "response.output_item.added"}, {"item", foreign}}) + "\n\n";
         network.reply->chunk(invalid);
-        QVERIFY(!last.preview && last.progress.isEmpty());
+        QVERIFY(last.state == ResultState::Waiting && last.progress.isEmpty());
         network.reply->chunk(draft);
-        QVERIFY(last.preview);
+        QVERIFY(last.state == ResultState::Preview);
         QCOMPARE(last.content, "临时");
         QVERIFY(last.progress.last().endsWith("write_translation"));
         const auto split = event.indexOf("石") + 1;
@@ -422,18 +422,18 @@ private slots:
         network.reply->respond(event.mid(split));
         QCOMPARE(last.content, "石头");
         QCOMPARE(usage.tokens, 40);
-        QVERIFY(!last.preview && last.progress.isEmpty());
+        QVERIFY(last.state == ResultState::Complete && last.progress.isEmpty());
         QCOMPARE(usage.received, invalid.size() + draft.size() + event.size());
         QVERIFY(!usage.failureReason);
         session.toggle();
         const auto tools = QJsonDocument::fromJson(network.body)["tools"][0]["tools"].toArray();
         QVERIFY(QJsonDocument::fromJson(network.body)["reasoning"].isUndefined());
         network.reply->chunk(draft);
-        QVERIFY(last.view == View::Dictionary && !last.preview && last.progress.isEmpty());
+        QVERIFY(last.view == View::Dictionary && last.state == ResultState::Waiting && last.progress.isEmpty());
         QCOMPARE(tools.size(), 1);
         QCOMPARE(tools.at(0)["name"].toString(), "write_dictionary");
         network.reply->respond("data: {\"type\":\"response.created\"}\r\n\r\n");
-        QVERIFY(last.error && last.retryable);
+        QVERIFY(last.state == ResultState::Failed && last.retryable);
         QCOMPARE(usage.failureReason, "incomplete_stream");
         start();
         auto *cancelled = network.reply;
@@ -441,17 +441,17 @@ private slots:
         QVERIFY(cancelled->aborted);
         start();
         network.reply->respond(R"({"detail":"not allowed"})", 403);
-        QVERIFY(last.error && !last.retryable && last.content.contains("403"));
+        QVERIFY(last.state == ResultState::Failed && !last.retryable && last.content.contains("403"));
         QCOMPARE(usage.failureReason, "authorization_failed");
         start();
         network.reply->respond(R"({"error":{"code":"unsupported_parameter","param":"reasoning"}})", 400);
         QCOMPARE(usage.failureReason, "unsupported_reasoning_effort");
-        QVERIFY(last.error && !last.retryable && !last.preview);
+        QVERIFY(last.state == ResultState::Failed && !last.retryable);
         start();
         network.reply->respond(R"(data: {"type":"response.failed","response":{"error":{"code":"subscription_sharing_usage_limit_exceeded"}}}
 
 )");
-        QVERIFY(last.error && !last.retryable && info->chatgpt->state()["limited"].toBool());
+        QVERIFY(last.state == ResultState::Failed && !last.retryable && info->chatgpt->state()["limited"].toBool());
         QCOMPARE(usage.failureReason, "usage_limit");
         QVERIFY(!factory.create({View::Translation, "stone", settings()}));
     }

@@ -1,6 +1,6 @@
 add_library(underlined_desktop STATIC
     screencapture.h screencapture.cpp
-    desktop.h desktop.cpp credentialstore.h
+    desktop.h desktop.cpp
     importlinks.h importlinks.cpp
 )
 target_link_libraries(underlined_desktop PUBLIC underlined_core Qt6::Gui Qt6::Network)

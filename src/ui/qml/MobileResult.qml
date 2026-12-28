@@ -6,15 +6,13 @@ import QtQuick.Layouts
 Item {
     id: result
     required property Controller controller
-    required property var answer
+    required property resultModel answer
     required property string original
     required property bool imageInput
     required property bool external
     signal edit()
     signal done()
-    readonly property bool dictionary: !!answer?.dictionary
-    readonly property bool complete: !!answer && !answer.error && !answer.preview
-                                     && controller.status === qsTrId("status.done")
+    readonly property bool dictionary: answer.dictionary
     onAnswerChanged: copied.stop()
 
     Rectangle {
@@ -49,21 +47,21 @@ Item {
                 spacing: 2
                 Layout.minimumHeight: 48
                 Text {
-                    visible: !result.answer?.switchable
+                    visible: !result.answer.switchable
                     Layout.leftMargin: 6
-                    text: result.answer?.error ? qsTrId("result.error") : qsTrId("result.translation")
-                    color: result.answer?.error ? "#ae412f" : "#5149dd"
+                    text: result.answer.error ? qsTrId("result.error") : qsTrId("result.translation")
+                    color: result.answer.error ? "#ae412f" : "#5149dd"
                     font.pixelSize: 15; font.weight: Font.DemiBold
                 }
                 MobileButton {
-                    visible: !!result.answer?.switchable
+                    visible: result.answer.switchable
                     glyph: result.width < 350 ? "" : "translate"; iconSize: 18; labeled: true
                     leftPadding: result.width < 350 ? 5 : 10
                     text: qsTrId("result.translation"); checked: !result.dictionary
                     onClicked: if (result.dictionary) result.controller.toggle()
                 }
                 MobileButton {
-                    visible: !!result.answer?.switchable
+                    visible: result.answer.switchable
                     glyph: result.width < 350 ? "" : "book"; iconSize: 18; labeled: true
                     leftPadding: result.width < 350 ? 5 : 10
                     text: qsTrId("settings.definition"); checked: result.dictionary
@@ -71,12 +69,14 @@ Item {
                 }
                 Item { Layout.fillWidth: true }
                 MobileButton {
-                    visible: !!result.answer?.retryable
+                    objectName: "retry"
+                    visible: result.answer.retryable
                     glyph: "retry"; text: qsTrId("result.retry")
                     onClicked: result.controller.retry()
                 }
                 MobileButton {
-                    visible: result.complete
+                    objectName: "copyResult"
+                    visible: result.answer.complete
                     glyph: copied.running ? "check" : "copy"
                     ink: copied.running ? "#117665" : "#43516c"
                     text: copied.running ? qsTrId("mobile.copied") : qsTrId("result.copy")
@@ -88,7 +88,7 @@ Item {
                 }
             }
             ProgressBar {
-                visible: !result.complete && !result.answer?.error
+                visible: !result.answer.complete && !result.answer.error
                 Layout.fillWidth: true
                 implicitHeight: 3; indeterminate: visible
                 palette.highlight: "#5149dd"; palette.dark: "#5149dd"

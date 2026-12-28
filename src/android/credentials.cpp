@@ -1,4 +1,4 @@
-#include "desktop/credentialstore.h"
+#include "platform/credentials.h"
 #include <QCoreApplication>
 #include <QJniObject>
 
@@ -23,7 +23,7 @@ public:
 };
 }
 
-std::shared_ptr<CredentialStore> CredentialStore::system()
+std::shared_ptr<CredentialStore> systemCredentialStore()
 {
     return std::make_shared<AndroidStore>();
 }
