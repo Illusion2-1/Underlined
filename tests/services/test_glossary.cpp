@@ -41,6 +41,12 @@ QByteArray discovery(const QString &context)
         QJsonObject{{"term", "invented"}, {"kind", "name"}, {"context", "not in the passage"}},
         QJsonObject{{"term", "Port"}, {"kind", "name"}, {"context", "known"}}}}}, true);
 }
+
+QByteArray deepLResponse(const QString &text)
+{
+    const QJsonArray translations{QJsonObject{{"text", text}}};
+    return QJsonDocument(QJsonObject{{"translations", translations}}).toJson();
+}
 }
 
 class GlossaryTests : public QObject
@@ -987,8 +993,7 @@ data: {"type":"response.function_call_arguments.delta","output_index":1,"delta":
         QCOMPARE(body["tag_handling"].toString(), "xml");
         QVERIFY(body["text"][0].toString().contains("&amp;"));
         QVERIFY(!network.body.contains("private"));
-        const QJsonObject translated{{"text", "<text><term id='1'>Eos</term> 和 <term id='0'>Nova</term></text>"}};
-        network.reply->respond(QJsonDocument(QJsonObject{{"translations", QJsonArray{translated}}}).toJson());
+        network.reply->respond(deepLResponse("<text><term id='1'>Eos</term> 和 <term id='0'>Nova</term></text>"));
         QCOMPARE(last.content, "Eos 和 新星");
         session.begin(CaptureMode::Text, settings);
         capture.select("Novas");
@@ -997,6 +1002,100 @@ data: {"type":"response.function_call_arguments.delta","output_index":1,"delta":
         session.begin(CaptureMode::Text, settings);
         capture.select("SuperNovas");
         QVERIFY(!network.body.contains("tag_handling"));
+    }
+
+    void deepLRecoversTerms_data()
+    {
+        QTest::addColumn<QString>("text");
+        QTest::addColumn<QString>("expected");
+        QTest::newRow("fragment") << "看，<term id='1'>Eos</term> 和 <term id='0'>Novas</term>。"
+                                  << "看，Eos 和 新星。";
+        QTest::newRow("no-id") << "<text><term>Eos</term> 和 <term>Novas</term>。</text>" << "Eos 和 新星。";
+        QTest::newRow("unwrapped") << "<text>诺瓦&amp;伊奥斯</text>" << "诺瓦&伊奥斯";
+        QTest::newRow("partial") << "<text>伊奥斯和<term id='0'>Novas</term></text>" << "伊奥斯和新星";
+        QTest::newRow("duplicate") << "<text><term id='0'>Novas</term>和<term id='0'>伊奥斯</term></text>"
+                                   << "新星和伊奥斯";
+        QTest::newRow("bad-id") << "<text><term id='42'>诺瓦</term>和<term>伊奥斯</term></text>" << "诺瓦和伊奥斯";
+        QTest::newRow("broken") << "<text>看，<term id='0'>诺瓦</term> &amp; 伊奥斯" << "看，诺瓦 & 伊奥斯";
+        QTest::newRow("literal-tags") << "<text>&lt;term&gt;和<term id='0'>Novas</term></text>" << "<term>和新星";
+        QTest::newRow("document") << "<?xml version='1.0'?><text><term id='0'>Novas</term>和伊奥斯</text>"
+                                   << "新星和伊奥斯";
+        QTest::newRow("plain") << "诺瓦 & 伊奥斯" << "诺瓦 & 伊奥斯";
+        QTest::newRow("already-rendered") << "看，Eos 和新星。" << "看，Eos 和新星。";
+    }
+
+    void deepLRecoversTerms()
+    {
+        QFETCH(QString, text);
+        QFETCH(QString, expected);
+        FakeNetwork network;
+        auto factory = makeApiFactory(network);
+        auto settings = config();
+        settings.translator = "deepl-pro";
+        Lookup query{View::Translation, "See Novas and Eos.", settings};
+        query.glossary = {true, {}, {{4, "Novas", "新星", "Nova"}, {14, "Eos", {}}}};
+        auto request = factory.create(query);
+        QVERIFY(request);
+        QSignalSpy finished(request->get(), &Requester::finished);
+        (*request)->start();
+        auto *reply = network.reply;
+        reply->respond(deepLResponse(text));
+        QCOMPARE(network.reply, reply);
+        QCOMPARE(finished.count(), 1);
+        const auto result = finished.first().first().value<LookupResult>();
+        if (!result)
+            QFAIL(qPrintable(result.error()));
+        QCOMPARE(result->translation, expected);
+        QCOMPARE((*request)->usage().requests, 1);
+    }
+
+    void deepLReturnsUntaggedTranslationOnce()
+    {
+        FakeNetwork network;
+        auto factory = makeApiFactory(network);
+        FakeCapture capture;
+        SqliteGlossary repository;
+        GlossaryService glossary(factory, repository);
+        Session session(capture, factory, &glossary);
+        auto settings = config();
+        settings.translator = "deepl-free";
+        glossary.configure(settings);
+        QVERIFY(glossary.saveBook(0, "Book", "private", 3, {}));
+        QVERIFY(glossary.saveTerm(0, "Nova", "新星"));
+        QVERIFY(glossary.saveTerm(0, "Eos", {}));
+        Presentation last{};
+        connect(&session, &Session::present, this, [&](Presentation p) { last = p; });
+        QSignalSpy measured(&session, &Session::measured);
+        QSignalSpy translated(&session, &Session::translated);
+        const QString source = "Follow Novas\nthen Eos.";
+        session.begin(CaptureMode::Text, settings);
+        capture.select(source);
+        const auto first = network.body;
+        QVERIFY(first.contains("tag_handling"));
+        auto *reply = network.reply;
+        const auto dropped = deepLResponse("跟随诺瓦，然后是伊奥斯。");
+        reply->respond(dropped);
+        QCOMPARE(network.reply, reply);
+        QVERIFY(!last.error && !last.retryable);
+        QCOMPARE(last.content, "跟随诺瓦，然后是伊奥斯。");
+        QCOMPARE(translated.count(), 1);
+        QCOMPARE(measured.count(), 1);
+        const auto usage = measured.first().first().value<RequestUsage>();
+        QCOMPARE(usage.requests, 1);
+        QCOMPARE(usage.sent, first.size());
+        QCOMPARE(usage.received, dropped.size());
+        QVERIFY(!usage.failed);
+        session.begin(CaptureMode::Text, settings);
+        capture.select(source);
+        network.reply->respond(deepLResponse("<text/>"));
+        QVERIFY(last.error);
+        QCOMPARE(last.content, qtTrId("error.noText"));
+        session.begin(CaptureMode::Text, settings);
+        capture.select(source);
+        network.reply->respond(deepLResponse("<!DOCTYPE text [<!ENTITY x 'bad'>]><text>&x;</text>"));
+        QVERIFY(last.error);
+        QCOMPARE(last.content, qtTrId("error.noText"));
+        QCOMPARE(translated.count(), 1);
     }
 };
 
