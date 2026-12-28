@@ -1,0 +1,140 @@
+#include "uimodels.h"
+#include "credentials.h"
+#include "languages.h"
+#include "core/application/glossaryservice.h"
+#include "core/ports/apicatalog.h"
+#include "storage/appsettings.h"
+#include <QDir>
+#include <QSet>
+
+namespace UiModels {
+QVariantList dictionary(const QList<DictionaryEntry> &entries)
+{
+    QVariantList words;
+    for (const auto &entry : entries) {
+        QVariantList senses;
+        for (const auto &sense : entry.senses) {
+            senses.append(QVariantMap{{"partOfSpeech", sense.partOfSpeech},
+                                     {"definition", sense.definition},
+                                     {"example", sense.example},
+                                     {"exampleTranslation", sense.exampleTranslation}});
+        }
+        words.append(QVariantMap{{"term", entry.term}, {"pronunciation", entry.pronunciation},
+                                 {"senses", senses}, {"collocations", entry.collocations}});
+    }
+    return words;
+}
+
+QVariantMap glossary(const GlossaryService &terms, const QString &translator)
+{
+    const auto &data = terms.snapshot();
+    const auto &book = data.active;
+    QVariantList books;
+    for (const auto &item : data.books)
+        books.append(QVariantMap{{"id", item.id}, {"name", item.name}});
+    QVariantMap current;
+    if (book.id) {
+        current = {{"id", book.id}, {"name", book.name}, {"description", book.description},
+                   {"threshold", book.threshold}, {"model", book.models.value(translator)}};
+    }
+    QVariantList entries;
+    for (const auto &entry : data.entries) {
+        entries.append(QVariantMap{{"id", entry.id}, {"source", entry.source}, {"translation", entry.translation},
+                                   {"automatic", entry.automatic}, {"contextCount", entry.contextCount}});
+    }
+    return {{"books", books}, {"active", book.id}, {"book", current}, {"entries", entries},
+            {"language", data.language}, {"discovery", terms.canDiscover()}, {"resolution", terms.canResolve()},
+            {"resolving", terms.resolving()}, {"failed", terms.failed()}, {"error", terms.error()}};
+}
+
+static QVariantList offlinePairs(const OfflineModels *models, const Languages &languages)
+{
+    if (!models)
+        return {};
+    QVariantList pairs;
+    QHash<QString, QString> labels;
+    for (const auto &item : languages.options("targets")) {
+        const auto target = item.toMap();
+        labels.insert(target.value("id").toString(), target.value("label").toString());
+    }
+    const auto name = [&](const QString &code) {
+        return labels.value(code == "en" ? QString("EN-US") : code.toUpper(), code);
+    };
+    for (const auto &pair : models->pairs())
+        pairs.append(QVariantMap{{"id", pair.id()}, {"bytes", pair.bytes},
+                                 {"label", name(pair.source) + " → " + name(pair.target)}});
+    return pairs;
+}
+
+QVariantMap preferences(const Settings &settings, const ApiCatalog &catalog, const Languages &languages,
+                        const Credentials &keys, const OfflineModels *models)
+{
+    QVariantMap baseUrls;
+    for (auto it = settings.baseUrls.cbegin(); it != settings.baseUrls.cend(); ++it)
+        baseUrls.insert(it.key(), it.value());
+    QVariantList efforts{QVariantMap{{"id", "default"}, {"label", qtTrId("effort.default")}}};
+    for (const auto &level : Settings::effortLevels)
+        efforts.append(QVariantMap{{"id", level}, {"label", qtTrId(qPrintable("effort." + level))}});
+    const auto *translator = catalog.find(View::Translation, settings.translator);
+    const auto *dictionary = catalog.find(View::Dictionary, settings.dictionary);
+    const bool offline = catalog.offline(settings);
+    QVariantList translators, dictionaries, credentials, endpoints, quotaServices;
+    QSet<QString> seen;
+    for (const auto &service : catalog.services) {
+        const auto &env = service.keyEnv;
+        const bool ready = service.chatgpt ? service.chatgpt->state()["ready"].toBool()
+                                           : env.isEmpty() || !settings.apiKeys.value(env).isEmpty();
+        const auto label = languages.translate(nullptr, qPrintable("service." + service.id));
+        const QVariantMap option{{"id", service.id}, {"label", label.isEmpty() ? service.label : label},
+                                 {"ready", ready}, {"key", env}, {"keyLabel", service.keyLabel},
+                                 {"offline", service.capabilities.testFlag(Capability::Offline)},
+                                 {"chatgpt", bool(service.chatgpt)},
+                                 {"inference", service.capabilities.testFlag(Capability::Inference)},
+                                 {"supportsEffort", service.capabilities.testFlag(Capability::ReasoningEffort)},
+                                 {"reasoningEffort", settings.reasoningEfforts.value(service.id, "default")},
+                                 {"defaultBaseUrl", service.defaultBaseUrl},
+                                 {"canRefresh", bool(service.fetchQuota)}};
+        if (service.supports(View::Translation))
+            translators.append(option);
+        if (service.supports(View::Dictionary))
+            dictionaries.append(option);
+        if (!service.defaultBaseUrl.isEmpty())
+            endpoints.append(option);
+        if (&service == translator || (&service == dictionary && !offline && service.id != settings.translator
+                                        && service.capabilities.testFlag(Capability::Inference)))
+            quotaServices.append(option);
+        if (!env.isEmpty() && !seen.contains(env)) {
+            const bool managed = keys.managed(env, settings.apiKeys.value(env));
+            const bool stored = ready && keys.stored(env, settings.apiKeys.value(env));
+            credentials.append(QVariantMap{{"id", env}, {"label", service.keyLabel}, {"ready", ready},
+                                           {"managed", managed}, {"stored", stored}});
+            seen.insert(env);
+        }
+    }
+    return {{"translators", translators}, {"dictionaries", dictionaries}, {"credentials", credentials},
+            {"storeAvailable", keys.available()}, {"baseUrls", baseUrls},
+            {"endpoints", endpoints}, {"quotaServices", quotaServices},
+            {"translationChatGpt", translator && translator->chatgpt},
+            {"dictionaryChatGpt", dictionary && dictionary->chatgpt},
+            {"effortLevels", efforts},
+            {"uiLanguages", languages.options("ui")}, {"uiLanguage", languages.uiLanguage()},
+            {"targets", languages.options("targets")}, {"ocrOptions", languages.options("ocr")},
+            {"translationId", settings.translator}, {"dictionaryId", settings.dictionary},
+            {"offlineModels", offlinePairs(models, languages)}, {"offlineModel", settings.offlineModel},
+            {"closeOnClickOutside", settings.closeOnClickOutside},
+            {"offline", offline}, {"configDir", QDir::toNativeSeparators(AppSettings::directory())},
+            {"language", settings.language}, {"model", settings.model}, {"ocr", settings.ocrLanguages}};
+}
+
+QVariantMap offline(const OfflineModels *models)
+{
+    QStringList installed;
+    if (!models)
+        return {};
+    for (const auto &pair : models->pairs())
+        if (models->installed(pair.id()))
+            installed.append(pair.id());
+    return {{"installed", installed}, {"active", models->active()},
+            {"progress", models->progress()}, {"error", models->error()}};
+}
+}

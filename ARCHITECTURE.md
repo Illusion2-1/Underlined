@@ -55,6 +55,19 @@ Log::write(Log::Debug, "capture.reading", {{"session", sessionId}});
 
 [X11 选区](src/desktop/linux/selection.cpp) 使用 Qt 的 Selection 事件，安装 XCB 开发包时还会查询左键释放状态。Linux 缺少原生协议时回退到 [AT-SPI](src/desktop/linux/linuxtext.cpp) 端点取词。Windows 和 macOS 仅在原生划词期间采样鼠标按钮，拖动过程保持源应用焦点。
 
+## 界面控制器
+
+[Controller](src/ui/controller.cpp) 保留 QML 使用的属性、信号和方法，负责连接会话、术语表、快捷键、取词与窗口操作。它持有一份服务目录，供以下组件在控制器存活期间使用。
+
+| 组件 | 职责 |
+| --- | --- |
+| [UserSettings](src/ui/settings.cpp) | 加载当前设置，校验修改副本，管理界面语言，按白名单写入普通配置和日志等级 |
+| [Credentials](src/ui/credentials.cpp) | 读取环境变量，异步读写系统密钥管理器，区分已保存、临时和已移除的密钥 |
+| [UsageTracker](src/ui/usagetracker.cpp) | 记录用量，跨日通知界面，维护内存配额并取消过期查询 |
+| [UiModels](src/ui/uimodels.cpp) | 把词典、术语表、偏好设置和离线模型数据转换成 QML 所需的列表和映射 |
+
+`Controller::apply` 先校验候选设置。首次从离线切回需要密钥的在线服务时，先读取已存密钥，再用原表单重新生成候选设置。密钥写入失败会保留原会话与配置。校验及所需的密钥操作成功后，`commit` 结束当前会话，按需卸载离线模型、清除配额，再应用新设置并更新术语服务。普通设置写入后先通知界面刷新，随后同步文件，最后由 `saveFinished` 报告结果。日志等级单独保存。
+
 ## 语言资源与用户设置
 
 [语言目录](src/ui/i18n/languages.json) 定义界面语言（`ui`）、翻译目标（`targets`）和 OCR 语言包（`ocr`）。每组首项是默认值。界面语言使用本地名称，其他两组的 `id` 是实际传给服务或 Tesseract 的代码，`labelId` 对应文案资源。设置页和仪表盘共用这些选项。
@@ -71,7 +84,7 @@ API 密钥通过 [CredentialStore](src/desktop/credentialstore.h) 在后台线�
 
 [HttpRequester](src/services/network/httprequester.cpp) 和 [OpenAI 流请求器](src/services/inference/openai/stream.cpp) 统计请求体和响应体大小。流请求器累计各分片字节数，从终止事件读取 Token 用量，使用 API 密钥时还读取限额响应头。会话只对仍有效的已结束请求发出一次 `measured`，携带结果类型和成功翻译的原文码点数。取消、过期响应及缓存切换不会重复计数。
 
-[Usage](src/storage/usagestore.cpp) 按本地日期写入 `usage/YYYY-MM-DD`，读取时清理超过 30 天的记录并补齐空白日期。[用量图](src/ui/qml/UsagePanel.qml) 可切换时间段和指标。账户配额只驻留内存。支持手动刷新的适配器可在 `ApiInfo.fetchQuota` 注册查询函数，接收验证后的地址、对应凭据、生命周期上下文与回调。切换服务、密钥或地址会使旧查询失效。
+[Usage](src/storage/usagestore.cpp) 按本地日期写入 `usage/YYYY-MM-DD`，读取时清理超过 30 天的记录并补齐空白日期。[用量图](src/ui/qml/UsagePanel.qml) 可切换时间段和指标。账户配额只驻留内存。支持手动刷新的适配器可在 `ApiInfo.fetchQuota` 注册查询函数，接收验证后的地址、对应凭据、生命周期上下文与回调。切换服务、模型、密钥、地址或界面语言会使旧查询失效。仅修改翻译目标语言时保留配额。
 
 ## 请求工厂
 
@@ -154,7 +167,7 @@ API 密钥通过 [CredentialStore](src/desktop/credentialstore.h) 在后台线�
 1. 在 [src/services](src/services) 的对应目录新增适配器，在 [makeApiFactory](src/services/providers.h) 中注册并更新 [服务层构建文件](src/services/CMakeLists.txt)。同一视图的服务 ID 必须唯一。密钥字段留空表示无需密钥，使用同一环境变量名的服务共享凭据。设置页和仪表盘根据目录生成选项。
 2. 新推理服务按声明的能力处理对应的 `Translation`、`Dictionary`、`Both` 或 `Glossary` 任务，在适配器内部将目标协议转换为统一结果。可以复用现有 HTTP 请求器，也可以实现自定义 `Requester`，在销毁时终止未完成的操作。
 3. 更换取词技术时遵守 [Capture](src/core/ports/capture.h) 的 `reading → finished` 或 `cancelled` 信号约定。新增平台时在 [src/desktop](src/desktop) 实现平台接口，在该目录的 CMake 分支中选取源文件，并添加预设和 Conan 配置。
-4. `make test` 运行启动、[会话](tests/core/test_session.cpp)、[日志](tests/core/test_logging.cpp)、[服务](tests/services/test_services.cpp)、[离线翻译](tests/services/test_offline.cpp)、[术语表](tests/services/test_glossary.cpp)、[推理计划与工具](tests/services/test_inference.cpp)、[Responses 协议](tests/services/test_responses.cpp)、[ChatGPT 授权和流式推理](tests/services/test_chatgpt.cpp)、[桌面](tests/desktop/test_desktop.cpp) 和 [界面](tests/ui/test_ui.cpp) 十一组检查。ChatGPT 测试使用临时签名密钥与真实本机回调，不使用个人账号。外部网络由 [FakeNetwork](tests/support/fakenetwork.h) 拦截。安装 Tesseract 和英文语言包后可测试合成截图识别。`UNDERLINED_PREVIEW=1 make test` 在原生构建目录输出仪表盘、设置、译文和词典预览。仪表盘预览使用合成数据，包含空状态、混合服务与小窗口布局。
+4. `make test` 运行启动、[会话](tests/core/test_session.cpp)、[日志](tests/core/test_logging.cpp)、[服务](tests/services/test_services.cpp)、[离线翻译](tests/services/test_offline.cpp)、[术语表](tests/services/test_glossary.cpp)、[推理计划与工具](tests/services/test_inference.cpp)、[Responses 协议](tests/services/test_responses.cpp)、[ChatGPT 授权和流式推理](tests/services/test_chatgpt.cpp)、[桌面](tests/desktop/test_desktop.cpp)、[界面组件逻辑](tests/ui/test_uimodels.cpp) 和 [界面](tests/ui/test_ui.cpp) 十二组检查。ChatGPT 测试使用临时签名密钥与真实本机回调，不使用个人账号。外部网络由 [FakeNetwork](tests/support/fakenetwork.h) 拦截。安装 Tesseract 和英文语言包后可测试合成截图识别。`UNDERLINED_PREVIEW=1 make test` 在原生构建目录输出仪表盘、设置、译文和词典预览。仪表盘预览使用合成数据，包含空状态、混合服务与小窗口布局。
 
 真实模型测试默认跳过。运行 `UNDERLINED_TEST_MODEL=en_zh-Hans make test` 会把指定模型下载到临时目录，重建请求工厂并拦截网络，验证本机翻译、取消和复用，结束后删除临时文件。如已有对应版本的模型，可同时指定 `UNDERLINED_TEST_MODEL_DIR` 为包含 `model` 和词表文件的目录，测试会复制这些文件并跳过下载。
 

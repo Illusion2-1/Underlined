@@ -1,13 +1,12 @@
 #pragma once
 
-#include "languages.h"
-#include "desktop/credentialstore.h"
+#include "credentials.h"
+#include "settings.h"
+#include "usagetracker.h"
 #include "desktop/screencapture.h"
 #include "desktop/desktop.h"
-#include "core/ports/apicatalog.h"
 #include "core/application/session.h"
 #include "core/application/glossaryservice.h"
-#include <QJsonObject>
 #include <QWindow>
 #include <QtQml/qqmlregistration.h>
 
@@ -36,8 +35,8 @@ public:
                const ApiCatalog &catalog,
                std::shared_ptr<CredentialStore> vault = {});
     QVariantList usage() const;
-    QVariantMap quotas() const { return limits; }
-    bool keyringBusy() const { return busy; }
+    QVariantMap quotas() const { return tracker.quotas(); }
+    bool keyringBusy() const { return credentials.busy(); }
     Q_INVOKABLE void refreshQuota();
     QVariantMap preferences() const;
     QVariantMap glossary() const;
@@ -52,7 +51,7 @@ public:
     Q_INVOKABLE bool removeTerm(int id) { return terms.removeTerm(id); }
     Q_INVOKABLE void retryGlossary() { terms.retry(); }
     QStringList logLevels() const;
-    QString logLevel() const { return preferredLogLevel; }
+    QString logLevel() const { return config.logLevel(); }
     QString logLevelOverride() const;
     Q_INVOKABLE bool setLogLevel(const QString &level);
     QVariantMap offline() const;
@@ -107,30 +106,19 @@ signals:
     void result(QString content, bool dictionary, bool error, bool switchable, QVariantList entries, bool retryable,
                 bool preview);
 private:
-    void configureGlossary();
-    bool usesApiKey(const Settings &values) const;
-    QJsonObject settingsLogFields() const;
     void loadKeys(const QVariantMap &pending = {});
     void commit(const Settings &next, const QString &uiLanguage);
-    void updateQuota(const QString &id, const QuotaResult &result);
 
-    std::shared_ptr<CredentialStore> vault;
-    QJsonObject storedKeys;
-    QHash<QString, QString> environment;
-    bool keysLoaded = false;
-    bool busy = false;
-    QVariantMap limits;
-    std::unique_ptr<QObject> quotaContext;
     Session &session;
     GlossaryService &terms;
     ScreenCapture &capture;
     Shortcuts &hotkeys;
     const ApiCatalog catalog;
+    Credentials credentials;
+    UserSettings config;
+    UsageTracker tracker;
     std::shared_ptr<OfflineModels> models;
     std::shared_ptr<ChatGptAccount> account;
-    Settings settings;
-    QString preferredLogLevel;
-    Languages languages;
     QString message;
     int completed = 0;
     QStringList labels{"", "", "shortcuts.registering"};

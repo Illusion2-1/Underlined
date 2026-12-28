@@ -21,7 +21,13 @@ qt_add_qml_module(underlined_ui STATIC
     URI Underlined
     VERSION 1.0
     QML_FILES ${views}
-    SOURCES controller.h controller.cpp settings.cpp languages.h languages.cpp
+    SOURCES
+        controller.h controller.cpp
+        settings.h settings.cpp
+        credentials.h credentials.cpp
+        usagetracker.h usagetracker.cpp
+        uimodels.h uimodels.cpp
+        languages.h languages.cpp
 )
 qt_add_resources(underlined_ui languages
     PREFIX "/"

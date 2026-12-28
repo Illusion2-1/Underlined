@@ -3,6 +3,7 @@
 #include "core/application/glossaryservice.h"
 #include "support/fakes.h"
 #include "support/fakenetwork.h"
+#include "support/testvault.h"
 #include "storage/appsettings.h"
 #include "services/providers.h"
 #include "services/inference/chatgpt/profiles.h"
@@ -26,25 +27,6 @@ static QQuickItem *findItem(QQuickItem *root, const QString &name)
             return item;
     return nullptr;
 }
-
-class TestVault final : public CredentialStore
-{
-public:
-    mutable std::optional<QByteArray> data = QByteArray{};
-    mutable int reads = 0;
-    mutable int writes = 0;
-    bool locked = false;
-
-    std::optional<QByteArray> read() const override { ++reads; return data; }
-    bool write(const QByteArray &bytes) const override
-    {
-        ++writes;
-        if (locked)
-            return false;
-        data = bytes;
-        return true;
-    }
-};
 
 class TestShortcuts final : public Shortcuts
 {
@@ -216,6 +198,58 @@ private slots:
         QCOMPARE(vault->writes, 3);
     }
 
+    void deferredOnlineSettings()
+    {
+        AppSettings().setValue("translationId", "bergamot");
+        ScreenCapture screen;
+        FakeNetwork network;
+        auto factory = makeApiFactory(network);
+        SqliteGlossary repository;
+        GlossaryService glossary(factory, repository);
+        Session session(screen, factory, &glossary);
+        TestShortcuts keys;
+        auto vault = std::make_shared<TestVault>();
+        vault->data = R"({"DEEPL_AUTH_KEY":"other-secret"})";
+        Controller controller(session, glossary, screen, keys, factory.catalog(), vault);
+        QSignalSpy saved(&controller, &Controller::saveFinished);
+        controller.apply({{"translationId", "openai-responses"},
+                          {"baseUrls", QVariantMap{{"openai-responses", "http://remote.example"}}}});
+        QCOMPARE(saved.size(), 1);
+        QVERIFY(!saved.takeFirst().first().toString().isEmpty());
+        QCOMPARE(vault->reads, 0);
+
+        QStringList events;
+        connect(&controller, &Controller::keyringBusyChanged, this, [&] {
+            events << (controller.keyringBusy() ? "busy" : "idle");
+        });
+        connect(&controller, &Controller::glossaryChanged, this, [&] { events << "glossary"; });
+        connect(&controller, &Controller::settingsChanged, this, [&] {
+            events << controller.preferences()["translationId"].toString();
+        });
+        connect(&controller, &Controller::hidden, this, [&] { events << "hidden"; });
+        connect(&controller, &Controller::quotasChanged, this, [&] { events << "quotas"; });
+        connect(&controller, &Controller::shortcutsChanged, this, [&] { events << "shortcuts"; });
+        connect(&controller, &Controller::saveFinished, this, [&] { events << "saved"; });
+
+        // A programmatic switch can occur without opening the settings page first.
+        controller.apply({{"translationId", "openai-responses"}, {"language", "JA"},
+                          {"keys", QVariantMap{{"OPENAI_API_KEY", "new-secret"}}}});
+        QVERIFY(controller.keyringBusy());
+        controller.apply({{"language", "FR"}});
+        controller.prepareOnline();
+        QTRY_COMPARE(saved.size(), 1);
+        QVERIFY(saved.takeFirst().first().toString().isEmpty());
+        QCOMPARE(events, QStringList({"busy", "glossary", "idle", "bergamot", "busy", "idle",
+                                      "hidden", "quotas", "glossary", "openai-responses", "shortcuts", "saved"}));
+        QCOMPARE(vault->reads, 1);
+        QCOMPARE(vault->writes, 1);
+        QCOMPARE(QJsonDocument::fromJson(*vault->data).object().size(), 2);
+        QCOMPARE(AppSettings().value("language").toString(), "JA");
+        QCOMPARE(glossary.snapshot().language, "JA");
+        QVERIFY(!QJsonDocument::fromVariant(controller.preferences()).toJson().contains("secret"));
+        QVERIFY(!network.reply);
+    }
+
     void quotaRefresh()
     {
         ScreenCapture screen;
@@ -252,6 +286,10 @@ private slots:
         QCOMPARE(quota()["error"].toString(), qtTrId("quota.invalid"));
         controller.refreshQuota();
         auto *old = network.reply;
+        controller.refreshQuota();
+        QCOMPARE(network.reply, old);
+        controller.apply({{"language", "JA"}});
+        QVERIFY(!old->aborted && quota()["loading"].toBool());
         controller.apply({{"translationId", "deepl-pro"}});
         QVERIFY(old->aborted);
         old->respond(R"({"character_count":20,"character_limit":50})");
