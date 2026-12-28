@@ -38,6 +38,21 @@ public:
     bool opened = false;
 };
 
+class MobileInput final : public QObject
+{
+    Q_OBJECT
+public:
+    bool returned = false;
+    QString selected;
+    Q_INVOKABLE void clearImage() {}
+    Q_INVOKABLE void returnToSource() { returned = true; }
+    Q_INVOKABLE void translate(const QString &value) { selected = value; }
+signals:
+    void received(QString text, int token, QString preview, bool external);
+    void recognized(QString text);
+    void problem(QString message);
+};
+
 class Tests : public QObject
 {
     Q_OBJECT
@@ -986,6 +1001,90 @@ private slots:
         QTRY_COMPARE(root->property("slide").toDouble(), 1.0);
         QVERIFY(!item("glossaryPanel")->isVisible());
     }
+
+#if QT_VERSION >= QT_VERSION_CHECK(6, 6, 0)
+    void mobileNavigation()
+    {
+        qputenv("OPENAI_API_KEY", "test-key");
+        ScreenCapture capture;
+        FakeFactory factory;
+        SqliteGlossary repository;
+        GlossaryService glossary(factory, repository);
+        Session session(capture, factory, &glossary);
+        TestShortcuts keys;
+        FakeNetwork network;
+        Controller controller(session, glossary, capture, keys, makeApiFactory(network).catalog());
+        MobileInput input;
+        QQmlApplicationEngine engine;
+        engine.setInitialProperties({{"controller", QVariant::fromValue(&controller)},
+                                     {"mobile", QVariant::fromValue(&input)}, {"width", 320}, {"height", 568}});
+        engine.load(QUrl("qrc:/qt/qml/Underlined/Mobile.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *root = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(root && QTest::qWaitForWindowExposed(root));
+        auto *source = findItem(root->contentItem(), "mobileSource");
+        QVERIFY(source);
+        emit input.received("train", 0, {}, true);
+        QCOMPARE(input.selected, "train");
+        emit controller.result("火车", false, false, true, {}, false, false);
+        QVERIFY(root->property("showing").toBool());
+        QVERIFY(QMetaObject::invokeMethod(root, "openSettings", Q_ARG(QString, QString()), Q_ARG(QString, QString())));
+        auto *provider = findItem(root->contentItem(), "provider");
+        QVERIFY(provider);
+        QCOMPARE(provider->property("currentValue").toString(), "openai-responses");
+        auto *language = findItem(root->contentItem(), "language");
+        QVERIFY(language);
+        QCOMPARE(language->property("currentValue").toString(), "ZH-HANS");
+        QVERIFY(QMetaObject::invokeMethod(root, "back"));
+        QVERIFY(!root->property("settings").toBool());
+        QVERIFY(root->property("showing").toBool());
+        QVERIFY(!input.returned);
+        QVERIFY(QMetaObject::invokeMethod(root, "back"));
+        QVERIFY(input.returned);
+        QVERIFY(!root->property("showing").toBool());
+        QVERIFY(source->property("text").toString().isEmpty());
+        root->resize(720, 360);
+        QTRY_VERIFY(source->width() > 240);
+    }
+
+    void mobileCrop()
+    {
+        QImage sample(200, 100, QImage::Format_RGB32);
+        sample.fill(Qt::white);
+        const QString path = directory.filePath("crop.png");
+        QVERIFY(sample.save(path));
+        QQmlApplicationEngine engine;
+        engine.setInitialProperties({{"width", 320}, {"height", 400}, {"source", QUrl::fromLocalFile(path)}});
+        engine.load(QUrl("qrc:/qt/qml/Underlined/ImageSelection.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        QQuickWindow window;
+        window.resize(320, 400);
+        auto *preview = qobject_cast<QQuickItem *>(engine.rootObjects().first());
+        QVERIFY(preview);
+        preview->setParentItem(window.contentItem());
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        const auto drag = [&](QPoint from, QPoint to) {
+            QTest::mousePress(&window, Qt::LeftButton, {}, from);
+            QTest::mouseMove(&window, to);
+            QTest::mouseRelease(&window, Qt::LeftButton, {}, to);
+        };
+        const auto area = [&] { return preview->property("area").toRectF(); };
+        // The image occupies y=120..280. Drags starting in the letterbox must not select it.
+        drag({10, 60}, {80, 160});
+        QCOMPARE(area(), QRectF(0, 0, 1, 1));
+        drag({240, 240}, {80, 160});
+        QCOMPARE(area(), QRectF(0.25, 0.25, 0.5, 0.5));
+        drag({160, 200}, {200, 220});
+        QCOMPARE(area(), QRectF(0.375, 0.375, 0.5, 0.5));
+        drag({120, 180}, {80, 160});
+        QCOMPARE(area(), QRectF(0.25, 0.25, 0.625, 0.625));
+        preview->setSize({400, 320});
+        QCOMPARE(area(), QRectF(0.25, 0.25, 0.625, 0.625));
+        QVERIFY(QMetaObject::invokeMethod(preview, "reset"));
+        QCOMPARE(area(), QRectF(0, 0, 1, 1));
+    }
+#endif
 
     void gui()
     {

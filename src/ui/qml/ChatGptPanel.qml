@@ -6,6 +6,7 @@ import QtQuick.Layouts
 ColumnLayout {
     id: panel
     required property Controller controller
+    property bool mobile: false
     required property bool translates
     required property bool defines
     readonly property var connection: controller.chatgpt
@@ -21,12 +22,12 @@ ColumnLayout {
         flat: true
         font.pixelSize: 13
         palette.buttonText: "#5149dd"
-        implicitHeight: 30
+        implicitHeight: panel.mobile ? 48 : 30
     }
     component Choice: ComboBox {
         Layout.fillWidth: true
         Layout.preferredWidth: 1
-        implicitHeight: 38; leftPadding: 12; font.pixelSize: 14
+        implicitHeight: panel.mobile ? 48 : 38; leftPadding: 12; font.pixelSize: 14
         palette.text: "#1e2841"; palette.buttonText: "#1e2841"
         palette.base: "white"; palette.window: "white"; palette.windowText: "#1e2841"
         palette.highlight: "#5149dd"; palette.highlightedText: "white"
@@ -81,7 +82,7 @@ ColumnLayout {
         objectName: "chatGptSignIn"
         visible: !panel.connection.busy && !panel.connection.enabled
         Layout.fillWidth: true
-        implicitHeight: 42
+        implicitHeight: panel.mobile ? 48 : 42
         text: panel.connection.signedIn ? qsTrId("chatgpt.enable") : qsTrId("chatgpt.continue")
         contentItem: Text {
             text: login.text; font.pixelSize: 14; color: "white"; font.weight: Font.DemiBold

@@ -7,7 +7,23 @@ ColumnLayout {
     id: page
     required property Controller controller
     property Component shortcutPanel
+    property Component choicePopup
     property bool mobile: false
+    property bool dirty: false
+    readonly property bool canSave: save.enabled
+    function saveChanges() { if (canSave) save.commit() }
+    function preselect(service: string, pair: string) {
+        if (service) {
+            provider.draft = service
+            dirty = true
+            if (usesKeys)
+                controller.prepareOnline()
+        }
+        if (pair) {
+            pairChoice.draft = pair
+            dirty = true
+        }
+    }
     signal saved()
     signal collect(var options)
     enum Section { General, Shortcuts, System }
@@ -36,6 +52,7 @@ ColumnLayout {
                 provider.draft = ""
                 dictionary.draft = ""
                 page.modelName = page.config.model
+                page.dirty = false
                 page.saved()
             }
         }
@@ -47,16 +64,40 @@ ColumnLayout {
     component Field: TextField {
         Layout.fillWidth: true
         Layout.preferredWidth: 1
-        implicitHeight: 40; leftPadding: 12; rightPadding: 12
+        implicitHeight: page.mobile ? 48 : 40; leftPadding: 12; rightPadding: 12
         color: "#1e2841"; placeholderTextColor: "#8490a7"; font.pixelSize: 14
         selectByMouse: true
-        onTextEdited: page.error = ""
+        // Service fields contain case-sensitive identifiers, URLs or keys.
+        inputMethodHints: Qt.ImhNoAutoUppercase | Qt.ImhNoPredictiveText
+        onTextEdited: { page.error = ""; page.dirty = true }
         background: Rectangle {
             radius: 9; color: "#f9fafe"; border.color: parent.activeFocus ? "#5149dd" : "#dfe4ef"
         }
     }
     component Choice: ComboBox {
+        id: choice
         required property string selectedId
+        required property string heading
+        Accessible.name: heading
+        Connections {
+            target: choice
+            function onActivated() { page.error = ""; page.dirty = true }
+        }
+        contentItem: Text {
+            text: choice.displayText
+            verticalAlignment: Text.AlignVCenter
+            wrapMode: page.mobile ? Text.WordWrap : Text.NoWrap
+            maximumLineCount: page.mobile ? 2 : 1
+            elide: Text.ElideRight
+            color: "#202a42"
+            font.pixelSize: 14
+            leftPadding: page.mobile ? 0 : 12
+            opacity: choice.enabled ? 1 : 0.55
+        }
+        Component.onCompleted: {
+            if (page.choicePopup)
+                popup = page.choicePopup.createObject(choice, { field: choice })
+        }
         currentIndex: model ? model.findIndex(item => item.id === selectedId) : -1
         textRole: "label"; valueRole: "id"
         Layout.fillWidth: true
@@ -77,6 +118,7 @@ ColumnLayout {
         Caption { text: qsTrId("settings.reasoningEffort") }
         Choice {
             id: effort
+            heading: qsTrId("settings.reasoningEffort")
             objectName: reasoning.visible ? "reasoningEffort" : ""
             property string draft: ""
             model: page.config.effortLevels
@@ -117,7 +159,8 @@ ColumnLayout {
             verticalAlignment: Text.AlignVCenter
             text: option.text; color: "#475571"; font.pixelSize: 13
         }
-        onToggled: page.error = ""
+        onToggled: { page.error = ""; page.dirty = true }
+        Layout.minimumHeight: page.mobile ? 48 : 0
     }
     component Card: Rectangle {
         Layout.fillHeight: true
@@ -187,7 +230,7 @@ ColumnLayout {
         Card {
             Layout.preferredWidth: page.mobile ? 1 : Math.max(264, page.width * 0.38)
             Layout.fillWidth: page.mobile
-            implicitHeight: page.mobile ? form.implicitHeight + 40 : 0
+            implicitHeight: page.mobile ? form.implicitHeight + 24 : 0
             Option {
                 id: closeOnClickOutside
                 visible: !page.mobile
@@ -200,22 +243,25 @@ ColumnLayout {
                 id: choices
                 anchors {
                     left: parent.left; right: parent.right; top: parent.top
-                    bottom: page.mobile ? parent.bottom : closeOnClickOutside.top; margins: 20
+                    bottom: page.mobile ? parent.bottom : closeOnClickOutside.top; margins: page.mobile ? 12 : 20
                 }
                 interactive: !page.mobile
                 contentHeight: form.implicitHeight
                 clip: true
                 boundsBehavior: Flickable.StopAtBounds
                 ScrollBar.vertical: ScrollBar {}
-                ColumnLayout {
+                GridLayout {
                     id: form
+                    columns: page.mobile ? 2 : 1
+                    columnSpacing: 10
                     width: choices.width
                     readonly property bool compact: !page.mobile && choices.height < 410
-                    readonly property int sectionMargin: compact ? 2 : 9
-                    spacing: compact ? 3 : 7
-                    Caption { text: qsTrId("settings.translator") }
+                    readonly property int sectionMargin: page.mobile ? 0 : compact ? 2 : 9
+                    rowSpacing: page.mobile ? 5 : compact ? 3 : 7
+                    Caption { text: page.mobile ? qsTrId("mobile.service") : qsTrId("settings.translator") }
                     Choice {
                         id: provider
+                        heading: qsTrId("settings.translator")
                         objectName: "provider"
                         property string draft: ""
                         model: page.config.translators
@@ -226,9 +272,10 @@ ColumnLayout {
                                 page.controller.prepareOnline()
                         }
                     }
-                    Caption { visible: !page.offline; text: page.mobile ? qsTrId("result.dictionary") : qsTrId("settings.dictionary"); Layout.topMargin: form.sectionMargin }
+                    Caption { visible: !page.offline; text: page.mobile ? qsTrId("settings.definition") : qsTrId("settings.dictionary"); Layout.topMargin: form.sectionMargin }
                     Choice {
                         id: dictionary
+                        heading: qsTrId("settings.definition")
                         visible: !page.offline
                         objectName: "dictionary"
                         model: page.config.dictionaries
@@ -240,34 +287,39 @@ ColumnLayout {
                                 page.controller.prepareOnline()
                         }
                     }
-                    Caption { visible: page.offline; text: qsTrId("offline.pair"); Layout.topMargin: form.sectionMargin }
+                    Caption { visible: page.offline; text: page.mobile ? qsTrId("mobile.pair") : qsTrId("offline.pair"); Layout.topMargin: form.sectionMargin }
                     Choice {
                         id: pairChoice
+                        heading: qsTrId("offline.pair")
                         objectName: "offlinePair"
                         visible: page.offline
                         enabled: !page.controller.offline.active
                         model: page.config.offlineModels
-                        selectedId: page.config.offlineModel
+                        property string draft: ""
+                        selectedId: draft || page.config.offlineModel
                     }
-                    Divider { Layout.topMargin: form.sectionMargin; Layout.bottomMargin: form.sectionMargin }
-                    Caption { visible: !page.offline; text: qsTrId("settings.target") }
+                    Divider { Layout.columnSpan: form.columns; Layout.topMargin: form.sectionMargin; Layout.bottomMargin: form.sectionMargin }
+                    Caption { visible: !page.offline; text: page.mobile ? qsTrId("mobile.target") : qsTrId("settings.target") }
                     Choice {
                         id: language
+                        heading: qsTrId("settings.target")
                         visible: !page.offline
                         objectName: "language"
                         model: page.config.targets
                         selectedId: page.config.language
                     }
-                    Caption { text: qsTrId("settings.ocr"); Layout.topMargin: form.sectionMargin }
+                    Caption { text: page.mobile ? "OCR" : qsTrId("settings.ocr"); Layout.topMargin: form.sectionMargin }
                     Choice {
                         id: ocr
+                        heading: qsTrId("settings.ocr")
                         objectName: "ocr"
                         model: page.config.ocrOptions
                         selectedId: page.config.ocr
                     }
-                    Caption { text: qsTrId("settings.interface"); Layout.topMargin: form.sectionMargin }
+                    Caption { text: page.mobile ? qsTrId("mobile.interface") : qsTrId("settings.interface"); Layout.topMargin: form.sectionMargin }
                     Choice {
                         id: uiLanguage
+                        heading: qsTrId("settings.interface")
                         objectName: "uiLanguage"
                         model: page.config.uiLanguages
                         selectedId: page.config.uiLanguage
@@ -296,12 +348,14 @@ ColumnLayout {
                     width: scroll.width
                     spacing: 10
                     OfflinePanel {
+                        mobile: page.mobile
                         Layout.fillWidth: true
                         visible: page.offline
                         controller: page.controller
                         pair: page.config.offlineModels[pairChoice.currentIndex]
                     }
                     ChatGptPanel {
+                        mobile: page.mobile
                         Layout.fillWidth: true
                         visible: page.usesChatGpt
                         controller: page.controller
@@ -367,12 +421,14 @@ ColumnLayout {
                                     visible: credential.modelData.managed
                                     objectName: "remove-" + credential.modelData.id
                                     implicitWidth: contentItem.implicitWidth
-                                    implicitHeight: 21
+                                    implicitHeight: page.mobile ? 48 : 21
                                     contentItem: Text {
+                                        verticalAlignment: Text.AlignVCenter
                                         text: credential.removeKey ? qsTrId("settings.undo") : qsTrId("settings.remove")
                                         color: credential.removeKey ? "#5149dd" : "#b25038"; font.pixelSize: 12
                                     }
                                     onClicked: {
+                                        page.dirty = true
                                         credential.removeKey = !credential.removeKey
                                         if (credential.removeKey)
                                             secret.clear()
@@ -462,16 +518,16 @@ ColumnLayout {
         }
         Text {
             Layout.fillWidth: true; wrapMode: Text.Wrap
-            text: page.error || (page.controller.keyringBusy ? qsTrId("settings.busy")
+            text: (!page.mobile && page.error) || (page.controller.keyringBusy ? qsTrId("settings.busy")
                   : page.offline ? qsTrId("offline.saveHint")
                   : !page.usesKeys ? qsTrId("chatgpt.saveHint")
                   : !page.config.storeAvailable ? qsTrId("settings.unavailable")
                   : remember.checked ? (page.mobile ? qsTrId("mobile.keys") : qsTrId("settings.privacy")) : qsTrId("settings.session"))
-            color: page.error ? "#bd4f30" : "#68738a"; font.pixelSize: 13
+            color: !page.mobile && page.error ? "#bd4f30" : "#68738a"; font.pixelSize: 13
         }
         Button {
             id: save
-            Layout.fillWidth: page.mobile
+            visible: !page.mobile
             text: qsTrId("settings.save"); implicitWidth: 120; implicitHeight: 42
             objectName: "save"
             enabled: !page.controller.keyringBusy && provider.currentIndex >= 0 &&
@@ -483,7 +539,8 @@ ColumnLayout {
                 text: save.text; color: "white"; font.pixelSize: 14; font.bold: true
                 horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter
             }
-            onClicked: {
+            onClicked: commit()
+            function commit() {
                 const options = {
                     translationId: provider.currentValue, offlineModel: pairChoice.currentValue,
                     language: page.offline ? page.config.language : language.currentValue,

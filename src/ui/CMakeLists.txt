@@ -5,9 +5,14 @@ set(views
     qml/SystemSettings.qml
     qml/DictionaryView.qml
 )
+set(mobile_views
+    qml/Mobile.qml qml/MobileButton.qml qml/MobileIcon.qml qml/MobileSheet.qml
+    qml/MobileResult.qml qml/ImageSelection.qml
+)
 if(ANDROID)
-    list(APPEND views qml/Mobile.qml qml/ImageSelection.qml)
+    list(APPEND views ${mobile_views})
 else()
+    set(UNDERLINED_MOBILE_VIEWS "${mobile_views}" PARENT_SCOPE)
     list(APPEND views qml/Main.qml qml/Dashboard.qml qml/GlossaryPanel.qml
         qml/ShortcutSettings.qml qml/UsagePanel.qml qml/QuotaPanel.qml qml/Selection.qml qml/Result.qml)
 endif()

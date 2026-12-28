@@ -45,9 +45,10 @@ void AndroidInput::attach()
             input->active = 0;
             if (!bytes.isEmpty())
                 emit input->imageReady(id, bytes);
-            else if (!value.trimmed().isEmpty())
+            else if (!value.trimmed().isEmpty()) {
+                emit input->recognized(value);
                 emit input->finished(id, value);
-            else
+            } else
                 emit input->finished(id, tl::make_unexpected(
                     input->sendingImage ? qtTrId("error.image") : qtTrId("error.ocr")));
         });

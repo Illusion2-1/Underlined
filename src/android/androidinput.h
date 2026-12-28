@@ -22,6 +22,7 @@ signals:
     void requested(CaptureMode mode);
     void received(QString text, int token, QString preview, bool external);
     void problem(QString message);
+    void recognized(QString text);
 
 private:
     QString selection;

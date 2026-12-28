@@ -25,6 +25,14 @@ underlined_test(desktop desktop/test_desktop.cpp underlined_desktop)
 underlined_test(uimodels ui/test_uimodels.cpp underlined_storage underlined_ui)
 underlined_test(ui ui/test_ui.cpp underlined_services underlined_storage underlined_ui underlined_uiplugin)
 
+# Exercise the touch UI with a fake Activity without adding it to desktop packages.
+if(Qt6_VERSION VERSION_GREATER_EQUAL 6.6)
+    list(TRANSFORM UNDERLINED_MOBILE_VIEWS PREPEND "${PROJECT_SOURCE_DIR}/src/ui/")
+    qt_add_resources(test_ui mobile_test
+        PREFIX "/qt/qml/Underlined" BASE "${PROJECT_SOURCE_DIR}/src/ui/qml"
+        FILES ${UNDERLINED_MOBILE_VIEWS})
+endif()
+
 option(UNDERLINED_KDE_TESTS "Run native shortcut and selection tests in a private KWin session" OFF)
 if(UNDERLINED_KDE_TESTS AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
     find_package(Qt6 REQUIRED COMPONENTS Widgets)

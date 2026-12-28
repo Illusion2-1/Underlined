@@ -54,6 +54,8 @@ Log::write(Log::Debug, "capture.reading", {{"session", sessionId}});
 
 [Mobile.qml](src/ui/qml/Mobile.qml) 等待密钥加载完成后提交文字。分享、系统选图和系统相机共用后台解码与 [框选预览](src/ui/qml/ImageSelection.qml)。框选坐标相对于实际绘制区域归一化，旋转时保留选区。Java 在裁剪前核对图片编号。[AndroidInput](src/android/androidinput.cpp) 把结果排队交给 Qt 线程，会话序号过滤迟到的识别结果。原始位图只留在 Java 侧，预览不进入服务请求。
 
+[MobileSheet](src/ui/qml/MobileSheet.qml) 提供首页快捷选择和设置页的触控菜单。设置页由 Loader 按需创建，返回时销毁表单草稿。只打开设置不会结束已有会话，提交配置时由 `Controller::commit` 结束会话。图片结果返回预览时保留框选范围，关闭预览时释放位图。从外部应用唤起时，“返回原应用”会清空此次输入和结果，再将任务移到后台。
+
 本机 OCR 走 `Capture::finished`，复用文本校验、词典和翻译。直传走 `Capture::imageReady`，仅接受显式声明 `ImageInput` 的翻译服务。会话保留裁剪后的 JPEG 供重试，结束会话时释放。请求工厂拒绝将图片交给词典、术语定译或纯文本适配器。[Responses 编码器](src/services/inference/openai/codec.cpp) 把 JPEG 转成 [input_image](https://developers.openai.com/api/docs/guides/images-vision)，只提供 `write_translation`。图片直传计入成功翻译次数，原文字符数记为零。
 
 ## 全局快捷键与原生划词
@@ -179,6 +181,8 @@ API 密钥通过 [CredentialStore](src/desktop/credentialstore.h) 在后台线�
 2. 新推理服务按声明的能力处理对应的 `Translation`、`Dictionary`、`Both` 或 `Glossary` 任务，在适配器内部将目标协议转换为统一结果。可以复用现有 HTTP 请求器，也可以实现自定义 `Requester`，在销毁时终止未完成的操作。
 3. 更换取词技术时遵守 [Capture](src/core/ports/capture.h) 的 `reading → finished`（文本）、`reading → imageReady`（图片）或 `cancelled` 信号约定。新增桌面平台时在 [src/desktop](src/desktop) 实现平台接口，在该目录的 CMake 分支中选取源文件，并添加预设和 Conan 配置。
 4. `make test` 运行启动、[会话](tests/core/test_session.cpp)、[日志](tests/core/test_logging.cpp)、[服务](tests/services/test_services.cpp)、[离线翻译](tests/services/test_offline.cpp)、[术语表](tests/services/test_glossary.cpp)、[推理计划与工具](tests/services/test_inference.cpp)、[Responses 协议](tests/services/test_responses.cpp)、[ChatGPT 授权和流式推理](tests/services/test_chatgpt.cpp)、[桌面](tests/desktop/test_desktop.cpp)、[界面组件逻辑](tests/ui/test_uimodels.cpp) 和 [界面](tests/ui/test_ui.cpp) 十二组检查。ChatGPT 测试使用临时签名密钥与真实本机回调，不使用个人账号。外部网络由 [FakeNetwork](tests/support/fakenetwork.h) 拦截。安装 Tesseract 和英文语言包后可测试合成截图识别。`UNDERLINED_PREVIEW=1 make test` 在原生构建目录输出仪表盘、设置、译文和词典预览。仪表盘预览使用合成数据，包含空状态、混合服务与小窗口布局。
+
+使用 Qt 6.6 及以上版本时，`test_ui` 另行加载 Android QML，通过模拟输入测试结果页与设置页的返回流程、横屏编辑和框选手势。原生选区菜单回归需要在 Android 上从其他应用的可选择文本控件长按触发，分别验证冷启动、热启动和返回。单独使用 `adb shell am start` 无法覆盖文本控件请求返回结果的场景。
 
 真实模型测试默认跳过。运行 `UNDERLINED_TEST_MODEL=en_zh-Hans make test` 会把指定模型下载到临时目录，重建请求工厂并拦截网络，验证本机翻译、取消和复用，结束后删除临时文件。如已有对应版本的模型，可同时指定 `UNDERLINED_TEST_MODEL_DIR` 为包含 `model` 和词表文件的目录，测试会复制这些文件并跳过下载。
 

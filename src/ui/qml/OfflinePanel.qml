@@ -7,6 +7,7 @@ ColumnLayout {
     id: panel
     required property Controller controller
     required property var pair
+    property bool mobile: false
     readonly property var transfer: controller.offline
     readonly property bool installed: !!transfer.installed?.includes(pair?.id)
     readonly property bool downloading: !!transfer.active
@@ -36,8 +37,9 @@ ColumnLayout {
             id: details
             anchors { left: parent.left; right: parent.right; top: parent.top; margins: 16 }
             spacing: 12
-            RowLayout {
-                spacing: 10
+            GridLayout {
+                columns: panel.mobile && panel.width < 340 ? 1 : 2
+                columnSpacing: 10; rowSpacing: 10
                 ColumnLayout {
                     Layout.fillWidth: true
                     spacing: 6
@@ -59,7 +61,8 @@ ColumnLayout {
                     objectName: "modelAction"
                     enabled: !!panel.current
                     implicitWidth: Math.max(92, contentItem.implicitWidth + 24)
-                    implicitHeight: 36
+                    implicitHeight: panel.mobile ? 48 : 36
+                    Layout.fillWidth: panel.mobile && panel.width < 340
                     text: panel.downloading ? qsTrId("offline.cancel")
                         : !panel.installed ? qsTrId("offline.download")
                         : panel.confirming ? qsTrId("offline.confirm") : qsTrId("offline.remove")
@@ -107,14 +110,17 @@ ColumnLayout {
     }
     Note { text: qsTrId("offline.noDictionary") }
     Rectangle {
+        visible: !panel.mobile
         Layout.fillWidth: true; Layout.topMargin: 6; Layout.bottomMargin: 4
         color: "#e7eaf2"; implicitHeight: 1
     }
     Text {
+        visible: !panel.mobile
         text: qsTrId("offline.location")
         color: "#475571"; font.pixelSize: 13; font.weight: Font.Medium
     }
     Note {
+        visible: !panel.mobile
         text: panel.controller.preferences.configDir
         wrapMode: Text.WrapAnywhere
     }
