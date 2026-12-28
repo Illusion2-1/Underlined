@@ -2,7 +2,6 @@
 #include "presets.h"
 #include "uimodels.h"
 #include "core/log.h"
-#include "storage/appsettings.h"
 #include "storage/glossaryfile.h"
 #include <QClipboard>
 #include <QDesktopServices>
@@ -23,7 +22,7 @@ Controller::Controller(Session &session, GlossaryService &terms,
 #endif
       catalog(catalog),
       credentials(this->catalog, std::move(vault)), config(this->catalog, credentials.initialKeys()),
-      tracker(this->catalog)
+      tracker(this->catalog), settingsFlow(config, credentials, session, terms, tracker)
 {
     for (const auto &info : catalog.services) {
         if (info.chatgpt) {
@@ -31,9 +30,9 @@ Controller::Controller(Session &session, GlossaryService &terms,
             connect(account.get(), &ChatGptAccount::changed, this, &Controller::chatGptChanged);
             connect(account.get(), &ChatGptAccount::welcome, this, &Controller::chatGptWelcome);
             connect(account.get(), &ChatGptAccount::accountChanged, this, [this] {
-                if (this->catalog.usesChatGpt(config.current)) {
+                if (this->catalog.usesChatGpt(config.current())) {
                     this->session.dismiss();
-                    this->terms.configure(config.current);
+                    this->terms.configure(config.current());
                 }
             });
         }
@@ -45,17 +44,11 @@ Controller::Controller(Session &session, GlossaryService &terms,
     connect(&config, &UserSettings::changed, this, &Controller::settingsChanged);
     connect(&config, &UserSettings::changed, this, &Controller::shortcutsChanged);
     connect(&credentials, &Credentials::busyChanged, this, &Controller::keyringBusyChanged);
-    connect(&credentials, &Credentials::keysLoaded, this, [this] {
-        config.current.apiKeys = credentials.initialKeys();
-        this->terms.configure(config.current);
-    });
+    connect(&settingsFlow, &SettingsFlow::keysReady, this, &Controller::settingsChanged);
+    connect(&settingsFlow, &SettingsFlow::saveFinished, this, &Controller::saveFinished);
     connect(&terms, &GlossaryService::snapshotChanged, this, &Controller::glossaryChanged);
     connect(&terms, &GlossaryService::statusChanged, this, &Controller::glossaryStatusChanged);
-    terms.configure(config.current);
-    if (catalog.usesChatGpt(config.current))
-        prepareChatGpt();
-    if (config.usesApiKey(config.current))
-        prepareOnline();
+    settingsFlow.start(models.get(), account.get());
 
 #ifndef Q_OS_ANDROID
     connect(&keys, &Shortcuts::activated, this, [this](CaptureMode mode) {
@@ -102,12 +95,12 @@ QVariantList Controller::usage() const
 
 void Controller::refreshQuota()
 {
-    tracker.refresh(config.current, keyringBusy());
+    tracker.refresh(config.current(), keyringBusy());
 }
 
 QVariantMap Controller::glossary() const
 {
-    return UiModels::glossary(terms, config.current.translator);
+    return UiModels::glossary(terms, config.current().translator);
 }
 
 QVariantMap Controller::glossaryStatus() const
@@ -125,7 +118,7 @@ QVariantMap Controller::previewGlossary(const QUrl &file)
     for (const auto &term : std::as_const(contents->terms))
         ++counts[term.language];
     QStringList languages;
-    const auto targets = config.languages.options("targets");
+    const auto targets = config.languages().options("targets");
     for (const auto &target : targets) {
         const auto option = target.toMap();
         const auto count = counts.take(option["id"].toString());
@@ -174,31 +167,26 @@ QString Controller::exportGlossary(const QUrl &file) const
 
 QVariantMap Controller::preferences() const
 {
-    return UiModels::preferences(config.current, catalog, config.languages, credentials, models.get());
+    return UiModels::preferences(config.current(), catalog, config.languages(), credentials, models.get());
 }
 
 void Controller::startSetup()
 {
-    AppSettings store;
-    // A successful settings save already records translationId, including after a link import.
-    if (store.contains("translationId") || store.contains("translator") || store.value("setupSkipped").toBool())
+    if (!config.setupNeeded())
         return;
-    const auto modes = Presets::bundled(catalog, config.languages);
+    const auto modes = Presets::bundled(catalog, config.languages());
     if (!modes.isEmpty())
         emit setupRequested(modes);
 }
 
 bool Controller::skipSetup()
 {
-    AppSettings store;
-    store.setValue("setupSkipped", true);
-    store.sync();
-    return store.status() == QSettings::NoError;
+    return config.skipSetup();
 }
 
 void Controller::importLink(const QString &link)
 {
-    emit importRequested(Presets::fromLink(link, catalog, config.languages));
+    emit importRequested(Presets::fromLink(link, catalog, config.languages()));
 }
 
 QVariantMap Controller::offline() const
@@ -226,52 +214,12 @@ bool Controller::setLogLevel(const QString &level)
 
 void Controller::prepareOnline()
 {
-    loadKeys();
-}
-
-void Controller::loadKeys(const QVariantMap &pending)
-{
-    credentials.load([this, pending] {
-        emit settingsChanged();
-        if (!pending.isEmpty())
-            apply(pending);
-    });
+    settingsFlow.prepareOnline();
 }
 
 void Controller::apply(const QVariantMap &values)
 {
-    if (keyringBusy())
-        return;
-    const auto next = config.edited(values, models.get());
-    if (!next)
-        return emit saveFinished(next.error());
-    const auto uiLanguage = values.value("uiLanguage", config.languages.uiLanguage()).toString();
-    if (!config.usesApiKey(*next))
-        return commit(*next, uiLanguage);
-    // A programmatic switch can bypass the settings page's prepareOnline().
-    if (credentials.needsLoad())
-        return loadKeys(values);
-    credentials.update(next->apiKeys, values, [this, candidate = *next, uiLanguage](Credentials::Result result) mutable {
-        if (!result)
-            return emit saveFinished(result.error());
-        candidate.apiKeys = std::move(*result);
-        commit(candidate, uiLanguage);
-    });
-}
-
-void Controller::commit(const Settings &next, const QString &uiLanguage)
-{
-    session.dismiss();
-    const auto &current = config.current;
-    if (models && catalog.offline(current) && (!catalog.offline(next) || next.offlineModel != current.offlineModel))
-        models->unload();
-    tracker.invalidate(current, next, config.languages.uiLanguage() != uiLanguage);
-    config.current = next;
-    if (catalog.usesChatGpt(config.current))
-        prepareChatGpt();
-    config.languages.select(uiLanguage);
-    terms.configure(config.current);
-    emit saveFinished(config.save());
+    settingsFlow.apply(SettingsPatch::fromForm(values), Credentials::Changes::fromForm(values));
 }
 
 void Controller::signInChatGpt(int index, bool consent)
@@ -289,7 +237,7 @@ void Controller::removeModel(const QString &id)
 {
     if (!models)
         return;
-    if (catalog.offline(config.current) && config.current.offlineModel == id)
+    if (catalog.offline(config.current()) && config.current().offlineModel == id)
         session.dismiss();
     models->remove(id);
 }
@@ -322,7 +270,7 @@ void Controller::begin(bool ocr)
         Log::write(Log::Debug, "capture.cancel_requested", {{"reason", "repeated_activation"}});
         return session.dismiss();
     }
-    session.begin(ocr ? CaptureMode::Ocr : CaptureMode::Text, config.current);
+    session.begin(ocr ? CaptureMode::Ocr : CaptureMode::Text, config.current());
 }
 
 void Controller::configureShortcuts()
@@ -386,7 +334,7 @@ QPoint Controller::place(QWindow *window, QSize size, bool moved, QPoint delta)
                 window->raise();
         }
     }
-    if (opening && config.current.closeOnClickOutside)
+    if (opening && config.current().closeOnClickOutside)
         window->requestActivate();
     return wayland ? pos : QPoint{};
 }

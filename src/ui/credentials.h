@@ -5,6 +5,7 @@
 #include <QJsonObject>
 #include <QObject>
 #include <functional>
+#include <optional>
 #include <tl/expected.hpp>
 
 struct ApiCatalog;
@@ -17,6 +18,14 @@ public:
     using Keys = QHash<QString, QString>;
     using Result = tl::expected<Keys, QString>;
 
+    struct Changes {
+        Keys supplied;
+        QStringList removed;
+        std::optional<bool> remember;
+
+        static Changes fromForm(const QVariantMap &values);
+    };
+
     Credentials(const ApiCatalog &catalog, std::shared_ptr<CredentialStore> vault);
     bool available() const { return bool(vault); }
     bool needsLoad() const { return vault && !loaded; }
@@ -26,7 +35,7 @@ public:
     bool stored(const QString &name, const QString &value) const;
 
     void load(std::function<void()> finished);
-    void update(Keys keys, const QVariantMap &values, std::function<void(Result)> finished);
+    void update(Keys keys, const Changes &changes, std::function<void(Result)> finished);
 
 signals:
     void keysLoaded();

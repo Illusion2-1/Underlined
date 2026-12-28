@@ -1,19 +1,16 @@
 #include "settings.h"
 #include "storage/appsettings.h"
 #include "core/log.h"
-#include <algorithm>
 
 namespace {
-void updatePolicy(TranslationPolicy &policy, const QVariantMap &values)
+void updatePolicy(TranslationPolicy &policy, const SettingsPatch &patch)
 {
-    const auto strategy = values.value("glossaryStrategy").toString();
-    const auto tolerance = values.value("sourceTolerance").toString();
-    if (TranslationPolicy::strategies.contains(strategy))
-        policy.strategy = strategy;
-    if (TranslationPolicy::tolerances.contains(tolerance))
-        policy.sourceTolerance = tolerance;
-    policy.sequentialThinking = values.value("sequentialThinking", policy.sequentialThinking).toBool();
-    policy.loopConfirm = values.value("loopConfirm", policy.loopConfirm).toBool();
+    if (patch.glossaryStrategy && TranslationPolicy::strategies.contains(*patch.glossaryStrategy))
+        policy.strategy = *patch.glossaryStrategy;
+    if (patch.sourceTolerance && TranslationPolicy::tolerances.contains(*patch.sourceTolerance))
+        policy.sourceTolerance = *patch.sourceTolerance;
+    policy.sequentialThinking = patch.sequentialThinking.value_or(policy.sequentialThinking);
+    policy.loopConfirm = patch.loopConfirm.value_or(policy.loopConfirm);
 }
 }
 
@@ -22,36 +19,39 @@ UserSettings::UserSettings(const ApiCatalog &catalog, const QHash<QString, QStri
 {
     AppSettings store;
     preferredLogLevel = store.logLevel();
-    languages.select(store.value("uiLanguage").toString());
-    current.apiKeys = keys;
+    languageCatalog.select(store.value("uiLanguage").toString());
+    active.apiKeys = keys;
     for (const auto &info : catalog.services)
         if (!info.defaultBaseUrl.isEmpty())
-            current.baseUrls.insert(info.id, store.value("baseUrls/" + info.id).toString());
+            active.baseUrls.insert(info.id, store.value("baseUrls/" + info.id).toString());
 
     // Older installations used a combo-box index and a dictionary checkbox.
     const QStringList legacy{"openai-responses", "deepl-free", "deepl-pro"};
-    const bool onlyDeepL = current.apiKeys.value("OPENAI_API_KEY").isEmpty()
-                        && !current.apiKeys.value("DEEPL_AUTH_KEY").isEmpty();
+    const bool onlyDeepL = active.apiKeys.value("OPENAI_API_KEY").isEmpty()
+                        && !active.apiKeys.value("DEEPL_AUTH_KEY").isEmpty();
     const auto previous = store.value("translator", onlyDeepL ? 1 : 0).toInt();
-    current.translator = store.value("translationId", legacy.value(previous, legacy.first())).toString();
+    active.translator = store.value("translationId", legacy.value(previous, legacy.first())).toString();
     const auto oldDictionary = store.value("english", false).toBool() ? "free-dictionary" : "openai-responses";
-    current.dictionary = store.value("dictionaryId", oldDictionary).toString();
-    current.model = store.value("model", current.model).toString();
-    updatePolicy(current.translationPolicy, {{"glossaryStrategy", store.value("glossaryStrategy")},
-        {"sourceTolerance", store.value("sourceTolerance")}, {"sequentialThinking", store.value("sequentialThinking")},
-        {"loopConfirm", store.value("loopConfirm")}});
+    active.dictionary = store.value("dictionaryId", oldDictionary).toString();
+    active.model = store.value("model", active.model).toString();
+    SettingsPatch policy;
+    policy.glossaryStrategy = store.value("glossaryStrategy").toString();
+    policy.sourceTolerance = store.value("sourceTolerance").toString();
+    policy.sequentialThinking = store.value("sequentialThinking").toBool();
+    policy.loopConfirm = store.value("loopConfirm").toBool();
+    updatePolicy(active.translationPolicy, policy);
     for (const auto &service : catalog.services) {
         if (!service.capabilities.testFlag(Capability::ReasoningEffort))
             continue;
         const auto &id = service.id;
         const auto effort = store.value("reasoningEffort/" + id).toString();
         if (Settings::effortLevels.contains(effort))
-            current.reasoningEfforts.insert(id, effort);
+            active.reasoningEfforts.insert(id, effort);
     }
-    current.offlineModel = store.value("offlineModel", current.offlineModel).toString();
-    current.closeOnClickOutside = store.value("closeOnClickOutside", current.closeOnClickOutside).toBool();
-    current.language = languages.supportedId("targets", store.value("language").toString());
-    current.ocrLanguages = languages.supportedId("ocr", store.value("ocr").toString());
+    active.offlineModel = store.value("offlineModel", active.offlineModel).toString();
+    active.closeOnClickOutside = store.value("closeOnClickOutside", active.closeOnClickOutside).toBool();
+    active.language = languageCatalog.supportedId("targets", store.value("language").toString());
+    active.ocrLanguages = languageCatalog.supportedId("ocr", store.value("ocr").toString());
     Log::write(Log::Info, "settings.loaded", logFields());
 }
 
@@ -61,11 +61,11 @@ QJsonObject UserSettings::logFields() const
     const auto registered = [this](View view, const QString &id) {
         return catalog.find(view, id) ? id : QStringLiteral("unknown");
     };
-    QJsonObject fields{{"offline", catalog.offline(current)}, {"ui_language", languages.uiLanguage()},
-                       {"translator", registered(View::Translation, current.translator)}};
-    if (!catalog.offline(current)) {
-        fields["dictionary"] = registered(View::Dictionary, current.dictionary);
-        fields["target"] = current.language;
+    QJsonObject fields{{"offline", catalog.offline(active)}, {"ui_language", languageCatalog.uiLanguage()},
+                       {"translator", registered(View::Translation, active.translator)}};
+    if (!catalog.offline(active)) {
+        fields["dictionary"] = registered(View::Dictionary, active.dictionary);
+        fields["target"] = active.language;
     }
     return fields;
 }
@@ -96,14 +96,13 @@ bool UserSettings::usesApiKey(const Settings &values) const
     return (translator && !translator->keyEnv.isEmpty()) || (dictionary && !dictionary->keyEnv.isEmpty());
 }
 
-tl::expected<Settings, QString> UserSettings::edited(const QVariantMap &values, const OfflineModels *models) const
+tl::expected<Settings, QString> UserSettings::edited(const SettingsPatch &patch, const OfflineModels *models) const
 {
-    auto next = current;
-    const auto urls = values.value("baseUrls").toMap();
+    auto next = active;
     for (const auto &service : catalog.services) {
-        if (service.defaultBaseUrl.isEmpty() || !urls.contains(service.id))
+        if (service.defaultBaseUrl.isEmpty() || !patch.baseUrls.contains(service.id))
             continue;
-        const auto url = urls.value(service.id).toString().trimmed();
+        const auto url = patch.baseUrls.value(service.id);
         if (!url.isEmpty() && !parseBaseUrl(url).isValid()) {
             Log::write(Log::Warning, "settings.invalid_url", {{"service", service.id}});
             return tl::make_unexpected(qtTrId("settings.urlError").arg(service.label));
@@ -111,59 +110,72 @@ tl::expected<Settings, QString> UserSettings::edited(const QVariantMap &values, 
         next.baseUrls.insert(service.id, url);
     }
 
-    next.translator = values.value("translationId", current.translator).toString();
+    next.translator = patch.translationId.value_or(active.translator);
     if (catalog.offline(next) && models) {
-        const auto id = values.value("offlineModel", current.offlineModel).toString();
-        const auto pairs = models->pairs();
-        if (std::none_of(pairs.cbegin(), pairs.cend(), [&](const auto &pair) { return pair.id() == id; })) {
+        const auto id = patch.offlineModel.value_or(active.offlineModel);
+        if (!supportsOfflinePair(*models, id)) {
             Log::write(Log::Warning, "settings.invalid_offline_pair");
             return tl::make_unexpected(qtTrId("offline.missing"));
         }
         next.offlineModel = id;
     }
-    next.dictionary = values.value("dictionaryId", current.dictionary).toString();
-    next.model = values.value("model", current.model).toString();
-    updatePolicy(next.translationPolicy, values);
-    if (values.contains("reasoningEffort")
+    next.dictionary = patch.dictionaryId.value_or(active.dictionary);
+    next.model = patch.model.value_or(active.model);
+    updatePolicy(next.translationPolicy, patch);
+    if (patch.reasoningEffort
         && catalog.capabilities(View::Translation, next.translator).testFlag(Capability::ReasoningEffort)) {
-        const auto effort = values.value("reasoningEffort").toString();
+        const auto &effort = *patch.reasoningEffort;
         if (Settings::effortLevels.contains(effort))
             next.reasoningEfforts.insert(next.translator, effort);
         else
             next.reasoningEfforts.remove(next.translator);
     }
-    next.language = languages.supportedId("targets", values.value("language", current.language).toString());
-    next.ocrLanguages = languages.supportedId("ocr", values.value("ocr", current.ocrLanguages).toString());
-    next.closeOnClickOutside = values.value("closeOnClickOutside", current.closeOnClickOutside).toBool();
+    next.language = languageCatalog.supportedId("targets", patch.language.value_or(active.language));
+    next.ocrLanguages = languageCatalog.supportedId("ocr", patch.ocr.value_or(active.ocrLanguages));
+    next.closeOnClickOutside = patch.closeOnClickOutside.value_or(active.closeOnClickOutside);
     return next;
+}
+
+bool UserSettings::setupNeeded() const
+{
+    AppSettings store;
+    return !store.contains("translationId") && !store.contains("translator") && !store.value("setupSkipped").toBool();
+}
+
+bool UserSettings::skipSetup() const
+{
+    AppSettings store;
+    store.setValue("setupSkipped", true);
+    store.sync();
+    return store.status() == QSettings::NoError;
 }
 
 QString UserSettings::save()
 {
     AppSettings store;
-    store.setValue("uiLanguage", languages.uiLanguage());
-    store.setValue("translationId", current.translator);
-    store.setValue("dictionaryId", current.dictionary);
-    store.setValue("language", current.language);
-    store.setValue("ocr", current.ocrLanguages);
-    store.setValue("model", current.model);
-    store.setValue("glossaryStrategy", current.translationPolicy.strategy);
-    store.setValue("sourceTolerance", current.translationPolicy.sourceTolerance);
-    store.setValue("sequentialThinking", current.translationPolicy.sequentialThinking);
-    store.setValue("loopConfirm", current.translationPolicy.loopConfirm);
+    store.setValue("uiLanguage", languageCatalog.uiLanguage());
+    store.setValue("translationId", active.translator);
+    store.setValue("dictionaryId", active.dictionary);
+    store.setValue("language", active.language);
+    store.setValue("ocr", active.ocrLanguages);
+    store.setValue("model", active.model);
+    store.setValue("glossaryStrategy", active.translationPolicy.strategy);
+    store.setValue("sourceTolerance", active.translationPolicy.sourceTolerance);
+    store.setValue("sequentialThinking", active.translationPolicy.sequentialThinking);
+    store.setValue("loopConfirm", active.translationPolicy.loopConfirm);
     for (const auto &service : catalog.services) {
         if (!service.capabilities.testFlag(Capability::ReasoningEffort))
             continue;
         const auto &id = service.id;
         const auto key = "reasoningEffort/" + id;
-        if (current.reasoningEfforts.contains(id))
-            store.setValue(key, current.reasoningEfforts.value(id));
+        if (active.reasoningEfforts.contains(id))
+            store.setValue(key, active.reasoningEfforts.value(id));
         else
             store.remove(key);
     }
-    store.setValue("offlineModel", current.offlineModel);
-    store.setValue("closeOnClickOutside", current.closeOnClickOutside);
-    for (auto it = current.baseUrls.cbegin(); it != current.baseUrls.cend(); ++it) {
+    store.setValue("offlineModel", active.offlineModel);
+    store.setValue("closeOnClickOutside", active.closeOnClickOutside);
+    for (auto it = active.baseUrls.cbegin(); it != active.baseUrls.cend(); ++it) {
         const auto key = "baseUrls/" + it.key();
         if (it.value().isEmpty())
             store.remove(key);

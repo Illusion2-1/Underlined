@@ -9,6 +9,7 @@ Popup {
     property bool mobile: false
     property Component choicePopup
     signal hideKeyboard()
+    signal saved()
     property bool unsaved: false
     property var modes: []
     property var options: null
@@ -252,6 +253,7 @@ Popup {
                         wizard.importing = false
                         wizard.problem = ""
                         wizard.close()
+                        wizard.saved()
                     }
                 }
             }

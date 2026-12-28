@@ -245,7 +245,16 @@ private slots:
         QCOMPARE(vault->writes, 0);
         QCOMPARE(controller.preferences()["language"].toString(), "ZH-HANS");
 
+        // Importing from an open, clean form uses a separate editor.
+        if (mobile)
+            QVERIFY(QMetaObject::invokeMethod(root, "openSettings", Q_ARG(QString, QString()), Q_ARG(QString, QString())));
+        else
+            root->setProperty("editing", true);
+        auto *underlying = item("modelName-OPENAI_API_KEY");
+        QVERIFY(underlying);
+        const auto originalModel = underlying->property("text");
         controller.importLink(url);
+        QCOMPARE(underlying->property("text"), originalModel);
         const auto save = [&] { return QMetaObject::invokeMethod(mobile ? item("setupSave") : field("save"), "clicked"); };
         QVERIFY(field("OPENAI_API_KEY")->property("text").toString().isEmpty());
         QVERIFY(save());
@@ -268,6 +277,7 @@ private slots:
         vault->locked = false;
         QVERIFY(save());
         QTRY_VERIFY(!setup->property("visible").toBool());
+        QVERIFY(!root->property(mobile ? "settings" : "editing").toBool());
         QVERIFY(vault->data->contains("entered-secret"));
         AppSettings store;
         QCOMPARE(store.value("translationId").toString(), "openai-responses");
@@ -291,6 +301,24 @@ private slots:
         controller.apply({{"language", "KO"}, {"model", "later-edit"}});
         QCOMPARE(store.value("language").toString(), "KO");
         QCOMPARE(store.value("model").toString(), "later-edit");
+
+        // An incoming link cannot overwrite an unfinished ordinary draft.
+        if (mobile)
+            QVERIFY(QMetaObject::invokeMethod(root, "openSettings", Q_ARG(QString, QString()), Q_ARG(QString, QString())));
+        else
+            root->setProperty("editing", true);
+        auto *model = item("modelName-OPENAI_API_KEY");
+        QVERIFY(model);
+        QCOMPARE(model->property("text").toString(), "later-edit");
+        model->setProperty("text", "unsaved-model");
+        QVERIFY(QMetaObject::invokeMethod(model, "textEdited"));
+        controller.importLink(url);
+        QTRY_VERIFY(setup->property("visible").toBool());
+        QCOMPARE(setup->property("problem").toString(), qtTrId("setup.unsaved"));
+        QVERIFY(QMetaObject::invokeMethod(item("setupBack"), "clicked"));
+        QCOMPARE(model->property("text").toString(), "unsaved-model");
+        QCOMPARE(store.value("model").toString(), "later-edit");
+        QCOMPARE(vault->writes, 2);
     }
 
     void providerSettingsAndGlossary()
@@ -374,12 +402,14 @@ private slots:
         QCOMPARE(factory.calls.last().settings.apiKeys.value("DEEPL_AUTH_KEY"), "stored-secret");
         QCOMPARE(factory.calls.last().settings.apiKeys.value("OPENAI_API_KEY"), "env-secret");
         QSignalSpy saved(&controller, &Controller::saveFinished);
+        QSignalSpy hidden(&controller, &Controller::hidden);
         vault->locked = true;
         controller.apply({{"keys", QVariantMap{{"DEEPL_AUTH_KEY", "new-secret"}}}, {"language", "JA"}});
         QTRY_COMPARE(saved.size(), 1);
         QVERIFY(!saved.takeFirst().first().toString().isEmpty());
         QCOMPARE(controller.preferences()["language"].toString(), "ZH-HANS");
         QVERIFY(vault->data->contains("stored-secret"));
+        QCOMPARE(hidden.size(), 0);
         controller.apply({{"keys", QVariantMap{{"OPENAI_API_KEY", "session-secret"}}}, {"remember", false}});
         controller.begin(false);
         capture.select("word");
@@ -903,9 +933,9 @@ private slots:
         }
         QVERIFY(QMetaObject::invokeMethod(item("save"), "clicked"));
         UserSettings loaded(factory.catalog(), {});
-        QCOMPARE(loaded.current.translationPolicy.strategy, "reader");
-        QCOMPARE(loaded.current.translationPolicy.sourceTolerance, "strict");
-        QVERIFY(loaded.current.translationPolicy.sequentialThinking && loaded.current.translationPolicy.loopConfirm);
+        QCOMPARE(loaded.current().translationPolicy.strategy, "reader");
+        QCOMPARE(loaded.current().translationPolicy.sourceTolerance, "strict");
+        QVERIFY(loaded.current().translationPolicy.sequentialThinking && loaded.current().translationPolicy.loopConfirm);
         controller.apply({{"glossaryStrategy", "invalid"}, {"sourceTolerance", "unknown"}});
         QCOMPARE(controller.preferences()["glossaryStrategy"].toString(), "reader");
         QCOMPARE(controller.preferences()["sourceTolerance"].toString(), "strict");
@@ -1452,6 +1482,16 @@ private slots:
         QVERIFY(source->property("text").toString().isEmpty());
         root->resize(720, 360);
         QTRY_VERIFY(source->width() > 240);
+
+        auto *sheet = root->findChild<QObject *>("quickChoices");
+        QVERIFY(sheet);
+        const auto before = controller.preferences();
+        QVERIFY(QMetaObject::invokeMethod(sheet, "targets"));
+        QVERIFY(QMetaObject::invokeMethod(sheet, "chosen", Q_ARG(QString, "JA")));
+        auto expected = before;
+        expected["language"] = "JA";
+        QCOMPARE(controller.preferences(), expected);
+        QCOMPARE(AppSettings().value("language").toString(), "JA");
     }
 
     void mobileCrop()

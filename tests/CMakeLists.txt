@@ -29,6 +29,9 @@ underlined_test(responses services/test_responses.cpp underlined_services)
 underlined_test(chatgpt services/test_chatgpt.cpp underlined_services underlined_storage MbedTLS::mbedcrypto)
 underlined_test(desktop desktop/test_desktop.cpp underlined_desktop)
 underlined_test(uimodels ui/test_uimodels.cpp underlined_storage underlined_ui)
+underlined_test(settings ui/test_settings.cpp underlined_services underlined_storage underlined_ui)
+target_compile_definitions(test_settings PRIVATE TEST_CMAKE="${CMAKE_COMMAND}"
+    TEST_PRESET_VALIDATOR="${PROJECT_SOURCE_DIR}/cmake/ValidatePresets.cmake")
 underlined_test(ui ui/test_ui.cpp underlined_services underlined_storage underlined_ui underlined_uiplugin)
 
 # Exercise the touch UI with a fake Activity without adding it to desktop packages.

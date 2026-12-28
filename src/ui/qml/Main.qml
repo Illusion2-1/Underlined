@@ -132,6 +132,7 @@ ApplicationWindow {
         id: setup
         controller: root.controller
         unsaved: prefs.dirty
+        onSaved: root.editing = false
         onOpened: if (root.visibility === Window.Minimized) root.showNormal()
     }
     Selection { controller: root.controller }

@@ -1,7 +1,6 @@
 #pragma once
 
-#include "credentials.h"
-#include "settings.h"
+#include "settingsflow.h"
 #include "usagetracker.h"
 #ifndef Q_OS_ANDROID
 #include "desktop/screencapture.h"
@@ -89,7 +88,7 @@ public:
     Q_INVOKABLE void apply(const QVariantMap &values);
     Q_INVOKABLE void prepareOnline();
 #ifdef Q_OS_ANDROID
-    void begin(CaptureMode mode) { session.begin(mode, config.current); }
+    void begin(CaptureMode mode) { session.begin(mode, config.current()); }
 #else
     QStringList shortcuts() const;
     bool hasOcr() const;
@@ -131,9 +130,6 @@ signals:
     void result(QString content, bool dictionary, bool error, bool switchable, QVariantList entries, bool retryable,
                 bool preview, QStringList progress = {}, bool streamed = false);
 private:
-    void loadKeys(const QVariantMap &pending = {});
-    void commit(const Settings &next, const QString &uiLanguage);
-
     Session &session;
     GlossaryService &terms;
     std::optional<QList<SharedTerm>> pendingImport;
@@ -147,6 +143,7 @@ private:
     UsageTracker tracker;
     std::shared_ptr<OfflineModels> models;
     std::shared_ptr<ChatGptAccount> account;
+    SettingsFlow settingsFlow;
     QString message;
     int completed = 0;
     QStringList labels{"", "", "shortcuts.registering"};

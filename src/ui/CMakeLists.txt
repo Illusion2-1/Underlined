@@ -1,5 +1,7 @@
 set(views
     qml/Preferences.qml
+    qml/SettingsDraft.qml qml/SettingsControls.qml
+    qml/ServiceSelection.qml qml/CredentialSettings.qml qml/TranslationSettings.qml
     qml/Setup.qml
     qml/ChatGptPanel.qml
     qml/OfflinePanel.qml
@@ -31,6 +33,8 @@ qt_add_qml_module(underlined_ui STATIC
         translationtext.h translationtext.cpp
         textreveal.h textreveal.cpp
         settings.h settings.cpp
+        settingspatch.h settingspatch.cpp
+        settingsflow.h settingsflow.cpp
         presets.h presets.cpp
         credentials.h credentials.cpp
         usagetracker.h usagetracker.cpp

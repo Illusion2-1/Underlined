@@ -78,15 +78,15 @@ private slots:
         UserSettings config(catalog, credentials.initialKeys());
         const QVariantMap edits{{"translationId", "test"}, {"dictionaryId", "test"},
                                 {"language", "JA"}, {"reasoningEffort", "high"}};
-        auto draft = config.edited(edits, nullptr);
+        auto draft = config.edited(SettingsPatch::fromForm(edits), nullptr);
         QVERIFY(draft);
         QCOMPARE(draft->language, "JA");
         QCOMPARE(draft->reasoningEfforts.value("test"), "high");
-        QCOMPARE(config.current.language, "ZH-HANS");
-        QVERIFY(config.current.reasoningEfforts.isEmpty());
+        QCOMPARE(config.current().language, "ZH-HANS");
+        QVERIFY(config.current().reasoningEfforts.isEmpty());
         QVERIFY(!AppSettings().contains("translationId"));
 
-        const auto model = UiModels::preferences(*draft, catalog, config.languages, credentials, nullptr);
+        const auto model = UiModels::preferences(*draft, catalog, config.languages(), credentials, nullptr);
         QCOMPARE(model["translators"].toList(), model["dictionaries"].toList());
         QCOMPARE(model["quotaServices"].toList().size(), 1);
         const auto keys = model["credentials"].toList();
@@ -109,7 +109,8 @@ private slots:
         QCOMPARE(credentials.initialKeys().value("UNDERLINED_TEST_KEY"), "env-secret");
         const QVariantMap values{{"keys", QVariantMap{{"UNDERLINED_TEST_KEY", "new-secret"}}}, {"remember", true}};
         bool rejected = false;
-        credentials.update(credentials.initialKeys(), values, [&](Credentials::Result result) { rejected = !result; });
+        credentials.update(credentials.initialKeys(), Credentials::Changes::fromForm(values),
+                           [&](Credentials::Result result) { rejected = !result; });
         QVERIFY(rejected);
         QCOMPARE(vault->writes, 0);
         QCOMPARE(*vault->data, "invalid json");

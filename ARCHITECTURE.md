@@ -58,7 +58,7 @@ Log::write(Log::Debug, "capture.reading", {{"session", sessionId}});
 
 [Mobile.qml](src/ui/qml/Mobile.qml) 等待密钥加载完成后提交文字。分享、系统选图和系统相机共用后台解码与 [框选预览](src/ui/qml/ImageSelection.qml)。框选坐标相对于实际绘制区域归一化，旋转时保留选区。Java 在裁剪前核对图片编号。[AndroidInput](src/android/androidinput.cpp) 把结果排队交给 Qt 线程，会话序号过滤迟到的识别结果。原始位图只留在 Java 侧，预览不进入服务请求。
 
-[MobileSheet](src/ui/qml/MobileSheet.qml) 提供首页快捷选择和设置页的触控菜单。设置页由 Loader 按需创建，返回时销毁表单草稿。只打开设置不会结束已有会话，提交配置时由 `Controller::commit` 结束会话。图片结果返回预览时保留框选范围，关闭预览时释放位图。从外部应用唤起时，“返回原应用”会清空此次输入和结果，再将任务移到后台。
+[MobileSheet](src/ui/qml/MobileSheet.qml) 提供首页快捷选择和设置页的触控菜单。设置页由 Loader 按需创建，返回时销毁表单草稿。只打开设置不会结束已有会话，提交配置时由 `SettingsFlow::commit` 结束会话。图片结果返回预览时保留框选范围，关闭预览时释放位图。从外部应用唤起时，“返回原应用”会清空此次输入和结果，再将任务移到后台。
 
 本机 OCR 走 `Capture::finished`，复用文本校验、词典和翻译。直传走 `Capture::imageReady`，仅接受显式声明 `ImageInput` 的翻译服务。会话保留裁剪后的 JPEG 供重试，结束会话时释放。请求工厂拒绝将图片交给词典、术语定译或纯文本适配器。[Responses 编码器](src/services/inference/openai/codec.cpp) 把 JPEG 转成 [input_image](https://developers.openai.com/api/docs/guides/images-vision)。默认只提供 `write_translation`，启用分步记录或循环检查时会按阶段开放相应工具，并在历史中保留原图。图片直传计入成功翻译次数，原文字符数记为零。
 
@@ -76,12 +76,16 @@ Log::write(Log::Debug, "capture.reading", {{"session", sessionId}});
 
 | 组件 | 职责 |
 | --- | --- |
-| [UserSettings](src/ui/settings.cpp) | 加载当前设置，校验修改副本，管理界面语言，按白名单写入普通配置和日志等级 |
+| [SettingsPatch](src/ui/settingspatch.h) | 表示非密钥字段的局部修改，区分未传值、显式清空和指定值 |
+| [SettingsFlow](src/ui/settingsflow.cpp) | 协调候选校验、密钥加载和写入、设置生效与保存结果 |
+| [UserSettings](src/ui/settings.cpp) | 维护当前设置和界面语言，校验修改副本，读写向导状态，按白名单写入普通配置和日志等级 |
 | [Credentials](src/ui/credentials.cpp) | 读取环境变量，异步读写系统密钥管理器，区分已保存、临时和已移除的密钥 |
 | [UsageTracker](src/ui/usagetracker.cpp) | 记录用量，跨日通知界面，维护内存配额并取消过期查询 |
 | [UiModels](src/ui/uimodels.cpp) | 把词典、术语表、偏好设置和离线模型数据转换成 QML 所需的列表和映射 |
 
-`Controller::apply` 先校验候选设置。首次从离线切回需要密钥的在线服务时，先读取已存密钥，再用原表单重新生成候选设置。密钥写入失败会保留原会话与配置。校验及所需的密钥操作成功后，`commit` 结束当前会话，按需卸载离线模型、清除配额，再应用新设置并更新术语服务。普通设置写入后先通知界面刷新，随后同步文件，最后由 `saveFinished` 报告结果。日志等级单独保存。
+`Controller::apply` 将表单或移动端快捷选择的输入拆成 `SettingsPatch` 与 `Credentials::Changes`。未传入的字段保留当前值，空地址清除该服务的覆盖值，`reasoningEffort=default` 只清除所选翻译服务的推理强度。空密钥表示保留，移除操作使用单独的列表。
+
+`SettingsFlow` 先校验候选设置。首次从离线切回需要密钥的在线服务时，读取已存密钥后用原修改重新生成候选设置。密钥写入失败会保留原会话与配置。校验及所需的密钥操作成功后，`commit` 结束当前会话，按需卸载离线模型、清除配额，再应用新设置、准备账号、切换语言并更新术语服务。`UserSettings::save` 先通知界面刷新，随后同步文件，最后由 `saveFinished` 报告结果。同步失败时已生效的配置仍保留。日志等级单独保存。
 
 ## 语言资源与用户设置
 
@@ -89,7 +93,7 @@ Log::write(Log::Debug, "capture.reading", {{"session", sessionId}});
 
 [Languages](src/ui/languages.cpp) 从 Qt 资源加载 JSON 文案，用 `QTranslator` 为 QML 的 `qsTrId` 和 C++ 的 `qtTrId` 提供翻译，缺失条目回退到默认语言。新增界面语言时，复制 [en.json](src/ui/i18n/en.json) 为 `<语言 ID>.json`，翻译各项并保留占位符，在语言目录中添加选项，并将文件加入 [qt_add_resources](src/ui/CMakeLists.txt) 后重新构建。服务名称可用 `service.<服务 ID>` 覆盖注册名称。
 
-[设置页](src/ui/qml/Preferences.qml) 按翻译和词典所选服务的 `keyEnv` 分组，只提交活动表单。ChatGPT 使用独立的[账号面板](src/ui/qml/ChatGptPanel.qml)，翻译和词典共用登录状态。切换服务会保留未提交的输入。主窗口的导航指示器和三个页面共用 `Main.slide` 动画进度，切换时保留页面实例。
+[设置页](src/ui/qml/Preferences.qml) 的每个实例各有一份 [SettingsDraft](src/ui/qml/SettingsDraft.qml)。保存时统一读取[服务选择](src/ui/qml/ServiceSelection.qml)、[翻译策略](src/ui/qml/TranslationSettings.qml)和[凭据与地址](src/ui/qml/CredentialSettings.qml)。凭据按所选服务的 `keyEnv` 分组，只提交活动表单。密钥文本留在密码框内，提交时按需读取，成功或放弃草稿后清除。ChatGPT 使用独立的[账号面板](src/ui/qml/ChatGptPanel.qml)，翻译和词典共用登录状态。切换服务会保留未提交的输入。主窗口的导航指示器和三个页面共用 `Main.slide` 动画进度，切换时保留页面实例。
 
 [AppSettings](src/storage/appsettings.cpp) 将 [设置读写](src/ui/settings.cpp) 和用量统计统一到 `QStandardPaths::GenericConfigLocation` 下的 `.Underlined/settings.ini`。文件首次创建时，按白名单导入旧 QSettings 的服务、语言、模型、合法基础地址和每日数值，保留原存储。测试模式使用临时目录。
 
@@ -97,11 +101,11 @@ API 密钥通过 [CredentialStore](src/desktop/credentialstore.h) 在后台线�
 
 ### 首次向导与配置链接
 
-[构建脚本](cmake/SetupPresets.cmake)检查清单字段和类型，将指定的 JSON 嵌入 `:/presets.json`。[Presets](src/ui/presets.cpp) 分别读取编译期清单和 `underlined://import` 查询参数，共用服务能力、语言、枚举和地址校验。只向 QML 传递通过校验的非敏感字段，忽略无效的内置模式，整条拒绝无效链接。新增可预设字段时同步更新构建脚本和解析器。
+[构建脚本](cmake/SetupPresets.cmake)调用[清单校验](cmake/ValidatePresets.cmake)检查字段、类型与地址中的敏感部分，将指定的 JSON 嵌入 `:/presets.json`。[Presets](src/ui/presets.cpp) 分别读取编译期清单和 `underlined://import` 查询参数，共用服务能力、语言、枚举和地址校验。只向 QML 传递通过校验的非敏感字段，忽略无效的内置模式，整条拒绝无效链接。新增可预设字段时同步更新构建脚本和解析器，并在[设置测试](tests/ui/test_settings.cpp)中用同一批样例验证两端。
 
-QML 加载后，`Controller::startSetup` 根据 `translationId`、旧版 `translator` 和 `setupSkipped` 判断是否展示模式选择。协议入口独立调用 `Controller::importLink`。Android 的 `ACTION_VIEW` 复用 Activity 的冷启动队列，通过单独的 JNI 回调进入 Qt。桌面使用命令行或 `QFileOpenEvent`，命令行唤起时由 [ImportLinks](src/desktop/importlinks.cpp) 尝试转发到当前用户的运行中实例。
+QML 加载后，`Controller::startSetup` 调用 `UserSettings::setupNeeded`，根据 `translationId`、旧版 `translator` 和 `setupSkipped` 判断是否展示模式选择。协议入口独立调用 `Controller::importLink`。Android 的 `ACTION_VIEW` 复用 Activity 的冷启动队列，通过单独的 JNI 回调进入 Qt。桌面使用命令行或 `QFileOpenEvent`，命令行唤起时由 [ImportLinks](src/desktop/importlinks.cpp) 尝试转发到当前用户的运行中实例。
 
-[Setup.qml](src/ui/qml/Setup.qml) 为选中的模式或有效链接单独创建设置表单。预设覆盖表单初值，返回时销毁草稿。基础地址变动需单独确认。保存沿用 `Controller::apply` 和现有密钥管理流程，普通保存成功后无需额外写入首次完成标记。ChatGPT 登录和离线模型下载仍由用户在对应面板中主动执行。
+[Setup.qml](src/ui/qml/Setup.qml) 为选中的模式或有效链接单独创建设置表单。预设覆盖表单初值，返回时销毁草稿。已有未保存修改时拒绝用链接覆盖。基础地址变动需单独确认，编辑地址会撤销先前的确认。保存沿用 `Controller::apply` 和现有密钥管理流程，普通保存成功后无需额外写入首次完成标记。ChatGPT 登录和离线模型下载仍由用户在对应面板中主动执行。
 
 ## 仪表盘与统计
 

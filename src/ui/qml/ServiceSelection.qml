@@ -1,0 +1,153 @@
+pragma ComponentBehavior: Bound
+import QtQuick
+import QtQuick.Controls.Basic
+import QtQuick.Layouts
+
+Rectangle {
+    id: selection
+    required property SettingsDraft editor
+    readonly property bool compact: !editor.mobile && choices.height < 410
+    readonly property var translator: editor.config.translators[provider.currentIndex]
+    readonly property var lexicon: editor.offline ? null : editor.config.dictionaries[dictionary.currentIndex]
+    readonly property var pair: editor.config.offlineModels[pairChoice.currentIndex]
+    readonly property bool valid: provider.currentIndex >= 0
+        && (editor.offline ? pairChoice.currentIndex >= 0 : dictionary.currentIndex >= 0)
+
+    function values(): var {
+        return {
+            translationId: provider.currentValue, offlineModel: pairChoice.currentValue,
+            language: editor.offline ? editor.config.language : language.currentValue,
+            dictionaryId: editor.offline ? editor.config.dictionaryId : dictionary.currentValue,
+            ocr: ocr.currentValue, uiLanguage: uiLanguage.currentValue,
+            closeOnClickOutside: closeOnClickOutside.checked
+        }
+    }
+
+    Layout.fillHeight: true
+    radius: 17; color: "white"; border.color: "#dfe4ee"
+    Layout.preferredWidth: selection.editor.mobile ? 1 : Math.max(264, parent.width * 0.38)
+    Layout.fillWidth: selection.editor.mobile
+    implicitHeight: selection.editor.mobile ? form.implicitHeight + 24 : 0
+    SettingsControls.Option {
+        editor: selection.editor
+        id: closeOnClickOutside
+        visible: !selection.editor.mobile
+        objectName: "closeOnClickOutside"
+        anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: 20 }
+        checked: selection.editor.config.closeOnClickOutside
+        text: qsTrId("settings.closeOnClickOutside")
+    }
+    Flickable {
+        id: choices
+        anchors {
+            left: parent.left; right: parent.right; top: parent.top
+            bottom: selection.editor.mobile ? parent.bottom : closeOnClickOutside.top; margins: selection.editor.mobile ? 12 : 20
+        }
+        interactive: !selection.editor.mobile
+        contentHeight: form.implicitHeight
+        clip: true
+        boundsBehavior: Flickable.StopAtBounds
+        ScrollBar.vertical: ScrollBar {}
+        GridLayout {
+            id: form
+            columns: selection.editor.mobile ? 2 : 1
+            columnSpacing: 10
+            width: choices.width
+            readonly property int sectionMargin: selection.editor.mobile ? 0 : selection.compact ? 2 : 9
+            rowSpacing: selection.editor.mobile ? 5 : selection.compact ? 3 : 7
+            SettingsControls.Caption {
+                text: selection.editor.mobile ? qsTrId("mobile.service") : qsTrId("settings.translator")
+            }
+            SettingsControls.Choice {
+                editor: selection.editor
+                id: provider
+                heading: qsTrId("settings.translator")
+                objectName: "provider"
+                model: selection.editor.config.translators
+                selectedId: selection.editor.translationId || selection.editor.config.translationId
+                onActivated: {
+                    selection.editor.translationId = currentValue
+                    if (selection.editor.usesKeys)
+                        selection.editor.controller.prepareOnline()
+                }
+            }
+            SettingsControls.Caption {
+                visible: !selection.editor.offline
+                text: selection.editor.mobile ? qsTrId("settings.definition") : qsTrId("settings.dictionary")
+                Layout.topMargin: form.sectionMargin
+            }
+            SettingsControls.Choice {
+                editor: selection.editor
+                id: dictionary
+                heading: qsTrId("settings.definition")
+                visible: !selection.editor.offline
+                objectName: "dictionary"
+                model: selection.editor.config.dictionaries
+                selectedId: selection.editor.dictionaryId || selection.editor.config.dictionaryId
+                onActivated: {
+                    selection.editor.dictionaryId = currentValue
+                    if (selection.editor.usesKeys)
+                        selection.editor.controller.prepareOnline()
+                }
+            }
+            SettingsControls.Caption {
+                visible: selection.editor.offline
+                text: selection.editor.mobile ? qsTrId("mobile.pair") : qsTrId("offline.pair")
+                Layout.topMargin: form.sectionMargin
+            }
+            SettingsControls.Choice {
+                editor: selection.editor
+                id: pairChoice
+                heading: qsTrId("offline.pair")
+                objectName: "offlinePair"
+                visible: selection.editor.offline
+                enabled: !selection.editor.controller.offline.active
+                model: selection.editor.config.offlineModels
+                selectedId: selection.editor.offlineModel || selection.editor.config.offlineModel
+                onActivated: selection.editor.offlineModel = currentValue
+            }
+            SettingsControls.Divider {
+                Layout.columnSpan: form.columns
+                Layout.topMargin: form.sectionMargin
+                Layout.bottomMargin: form.sectionMargin
+            }
+            SettingsControls.Caption {
+                visible: !selection.editor.offline
+                text: selection.editor.mobile ? qsTrId("mobile.target") : qsTrId("settings.target")
+            }
+            SettingsControls.Choice {
+                editor: selection.editor
+                id: language
+                heading: qsTrId("settings.target")
+                visible: !selection.editor.offline
+                objectName: "language"
+                model: selection.editor.config.targets
+                selectedId: selection.editor.config.language
+            }
+            SettingsControls.Caption {
+                text: selection.editor.mobile ? "OCR" : qsTrId("settings.ocr")
+                Layout.topMargin: form.sectionMargin
+            }
+            SettingsControls.Choice {
+                editor: selection.editor
+                id: ocr
+                heading: qsTrId("settings.ocr")
+                objectName: "ocr"
+                model: selection.editor.config.ocrOptions
+                selectedId: selection.editor.config.ocr
+            }
+            SettingsControls.Caption {
+                text: selection.editor.mobile ? qsTrId("mobile.interface") : qsTrId("settings.interface")
+                Layout.topMargin: form.sectionMargin
+            }
+            SettingsControls.Choice {
+                editor: selection.editor
+                id: uiLanguage
+                heading: qsTrId("settings.interface")
+                objectName: "uiLanguage"
+                model: selection.editor.config.uiLanguages
+                selectedId: selection.editor.config.uiLanguage
+            }
+        }
+    }
+}

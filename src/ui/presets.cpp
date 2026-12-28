@@ -1,5 +1,6 @@
 #include "presets.h"
 #include "languages.h"
+#include "settingspatch.h"
 #include "core/log.h"
 #include "core/ports/apicatalog.h"
 #include <QFile>
@@ -19,73 +20,70 @@ bool clean(const QString &text)
 
 QVariantMap draft(QVariantMap values, const ApiCatalog &catalog, const Languages &languages)
 {
-    const auto *service = catalog.find(View::Translation, values.value("translationId").toString());
+    // Untrusted presets have a closed schema. Check types before applying
+    // the same conversion used by the editable form and quick switches.
+    static const QStringList fields{"translationId", "dictionaryId", "language", "ocr", "uiLanguage",
+                                    "model", "chatgptModel", "offlineModel", "reasoningEffort",
+                                    "glossaryStrategy", "sourceTolerance"};
+    for (auto it = values.cbegin(); it != values.cend(); ++it) {
+        if (flags.contains(it.key())) {
+            if (it->typeId() != QMetaType::Bool)
+                return {};
+            continue;
+        }
+        const bool url = it.key() == "baseUrl" || it.key() == "dictionaryBaseUrl";
+        if (it->typeId() != QMetaType::QString || !clean(it->toString())
+            || (!url && (!fields.contains(it.key()) || it->toString().isEmpty())))
+            return {};
+    }
+
+    const auto patch = SettingsPatch::fromForm(values);
+    if (!patch.translationId)
+        return {};
+    const auto *service = catalog.find(View::Translation, *patch.translationId);
     if (!service)
         return {};
     const bool offline = service->capabilities.testFlag(Capability::Offline);
-    const bool inference = service->capabilities.testFlag(Capability::Inference);
-    const auto *dictionary = catalog.find(View::Dictionary, values.value("dictionaryId").toString());
+    const auto *dictionary = patch.dictionaryId ? catalog.find(View::Dictionary, *patch.dictionaryId) : nullptr;
+    if (patch.dictionaryId && (!dictionary || offline))
+        return {};
+    if ((patch.language && (offline || languages.supportedId("targets", *patch.language) != *patch.language))
+        || (patch.ocr && languages.supportedId("ocr", *patch.ocr) != *patch.ocr)
+        || (patch.uiLanguage && languages.supportedId("ui", *patch.uiLanguage) != *patch.uiLanguage))
+        return {};
     const auto usesModel = [](const ApiInfo *info) {
         return info && !info->keyEnv.isEmpty() && info->capabilities.testFlag(Capability::Inference);
     };
+    if (patch.model && !usesModel(service) && !usesModel(dictionary))
+        return {};
+    if (values.contains("chatgptModel") && !service->chatgpt && !(dictionary && dictionary->chatgpt))
+        return {};
+    if (patch.offlineModel
+        && (!offline || !service->offline || !supportsOfflinePair(*service->offline, *patch.offlineModel)))
+        return {};
+    if (patch.reasoningEffort && (!service->capabilities.testFlag(Capability::ReasoningEffort)
+        || (*patch.reasoningEffort != "default" && !Settings::effortLevels.contains(*patch.reasoningEffort))))
+        return {};
+    if (!service->capabilities.testFlag(Capability::Inference)
+        && (patch.sequentialThinking || patch.loopConfirm || patch.glossaryStrategy || patch.sourceTolerance))
+        return {};
+    if ((patch.glossaryStrategy && !TranslationPolicy::strategies.contains(*patch.glossaryStrategy))
+        || (patch.sourceTolerance && !TranslationPolicy::tolerances.contains(*patch.sourceTolerance)))
+        return {};
 
     QVariantMap urls;
-    for (auto it = values.cbegin(); it != values.cend(); ++it) {
-        const auto &key = it.key();
-        const auto &value = it.value();
-        if (flags.contains(key)) {
-            if (value.typeId() != QMetaType::Bool || (key != "closeOnClickOutside" && !inference))
-                return {};
-            continue;
-        }
-        if (value.typeId() != QMetaType::QString)
-            return {};
-        const auto text = value.toString();
-        if (!clean(text))
-            return {};
-        if (key == "baseUrl" || key == "dictionaryBaseUrl") {
-            const auto *target = key == "baseUrl" ? service : dictionary;
-            if (offline || !target || target->defaultBaseUrl.isEmpty() || urls.contains(target->id)
-                || (!text.isEmpty() && !parseBaseUrl(text).isValid()))
-                return {};
-            urls.insert(target->id, text);
-        } else if (text.isEmpty()) {
-            return {};
-        } else if (key == "translationId") {
-            continue;
-        } else if (key == "dictionaryId") {
-            if (!dictionary || offline)
-                return {};
-        } else if (key == "language" || key == "ocr" || key == "uiLanguage") {
-            const auto group = key == "language" ? "targets" : key == "ocr" ? "ocr" : "ui";
-            if ((offline && key == "language") || languages.supportedId(group, text) != text)
-                return {};
-        } else if (key == "model") {
-            if (!usesModel(service) && !usesModel(dictionary))
-                return {};
-        } else if (key == "chatgptModel") {
-            if (!service->chatgpt && !(dictionary && dictionary->chatgpt))
-                return {};
-        } else if (key == "offlineModel") {
-            if (!offline || !service->offline)
-                return {};
-            const auto pairs = service->offline->pairs();
-            if (std::none_of(pairs.cbegin(), pairs.cend(), [&](const auto &pair) { return pair.id() == text; }))
-                return {};
-        } else if (key == "reasoningEffort") {
-            if (!service->capabilities.testFlag(Capability::ReasoningEffort)
-                || (text != "default" && !Settings::effortLevels.contains(text)))
-                return {};
-        } else if (key == "glossaryStrategy") {
-            if (!inference || !TranslationPolicy::strategies.contains(text))
-                return {};
-        } else if (key == "sourceTolerance") {
-            if (!inference || !TranslationPolicy::tolerances.contains(text))
-                return {};
-        } else {
-            return {};
-        }
-    }
+    const auto addUrl = [&](const QString &field, const ApiInfo *target) {
+        if (!values.contains(field))
+            return true;
+        const auto url = values.value(field).toString();
+        if (offline || !target || target->defaultBaseUrl.isEmpty() || urls.contains(target->id)
+            || (!url.isEmpty() && !parseBaseUrl(url).isValid()))
+            return false;
+        urls.insert(target->id, url);
+        return true;
+    };
+    if (!addUrl("baseUrl", service) || !addUrl("dictionaryBaseUrl", dictionary))
+        return {};
     values.remove("baseUrl");
     values.remove("dictionaryBaseUrl");
     if (!urls.isEmpty())
@@ -94,23 +92,24 @@ QVariantMap draft(QVariantMap values, const ApiCatalog &catalog, const Languages
 }
 }
 
-QVariantList Presets::bundled(const ApiCatalog &catalog, const Languages &languages)
+QVariantList Presets::bundled(const ApiCatalog &catalog, const Languages &languages, const QString &path)
 {
-    QFile file(":/presets.json");
+    QFile file(path);
     if (!file.open(QIODevice::ReadOnly))
         return {};
     const auto presets = QJsonDocument::fromJson(file.readAll()).array();
     QVariantList result;
     for (qsizetype i = 0; i < presets.size(); ++i) {
         auto values = presets[i].toObject().toVariantMap();
-        const auto name = values.take("name").toString();
-        const auto description = values.take("description").toString();
+        const auto name = values.take("name");
+        const auto description = values.take("description");
         const auto options = draft(values, catalog, languages);
-        if (options.isEmpty()) {
+        if (options.isEmpty() || (name.isValid() && name.typeId() != QMetaType::QString)
+            || (description.isValid() && description.typeId() != QMetaType::QString)) {
             Log::write(Log::Warning, "setup.invalid_preset", {{"index", i}});
             continue;
         }
-        result.append(QVariantMap{{"name", name}, {"description", description}, {"options", options}});
+        result.append(QVariantMap{{"name", name.toString()}, {"description", description.toString()}, {"options", options}});
     }
     return result;
 }

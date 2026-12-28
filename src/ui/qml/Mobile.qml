@@ -483,6 +483,7 @@ ApplicationWindow {
         mobile: true
         choicePopup: selectOption
         unsaved: !!root.preferences?.dirty
+        onSaved: root.settings = false
     }
     Component {
         id: selectOption
@@ -504,6 +505,7 @@ ApplicationWindow {
 
     MobileSheet {
         id: sheet
+        objectName: "quickChoices"
         property string mode: ""
         function services() {
             InputMethod.hide()

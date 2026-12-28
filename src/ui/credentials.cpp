@@ -67,15 +67,25 @@ void Credentials::load(std::function<void()> finished)
     reader->setFuture(QtConcurrent::run([store = vault] { return store->read(); }));
 }
 
-void Credentials::update(Keys keys, const QVariantMap &values, std::function<void(Result)> finished)
+Credentials::Changes Credentials::Changes::fromForm(const QVariantMap &values)
 {
-    const auto supplied = values.value("keys").toMap();
-    const auto remove = values.value("removeKeys").toStringList();
-    const bool remember = values.value("remember", bool(vault)).toBool();
+    Changes changes;
+    const auto keys = values.value("keys").toMap();
+    for (auto it = keys.cbegin(); it != keys.cend(); ++it)
+        changes.supplied.insert(it.key(), it->toString().trimmed());
+    changes.removed = values.value("removeKeys").toStringList();
+    if (values.contains("remember"))
+        changes.remember = values.value("remember").toBool();
+    return changes;
+}
+
+void Credentials::update(Keys keys, const Changes &changes, std::function<void(Result)> finished)
+{
+    const bool remember = changes.remember.value_or(available());
     auto updated = storedKeys;
     for (auto it = keys.begin(); it != keys.end(); ++it) {
-        const auto key = supplied.value(it.key()).toString().trimmed();
-        if (remove.contains(it.key())) {
+        const auto key = changes.supplied.value(it.key());
+        if (changes.removed.contains(it.key())) {
             it.value() = environment.value(it.key());
             updated.remove(it.key());
         } else if (!key.isEmpty()) {
