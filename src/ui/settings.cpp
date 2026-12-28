@@ -3,6 +3,20 @@
 #include "core/log.h"
 #include <algorithm>
 
+namespace {
+void updatePolicy(TranslationPolicy &policy, const QVariantMap &values)
+{
+    const auto strategy = values.value("glossaryStrategy").toString();
+    const auto tolerance = values.value("sourceTolerance").toString();
+    if (TranslationPolicy::strategies.contains(strategy))
+        policy.strategy = strategy;
+    if (TranslationPolicy::tolerances.contains(tolerance))
+        policy.sourceTolerance = tolerance;
+    policy.sequentialThinking = values.value("sequentialThinking", policy.sequentialThinking).toBool();
+    policy.loopConfirm = values.value("loopConfirm", policy.loopConfirm).toBool();
+}
+}
+
 UserSettings::UserSettings(const ApiCatalog &catalog, const QHash<QString, QString> &keys)
     : catalog(catalog)
 {
@@ -23,6 +37,9 @@ UserSettings::UserSettings(const ApiCatalog &catalog, const QHash<QString, QStri
     const auto oldDictionary = store.value("english", false).toBool() ? "free-dictionary" : "openai-responses";
     current.dictionary = store.value("dictionaryId", oldDictionary).toString();
     current.model = store.value("model", current.model).toString();
+    updatePolicy(current.translationPolicy, {{"glossaryStrategy", store.value("glossaryStrategy")},
+        {"sourceTolerance", store.value("sourceTolerance")}, {"sequentialThinking", store.value("sequentialThinking")},
+        {"loopConfirm", store.value("loopConfirm")}});
     for (const auto &service : catalog.services) {
         if (!service.capabilities.testFlag(Capability::ReasoningEffort))
             continue;
@@ -106,6 +123,7 @@ tl::expected<Settings, QString> UserSettings::edited(const QVariantMap &values, 
     }
     next.dictionary = values.value("dictionaryId", current.dictionary).toString();
     next.model = values.value("model", current.model).toString();
+    updatePolicy(next.translationPolicy, values);
     if (values.contains("reasoningEffort")
         && catalog.capabilities(View::Translation, next.translator).testFlag(Capability::ReasoningEffort)) {
         const auto effort = values.value("reasoningEffort").toString();
@@ -129,6 +147,10 @@ QString UserSettings::save()
     store.setValue("language", current.language);
     store.setValue("ocr", current.ocrLanguages);
     store.setValue("model", current.model);
+    store.setValue("glossaryStrategy", current.translationPolicy.strategy);
+    store.setValue("sourceTolerance", current.translationPolicy.sourceTolerance);
+    store.setValue("sequentialThinking", current.translationPolicy.sequentialThinking);
+    store.setValue("loopConfirm", current.translationPolicy.loopConfirm);
     for (const auto &service : catalog.services) {
         if (!service.capabilities.testFlag(Capability::ReasoningEffort))
             continue;

@@ -147,20 +147,31 @@ API 密钥通过 [CredentialStore](src/desktop/credentialstore.h) 在后台线�
 
 两种认证方式均请求 SSE。[Preview](src/services/inference/openai/preview.cpp) 按输出索引和条目 ID 区分并行调用，从 `write_translation` 的参数增量中解码可显示的译文，尚无译文时可显示服务返回的文本或推理摘要。流请求器通过 `preview` 发送当前完整预览，词典参数不参与预览。会话仅在翻译视图展示预览，完成或取消后清空。术语校验失败并开始纠正时，流请求器通过 `previewCleared` 清除上一轮草稿。预览不写入结果缓存或日志。只有 API 密钥模式兼容忽略 `stream` 并直接返回完整 JSON 的服务。
 
-[Codec](src/services/inference/openai/codec.cpp) 负责请求体、命名空间、工具调用及历史回放，遵循 [Responses 函数调用协议](https://developers.openai.com/api/docs/guides/function-calling)。程序仅接受完成的响应，从 `function_call.arguments` 解码 JSON。`glossary` 的查询结果作为下一轮输入，其他工具直接返回最终结果。普通消息、推理内容和 Markdown 都不作为结果来源。
+[Codec](src/services/inference/openai/codec.cpp) 负责请求体、命名空间、工具调用及历史回放，遵循 [Responses 函数调用协议](https://developers.openai.com/api/docs/guides/function-calling)。程序仅接受完成的响应，从 `function_call.arguments` 解码 JSON。两条认证路径都使用 `store: false`。当 `Continue.appendReply` 为真时，保留原始用户消息（含图片），依次追加服务返回的推理项、工具调用及对应 `call_id` 的 `function_call_output`。普通纠正只重用上一次有效历史。普通消息、推理内容和 Markdown 都不作为译文来源。
 
 | 工具 | 必填字段 | 写入位置 |
 | --- | --- | --- |
-| `glossary` | `terms` 数组，每项含 `term` 和 `context` | 当前推理轮的本地查询及暂存语境 |
+| `glossary` | `terms` 数组，每项含 `term`、`context`、`kind` | 当前请求的本地查询及暂存语境 |
 | `write_glossary` | `translation` 为单个词的译法 | 当前定译任务绑定的待定词 |
-| `write_translation` | `translation` 为非空字符串 | `LookupOutput.translation` |
+| `sequential_thinking` | `thought`、`thoughtNumber`、`totalThoughts`、`nextThoughtNeeded` | 本次请求后续轮次的简短翻译记录 |
+| `write_translation` | `translation` 为非空字符串 | 普通模式提交译文，循环模式创建独立草稿 |
+| `view-uuid` | `uuid` | 返回草稿全文和校验结果 |
+| `edit-uuid` | `uuid`、完整的 `translation` | 新建子版本，返回新 UUID 和父 UUID |
+| `confirm-uuid` | `uuid` | 提交本次请求中通过校验的指定版本 |
 | `write_dictionary` | `term`、`pronunciation`、`senses`、`collocations` | `LookupOutput.entries` |
 
 每个义项包含 `part_of_speech`、`definition`、`example` 和 `example_translation`。至少一个义项必须存在，每个释义均需非空。没有读音或词性时使用空字符串。例句和译例须成对提供或同时为空，搭配允许空数组。每层对象都禁止额外属性。重复、未知或当前任务未开放的工具，以及结构错误的参数，都会使本轮响应校验失败。
 
-- **支持合并查询的同一推理服务**。首次查询的结果写入阶段同时声明两个严格工具，设置 `tool_choice: required`，允许并行调用。按工具名分发，调用顺序不影响结果。模型可能只调用一个工具。已有的有效结果会保留，如果当前视图缺失，会额外定向请求一次，另一个视图缺失时等用户切换再请求。
+- **支持合并查询的同一推理服务**。关闭循环检查时，首次文本查询的结果写入阶段同时声明两个严格工具，设置 `tool_choice: required`，允许并行调用。按工具名分发，调用顺序不影响结果。模型可能只调用一个工具。已有的有效结果会保留，如果当前视图缺失，会额外定向请求一次，另一个视图缺失时等用户切换再请求。
 - **独立查询或补充查询**。发给 OpenAI 的请求只声明并要求调用目标工具，禁用并行调用。使用不同服务时，首次切换到词典视图才将选区文本发送给词典服务。
 - **展示与复制**。[DictionaryView.qml](src/ui/qml/DictionaryView.qml) 逐项展示词条、读音、词性、释义、双语例句和搭配，按纯文本渲染。复制时才把这些字段排成文本。
+
+### 大模型翻译策略与草稿
+
+[TranslationPolicy](src/core/domain/translationpolicy.h) 只作用于前台大模型翻译。配置项为 `glossaryStrategy`、`sourceTolerance`、`sequentialThinking` 和 `loopConfirm`。前两项默认 `translator` 和 `names`，后两项独立且默认关闭。术语查询、分步记录、草稿和确认共用一次请求的历史，查询取消或结束后释放。严格模式与循环检查都关闭流式预览。
+
+- **翻译前**。可选的 [分步工具](src/services/inference/tools/review.cpp) 参考 [MCP Sequential Thinking](https://github.com/modelcontextprotocol/servers/tree/main/src/sequentialthinking) 的编号和续步字段。在术语查询之后、写入之前，从 1 开始逐轮核对编号并回送本轮简短的用词决定。每步最多 480 个 UTF-16 单元，遇到 `nextThoughtNeeded=false` 或达到 4 步即进入写入阶段。
+- **循环检查**。首次只开放 `write_translation`，之后每轮从写入、查看、编辑和确认中调用一个工具。每次写入和编辑都会生成不可变的 UUID 版本，并返回校验结果和剩余轮数。可从任意旧版继续分支。未知 UUID 或校验不通过时返回错误供下一轮修正。只有 `confirm-uuid` 命中有效版本才能返回译文和语境。含首稿和确认最多 12 轮，超限后返回可重试错误。词典在切换视图时单独查询。
 
 ## 术语表和关联语境
 
@@ -171,8 +182,8 @@ API 密钥通过 [CredentialStore](src/desktop/credentialstore.h) 在后台线�
 `glossary_models` 按 `(book_id, provider_id)` 保存定译模型和推理强度。首次打开无版本号的旧库时，仓库把所有术语表的非空 `api_model` 和 `chat_model` 分别迁入 `openai-responses` 和 `chatgpt`。旧列保留，后续只使用新表。无版本号和版本 1 的库都会添加默认为空的 `reasoning_effort` 列并将 `PRAGMA user_version` 设为 2，整个升级在一个事务中完成。保存术语表只更新当前支持定译的服务。模型留空沿用当前翻译模型，推理强度留空使用模型默认值。两项都为空时删除该服务的记录。
 
 1. [Session](src/core/application/session.cpp) 在译文请求前匹配活动表，优先使用同一位置最长的完整匹配。[TermMatch](src/core/domain/terminology.cpp) 保留原文范围，用 `headword` 关联词条。英语名词末词的单复数双向匹配，收词时去掉所有格。已定优先于待定，人工优先于自动，人工分别指定时优先精确拼写，其余冲突按最小词条 ID 选择。匹配、收词、定译和界面共用这套规则，旧行和旧语境保持原样。DeepL 使用 [XML 忽略标签](https://developers.deepl.com/docs/translate/translating-xml) 和编号保护命中范围，离线引擎仅翻译未命中范围。词典请求不附带术语表。
-2. [InferenceRun](src/services/inference/inferencerun.cpp) 在启用术语表的模型翻译前要求一次批量 `glossary` 调用，最多 32 个候选。只接收选区内的词和简短语境，忽略已定词、重复词和不在原文的候选。按 [Responses 工具协议](https://developers.openai.com/api/docs/guides/function-calling) 在 `input` 中回送原始用户消息、推理项、工具调用及对应 `call_id` 的 `function_call_output`。两条认证路径都保持 `store: false`。术语查询不产生可见预览，后续只预览 `write_translation` 参数。
-3. 工具返回固定译法、待定原词和每项至少应出现的次数 `required_counts`。程序按译法长度降序检查，每段译文只能计数一次。缺失时最多重做一次结果写入。取消、失败和仅返回词典的响应不会提交语境。有效译文连同 `observations` 回到会话后，每个词条每次选区只写入一条摘要。多轮调用累计流量、请求次数与 Token，划词翻译只计一次。
+2. [InferenceRun](src/services/inference/inferencerun.cpp) 在启用术语表的文本翻译前要求一次批量 `glossary` 调用，最多 32 个候选，只接收选区内的词和简短语境。三档均可为待定词补充语境，忽略已定词和重复词。`reader` 在推理和入库两处拦截新增，`translator` 只允许新增模型明确标为 `name` 的专名，`innovator` 也接受 `term` 和 `uncertain`。分类仅对当前选区有效，旧表无需迁移。
+3. 工具返回固定译法 `translations`、最低出现次数 `required_counts`、可选保留的待定专名 `allowed_verbatim` 和需当场翻译的 `translate_now`。程序按长度降序匹配固定译法，再按原文出现次数豁免允许的专名，最后检查其余文字的 Unicode 脚本。`strict` 不豁免任何专名，`names` 只豁免当次标为专名的待定词，两者都要求当场翻译含外文的固定译法。`unchecked` 跳过文字检查，仍校验固定译法。普通模式校验失败最多纠正一次。取消、失败和仅返回词典的响应不会提交语境。有效译文连同 `observations` 回到会话后，每个词条每次选区只写入一条摘要。多轮调用累计流量、请求次数与 Token，划词翻译只计一次。
 4. 达到阈值后，[GlossaryResolver](src/core/application/glossaryresolver.cpp) 使用独立请求器串行处理活动表中当前目标语言的达标词。每次 `Glossary` 推理任务提供一个词、关联摘要、全局描述和可选的 `references`，仅允许 `write_glossary`。优先引用待定词中的已定术语，其次是摘要中提到的术语，再次是含共同单词的术语。最多 8 条，原词与译法合计不超过 1000 个 UTF-16 单元。定译请求单独统计用量，不更新结果框和翻译计数。失败的词保留语境，可手动重试。关闭结果框不影响后台定译，切表、人工编辑、修改服务设置或切换账号会取消过期任务。写回时再次检查活动表、描述、词条 ID、原词、语言和待定状态。
 
 ## 扩展与测试

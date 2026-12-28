@@ -345,7 +345,7 @@ private slots:
         QCOMPARE(body()["tools"][0]["tools"][0]["name"].toString(), "glossary");
         QCOMPARE(body()["reasoning"]["effort"].toString(), "medium");
         QVERIFY(body()["input"][0]["content"].toString().contains("Astronomy"));
-        send("glossary", R"({"terms":[{"term":"Eos","context":"a star"}]})");
+        send("glossary", R"({"terms":[{"term":"Eos","kind":"name","context":"a star"}]})");
         QCOMPARE(body()["tools"][0]["tools"][0]["name"].toString(), "write_translation");
         QCOMPARE(body()["input"][2]["type"].toString(), "function_call_output");
         QCOMPARE(body()["input"][2]["call_id"].toString(), "call-x");

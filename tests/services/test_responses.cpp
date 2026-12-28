@@ -55,6 +55,44 @@ class ResponsesTests : public QObject
 {
     Q_OBJECT
 private slots:
+    void imageHistoryWithCheckpointsAndReview()
+    {
+        for (const auto route : {OpenAI::Route::ApiKey, OpenAI::Route::ChatGpt}) {
+            InferenceInput input;
+            input.jpeg = "sample";
+            input.language = "ZH-HANS";
+            input.policy.sequentialThinking = true;
+            input.policy.loopConfirm = true;
+            OpenAI::Codec codec(input, route);
+            auto send = [&](const QString &name, const QString &id, QJsonObject args) {
+                auto item = call(name, args);
+                item["call_id"] = id;
+                if (route == OpenAI::Route::ChatGpt)
+                    item["namespace"] = "underlined";
+                return codec.complete(response({item}));
+            };
+            const auto original = codec.requestBody()["input"][0];
+            QCOMPARE(original["content"][1]["type"].toString(), "input_image");
+            auto step = send("sequential_thinking", "thought", {{"thought", "Photo label"}, {"thoughtNumber", 1},
+                             {"totalThoughts", 1}, {"nextThoughtNeeded", false}});
+            QVERIFY(std::holds_alternative<Inference::Continue>(step));
+            QCOMPARE(codec.requestBody()["input"][0], original);
+            auto draft = send("write_translation", "draft", {{"translation", "标签"}});
+            QVERIFY(std::holds_alternative<Inference::Continue>(draft));
+            const auto body = codec.requestBody();
+            QCOMPARE(body["input"].toArray().size(), 5);
+            QCOMPARE(body["input"][0], original);
+            QCOMPARE(body["input"][2]["call_id"].toString(), "thought");
+            QCOMPARE(body["input"][4]["call_id"].toString(), "draft");
+            QCOMPARE(body["tool_choice"].toString(), "required");
+            QVERIFY(!body["parallel_tool_calls"].toBool());
+            const auto output = QJsonDocument::fromJson(body["input"][4]["output"].toString().toUtf8());
+            const auto result = send("confirm-uuid", "confirm", {{"uuid", output["uuid"]}});
+            QVERIFY(std::holds_alternative<LookupOutput>(result));
+            QCOMPARE(std::get<LookupOutput>(result).translation, "标签");
+        }
+    }
+
     void imageTranslation()
     {
         FakeNetwork network;

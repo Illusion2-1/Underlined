@@ -172,6 +172,8 @@ void GlossaryService::record(const QString &source, const QList<TermObservation>
             || item.context.trimmed().isEmpty() || item.context.size() > 480)
             continue;
         const auto *term = index.value(form);
+        if (!term && settings.translationPolicy.strategy == "reader")
+            continue;
         const auto key = term ? term->source : form;
         if (seen.contains(key) || (term && !term->translation.isEmpty()))
             continue;

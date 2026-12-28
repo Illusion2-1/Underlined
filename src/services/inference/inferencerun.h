@@ -16,7 +16,8 @@ struct InferencePlan {
     QByteArray jpeg;
 };
 
-struct Continue {};
+// Corrections retry the same input. Interactive tools instead append one call and reply.
+struct Continue { bool appendReply = false; };
 struct Failure {
     const char *messageId;
     const char *reason;
@@ -34,16 +35,30 @@ public:
     Failure invalid(const char *messageId) const;
 
 private:
+    QString wordingRules(bool withGlossary) const;
     void discover(const InferenceInput &input);
-    bool apply(const Candidates &candidates);
-    bool accepts(const QString &translation) const;
+    Outcome apply(const Candidates &candidates);
+    void prepareTranslation();
+    Outcome think(const ThinkingStep &step);
+    Outcome review(const ToolValue &value);
+    Continue reply(const QJsonObject &result);
+    bool foreignScript(const QString &text) const;
+    enum class Issue { None, Source, Missing };
+    Issue check(const QString &translation) const;
+    struct Draft { QString text; QString parent; Issue issue; };
 
+    TranslationPolicy policy;
+    QString language;
     InferencePlan current;
-    InferencePlan afterDiscovery;
+    InferencePlan writing;
     QList<TermMatch> matches;
     QMap<QString, int> required;
+    QMap<QString, int> allowed;
     QList<TermObservation> observations;
     QString unmatched;
     bool corrected = false;
+    int steps = 0;
+    int reviewTurns = 0;
+    QMap<QString, Draft> drafts;
 };
 }

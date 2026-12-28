@@ -23,6 +23,6 @@ private:
     QString model;
     QString effort;
     QJsonArray history;
-    QString callId;
+    QJsonObject userMessage() const;
 };
 }

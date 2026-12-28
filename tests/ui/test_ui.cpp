@@ -544,6 +544,14 @@ private slots:
         const auto item = [root](const QString &id) { return findItem(root->contentItem(), id); };
         auto *effort = item("reasoningEffort");
         QVERIFY(effort && effort->isVisible());
+        auto *strategy = item("glossaryStrategy");
+        auto *tolerance = item("sourceTolerance");
+        auto *thinking = item("sequentialThinking");
+        auto *review = item("loopConfirm");
+        QVERIFY(strategy && tolerance && thinking && review);
+        QCOMPARE(strategy->property("currentValue").toString(), "translator");
+        QCOMPARE(tolerance->property("currentValue").toString(), "names");
+        QVERIFY(!thinking->property("checked").toBool() && !review->property("checked").toBool());
         QCOMPARE(effort->property("currentValue").toString(), "default");
         effort->setProperty("currentIndex", 5);
         QCOMPARE(effort->property("currentValue").toString(), "high");
@@ -600,6 +608,26 @@ private slots:
         controller.apply({{"reasoningEffort", "default"}});
         QVERIFY(!store.contains("reasoningEffort/openai-responses"));
         QCOMPARE(store.value("reasoningEffort/chatgpt").toString(), "low");
+        root->setProperty("editing", true);
+        QTRY_COMPARE(root->property("slide").toDouble(), 1.0);
+        strategy->setProperty("currentIndex", 0);
+        tolerance->setProperty("currentIndex", 0);
+        thinking->setProperty("checked", true);
+        review->setProperty("checked", true);
+        if (qEnvironmentVariableIsSet("UNDERLINED_PREVIEW")) {
+            auto *form = item("serviceSettings");
+            form->setProperty("contentY", form->property("contentHeight").toReal() - form->height());
+            QTest::qWait(100);
+            root->grabWindow().save("translation-policy.png");
+        }
+        QVERIFY(QMetaObject::invokeMethod(item("save"), "clicked"));
+        UserSettings loaded(factory.catalog(), {});
+        QCOMPARE(loaded.current.translationPolicy.strategy, "reader");
+        QCOMPARE(loaded.current.translationPolicy.sourceTolerance, "strict");
+        QVERIFY(loaded.current.translationPolicy.sequentialThinking && loaded.current.translationPolicy.loopConfirm);
+        controller.apply({{"glossaryStrategy", "invalid"}, {"sourceTolerance", "unknown"}});
+        QCOMPARE(controller.preferences()["glossaryStrategy"].toString(), "reader");
+        QCOMPARE(controller.preferences()["sourceTolerance"].toString(), "strict");
     }
 
     void chatGptPreferences()
@@ -1032,6 +1060,19 @@ private slots:
         auto *provider = findItem(root->contentItem(), "provider");
         QVERIFY(provider);
         QCOMPARE(provider->property("currentValue").toString(), "openai-responses");
+        auto *loop = findItem(root->contentItem(), "loopConfirm");
+        auto *thinking = findItem(root->contentItem(), "sequentialThinking");
+        QVERIFY(loop && loop->isVisible() && thinking && thinking->isVisible());
+        if (qEnvironmentVariableIsSet("UNDERLINED_PREVIEW")) {
+            auto *scroll = loop->parentItem();
+            while (scroll && !scroll->property("interactive").toBool())
+                scroll = scroll->parentItem();
+            QVERIFY(scroll);
+            QTest::qWait(80);
+            scroll->setProperty("contentY", loop->mapToItem(scroll, {0, 0}).y() - scroll->height() + 76);
+            QTest::qWait(80);
+            root->grabWindow().save("mobile-policy.png");
+        }
         auto *language = findItem(root->contentItem(), "language");
         QVERIFY(language);
         QCOMPARE(language->property("currentValue").toString(), "ZH-HANS");

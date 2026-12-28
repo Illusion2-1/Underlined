@@ -3,6 +3,7 @@ add_library(underlined_inference STATIC
     inference/input.h inference/inferencerun.h inference/inferencerun.cpp
     inference/tools/tool.h inference/tools/tool.cpp
     inference/tools/translation.cpp inference/tools/dictionary.cpp inference/tools/glossary.cpp
+    inference/tools/review.cpp
 )
 target_link_libraries(underlined_inference PUBLIC underlined_core)
 

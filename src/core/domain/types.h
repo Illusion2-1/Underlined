@@ -1,6 +1,7 @@
 #pragma once
 
 #include "terminology.h"
+#include "translationpolicy.h"
 #include <QFlags>
 #include <QHash>
 #include <QPoint>
@@ -38,6 +39,7 @@ struct Settings {
     QString offlineModel = "en_zh-Hans";
     bool closeOnClickOutside = false;
     QHash<QString, QString> reasoningEfforts;
+    TranslationPolicy translationPolicy;
     inline static const QStringList effortLevels{"none", "minimal", "low", "medium", "high", "xhigh", "max"};
 };
 
@@ -54,7 +56,8 @@ struct Lookup {
 
     bool wantsBoth(Capabilities capabilities) const
     {
-        return jpeg.isEmpty() && !resolution && initial && view == View::Translation
+        // A review loop produces one confirmed translation. Fetch a dictionary on demand.
+        return !settings.translationPolicy.loopConfirm && jpeg.isEmpty() && !resolution && initial && view == View::Translation
             && capabilities.testFlag(Capability::CombinedLookup) && !settings.translator.isEmpty()
             && settings.translator == settings.dictionary;
     }

@@ -20,8 +20,8 @@ QJsonObject Codec::requestBody() const
         tools.append(QJsonObject{{"type", "function"}, {"name", tool->name}, {"strict", true},
                                  {"description", tool->description}, {"parameters", tool->parameters}});
     }
-    const bool parallel = tools.size() > 1;
-    const QJsonValue choice = parallel || route == Route::ChatGpt
+    const bool parallel = plan.tools.parallel();
+    const QJsonValue choice = tools.size() > 1 || route == Route::ChatGpt
         ? QJsonValue("required")
         : QJsonValue(QJsonObject{{"type", "function"}, {"name", tools.first()["name"]}});
     if (route == Route::ChatGpt) {
@@ -30,26 +30,29 @@ QJsonObject Codec::requestBody() const
     }
 
     QJsonValue content = plan.content;
-    if (!plan.toolOutput.isEmpty()) {
-        auto replay = history;
-        replay.append(QJsonObject{{"type", "function_call_output"}, {"call_id", callId},
-                                  {"output", plan.toolOutput}});
-        content = replay;
-    } else if (!plan.jpeg.isEmpty()) {
-        const QJsonArray parts{
-            QJsonObject{{"type", "input_text"}, {"text", plan.content}},
-            QJsonObject{{"type", "input_image"}, {"image_url", QStringLiteral("data:image/jpeg;base64,")
-                        + QString::fromLatin1(plan.jpeg.toBase64())}, {"detail", "high"}}};
-        content = QJsonArray{QJsonObject{{"role", "user"}, {"content", parts}}};
-    } else if (route == Route::ChatGpt) {
-        content = QJsonArray{QJsonObject{{"role", "user"}, {"content", plan.content}}};
-    }
+    if (!history.isEmpty())
+        content = history;
+    else if (route == Route::ChatGpt || !plan.jpeg.isEmpty())
+        content = QJsonArray{userMessage()};
     QJsonObject body{{"model", model}, {"input", content}, {"instructions", plan.instructions},
                      {"tools", tools}, {"tool_choice", choice}, {"parallel_tool_calls", parallel},
                      {"store", false}, {"stream", true}};
     if (Settings::effortLevels.contains(effort))
         body["reasoning"] = QJsonObject{{"effort", effort}};
     return body;
+}
+
+QJsonObject Codec::userMessage() const
+{
+    const auto &plan = run.plan();
+    QJsonValue content = plan.content;
+    if (!plan.jpeg.isEmpty()) {
+        content = QJsonArray{
+            QJsonObject{{"type", "input_text"}, {"text", plan.content}},
+            QJsonObject{{"type", "input_image"}, {"image_url", QStringLiteral("data:image/jpeg;base64,")
+                        + QString::fromLatin1(plan.jpeg.toBase64())}, {"detail", "high"}}};
+    }
+    return {{"role", "user"}, {"content", content}};
 }
 
 Inference::Outcome Codec::complete(const QJsonDocument &response)
@@ -63,29 +66,38 @@ Inference::Outcome Codec::complete(const QJsonDocument &response)
     if (response["status"] != "completed")
         return run.invalid("error.incomplete");
 
-    const bool replay = run.plan().tools.requiresReply();
-    if (replay)
-        history = {QJsonObject{{"role", "user"}, {"content", run.plan().content}}};
     QList<Inference::ToolCall> calls;
+    QString callId;
+    bool unexpected = false;
     for (const QJsonValue item : items) {
         if (item["type"] != "function_call") {
-            if (replay && item["type"] == "reasoning")
-                history.append(item);
-            else if (replay && item["type"] != "message")
-                return run.invalid("error.tool");
+            if (item["type"] != "reasoning" && item["type"] != "message")
+                unexpected = true;
             continue;
         }
-        if (replay) {
-            callId = item["call_id"].toString();
-            if (callId.isEmpty())
-                return run.invalid("error.tool");
-            history.append(item);
-        }
-        // Responses encodes function arguments as JSON inside a string.
+        callId = item["call_id"].toString();
         calls.append({item["name"].toString(),
                       QJsonDocument::fromJson(item["arguments"].toString().toUtf8()).object(),
                       item["status"].isUndefined() || item["status"] == "completed"});
     }
-    return run.advance(calls);
+    if (run.plan().tools.requiresReply() && (unexpected || callId.isEmpty()))
+        return run.invalid("error.tool");
+
+    // Retain the original text or image once. Corrections reuse the last clean
+    // history and never replay a rejected final translation as a tool call.
+    auto outcome = run.advance(calls);
+    const auto *next = std::get_if<Inference::Continue>(&outcome);
+    if (next && next->appendReply) {
+        if (calls.size() != 1 || callId.isEmpty() || unexpected)
+            return run.invalid("error.tool");
+        if (history.isEmpty())
+            history.append(userMessage());
+        for (const QJsonValue item : items)
+            if (item["type"] == "reasoning" || item["type"] == "function_call")
+                history.append(item);
+        history.append(QJsonObject{{"type", "function_call_output"}, {"call_id", callId},
+                                   {"output", run.plan().toolOutput}});
+    }
+    return outcome;
 }
 }

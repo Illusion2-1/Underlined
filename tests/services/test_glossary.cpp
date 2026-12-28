@@ -36,10 +36,10 @@ QByteArray response(const QString &name, QJsonObject args, bool stream = false)
 
 QByteArray discovery(const QString &context)
 {
-    const QJsonObject term{{"term", "Eos"}, {"context", context}};
+    const QJsonObject term{{"term", "Eos"}, {"kind", "name"}, {"context", context}};
     return response("glossary", {{"terms", QJsonArray{term, term,
-        QJsonObject{{"term", "invented"}, {"context", "not in the passage"}},
-        QJsonObject{{"term", "Port"}, {"context", "known"}}}}}, true);
+        QJsonObject{{"term", "invented"}, {"kind", "name"}, {"context", "not in the passage"}},
+        QJsonObject{{"term", "Port"}, {"kind", "name"}, {"context", "known"}}}}}, true);
 }
 }
 
@@ -405,6 +405,7 @@ private slots:
         Session session(capture, factory, &glossary);
         auto settings = config();
         settings.reasoningEfforts[settings.translator] = "low";
+        settings.translationPolicy.strategy = "innovator";
         glossary.configure(settings);
         QVERIFY(glossary.saveBook(0, "Game", "Fantasy", 2, {}, "high"));
         QVERIFY(glossary.saveTerm(0, "Eos", "曙光"));
@@ -418,16 +419,16 @@ private slots:
             QCOMPARE(QJsonDocument::fromJson(network.body)["reasoning"]["effort"].toString(), "low");
             network.reply->respond(response("write_translation", {{"translation", translation}}));
         };
-        translate("two mana crystals power Eos", {QJsonObject{{"term", "mana crystal"}, {"context", "powers Eos"}}},
-                  "两颗 mana crystals 为曙光供能");
+        translate("two mana crystals power Eos", {QJsonObject{{"term", "mana crystal"}, {"kind", "term"}, {"context", "powers Eos"}}},
+                  "两颗魔力水晶为曙光供能");
         const auto *term = glossary.snapshot().find("mana crystals");
         QVERIFY(term);
         const auto id = term->id;
         QVERIFY(glossary.saveTerm(0, "mana", "魔力"));
         translate("a mana crystal and three mana crystals",
-                  {QJsonObject{{"term", "mana crystal"}, {"context", "energy source"}},
-                   QJsonObject{{"term", "mana crystals"}, {"context", "duplicate"}}},
-                  "一颗 mana crystal 和三颗 mana crystals");
+                  {QJsonObject{{"term", "mana crystal"}, {"kind", "term"}, {"context", "energy source"}},
+                   QJsonObject{{"term", "mana crystals"}, {"kind", "term"}, {"context", "duplicate"}}},
+                  "一颗魔力水晶和三颗魔力水晶");
         QCOMPARE(glossary.contexts(id), (QStringList{"powers Eos", "energy source"}));
         QVERIFY(!glossary.snapshot().find("mana crystal"));
         QTRY_COMPARE(QJsonDocument::fromJson(network.body)["tools"][0]["name"].toString(), "write_glossary");
@@ -679,6 +680,113 @@ private slots:
         QVERIFY(!network.body.contains("Greek myths"));
     }
 
+    void reviewCommitsOnlyConfirmedTranslation()
+    {
+        FakeNetwork network;
+        auto factory = makeApiFactory(network);
+        SqliteGlossary repository;
+        GlossaryService glossary(factory, repository);
+        FakeCapture capture;
+        Session session(capture, factory, &glossary);
+        auto settings = config();
+        settings.translationPolicy.sequentialThinking = true;
+        settings.translationPolicy.loopConfirm = true;
+        glossary.configure(settings);
+        QVERIFY(glossary.saveBook(0, "Stars", {}, 3, {}));
+        Presentation last{};
+        connect(&session, &Session::present, this, [&](Presentation data) { last = data; });
+        QSignalSpy measured(&session, &Session::measured);
+        QSignalSpy translated(&session, &Session::translated);
+        const auto body = [&] { return QJsonDocument::fromJson(network.body); };
+        auto output = [&] {
+            return QJsonDocument::fromJson(body()["input"].toArray().last()["output"].toString().toUtf8());
+        };
+        int turn = 0;
+        auto send = [&](const QString &tool, QJsonObject args) {
+            auto doc = QJsonDocument::fromJson(response(tool, args)).object();
+            auto items = doc["output"].toArray();
+            auto call = items.last().toObject();
+            call["call_id"] = QStringLiteral("step-%1").arg(++turn);
+            items[1] = call;
+            doc["output"] = items;
+            network.reply->respond(QJsonDocument(doc).toJson());
+        };
+        const auto start = [&] {
+            session.begin(CaptureMode::Text, settings);
+            capture.select("Eos rises");
+            send("glossary", {{"terms", QJsonArray{
+                QJsonObject{{"term", "Eos"}, {"kind", "name"}, {"context", "star"}}}}});
+            QCOMPARE(body()["tools"][0]["name"].toString(), "sequential_thinking");
+            send("sequential_thinking", {{"thought", "Eos is a star"}, {"thoughtNumber", 1},
+                                         {"totalThoughts", 2}, {"nextThoughtNeeded", true}});
+            QCOMPARE(output()["thought"].toString(), "Eos is a star");
+            send("sequential_thinking", {{"thought", "Use 升起"}, {"thoughtNumber", 2},
+                                         {"totalThoughts", 2}, {"nextThoughtNeeded", false}});
+            QCOMPARE(body()["tools"].toArray().size(), 1);
+            QCOMPARE(body()["tools"][0]["name"].toString(), "write_translation");
+            send("write_translation", {{"translation", "Eos rises"}});
+            QCOMPARE(output()["validation"].toString(), "untranslated_source");
+            QCOMPARE(body()["tool_choice"].toString(), "required");
+            QVERIFY(!body()["parallel_tool_calls"].toBool() && !body()["store"].toBool());
+            QCOMPARE(body()["input"].toArray().size(), 13);
+            QVERIFY(!last.preview && translated.isEmpty() && glossary.snapshot().entries.isEmpty());
+        };
+        start();
+        const auto stale = output()["uuid"].toString();
+        session.dismiss();
+        QVERIFY(network.reply->aborted);
+        QVERIFY(measured.isEmpty());
+        turn = 0;
+        start();
+        const auto id = output()["uuid"].toString();
+        QVERIFY(!id.isEmpty() && id != stale);
+        send("view-uuid", {{"uuid", stale}});
+        QCOMPARE(output()["error"].toString(), "unknown_uuid");
+        send("view-uuid", {{"uuid", id}});
+        QCOMPARE(output()["translation"].toString(), "Eos rises");
+        send("confirm-uuid", {{"uuid", id}});
+        QVERIFY(output()["error"].isString());
+        send("edit-uuid", {{"uuid", id}, {"translation", "Eos 升起了。"}});
+        const auto branch = output()["uuid"].toString();
+        QCOMPARE(output()["validation"].toString(), "ok");
+        QVERIFY(translated.isEmpty() && glossary.snapshot().entries.isEmpty());
+        const auto history = body()["input"].toArray();
+        QCOMPARE(history.size(), 1 + turn * 3);
+        for (int i = 1; i <= turn; ++i) {
+            QCOMPARE(history[3*i-2]["type"].toString(), "reasoning");
+            QCOMPARE(history[3*i-1]["call_id"], history[3*i]["call_id"]);
+            QCOMPARE(history[3*i]["call_id"].toString(), QStringLiteral("step-%1").arg(i));
+        }
+        send("confirm-uuid", {{"uuid", branch}});
+        QCOMPARE(last.content, "Eos 升起了。");
+        QCOMPARE(translated.count(), 1);
+        QCOMPARE(measured.count(), 1);
+        const auto usage = measured.first().first().value<RequestUsage>();
+        QCOMPARE(usage.requests, turn);
+        QCOMPARE(usage.tokens, 10 * turn);
+        QCOMPARE(glossary.snapshot().entries.size(), 1);
+        QCOMPARE(glossary.snapshot().entries.first().contextCount, 1);
+        session.toggle();
+        QCOMPARE(body()["tools"][0]["name"].toString(), "write_dictionary");
+        QVERIFY(!network.body.contains("sequential_thinking"));
+    }
+
+    void readerCannotCreateTerms()
+    {
+        FakeFactory factory;
+        factory.features = ApiFactory::defaultInference;
+        SqliteGlossary repository;
+        GlossaryService glossary(factory, repository);
+        auto settings = config();
+        settings.translationPolicy.strategy = "reader";
+        glossary.configure(settings);
+        QVERIFY(glossary.saveBook(0, "Book", {}, 3, {}));
+        QVERIFY(glossary.saveTerm(0, "widget", {}));
+        glossary.record("Eos has widgets", {{"widgets", "devices"}, {"Eos", "new name"}});
+        QCOMPARE(glossary.snapshot().entries.size(), 1);
+        QCOMPARE(glossary.snapshot().entries.first().contextCount, 1);
+    }
+
     void discoveryIsAtomic()
     {
         FakeNetwork network;
@@ -692,7 +800,7 @@ private slots:
         QVERIFY(glossary.saveBook(0, "Voyage", {}, 2, {}));
         QSignalSpy measured(&session, &Session::measured);
         const auto valid = response("glossary", {{"terms", QJsonArray{
-            QJsonObject{{"term", "Eos"}, {"context", "a goddess"}}}}});
+            QJsonObject{{"term", "Eos"}, {"kind", "name"}, {"context", "a goddess"}}}}});
         auto call = QJsonDocument::fromJson(valid)["output"][1].toObject();
         auto missingId = call;
         missingId.remove("call_id");
@@ -734,6 +842,7 @@ private slots:
         const auto settings = config();
         glossary.configure(settings);
         QVERIFY(glossary.saveBook(0, "Voyage", {}, 2, {}));
+        QVERIFY(glossary.saveTerm(0, "left", "离开"));
         Presentation last{};
         connect(&session, &Session::present, this, [&](Presentation p) { last = p; });
         session.begin(CaptureMode::Text, settings);
@@ -773,8 +882,8 @@ private slots:
         QVERIFY(!glossary.snapshot().find("Eos"));
         session.retry();
         network.reply->respond(discovery("a goddess"));
-        network.reply->respond(response("write_translation", {{"translation", "Eos 走了。"}}));
-        QCOMPARE(last.content, "Eos 走了。");
+        network.reply->respond(response("write_translation", {{"translation", "Eos 离开了。"}}));
+        QCOMPARE(last.content, "Eos 离开了。");
     }
 
     void humanWinsAndFailuresCanRetry()

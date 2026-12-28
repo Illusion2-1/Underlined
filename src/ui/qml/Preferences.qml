@@ -61,6 +61,10 @@ ColumnLayout {
     component Caption: Text {
         color: "#475571"; font.pixelSize: 13; font.weight: Font.Medium
     }
+    component Hint: Text {
+        Layout.fillWidth: true; wrapMode: Text.Wrap
+        color: "#68738a"; font.pixelSize: 12; lineHeight: 1.15
+    }
     component Field: TextField {
         Layout.fillWidth: true
         Layout.preferredWidth: 1
@@ -332,6 +336,7 @@ ColumnLayout {
             implicitHeight: page.mobile ? services.implicitHeight + 40 : 0
             Flickable {
                 id: scroll
+                objectName: "serviceSettings"
                 interactive: !page.mobile
                 anchors { fill: parent; margins: 20 }
                 contentHeight: services.implicitHeight
@@ -491,6 +496,55 @@ ColumnLayout {
                         wrapMode: Text.Wrap; color: "#68738a"; font.pixelSize: 12; lineHeight: 1.2
                         text: page.mobile ? qsTrId("mobile.urlHint") : qsTrId("settings.urlHint")
                     }
+                    ColumnLayout {
+                        visible: !!page.translator?.inference
+                        Layout.fillWidth: true
+                        spacing: 7
+                        Divider {}
+                        Caption { text: qsTrId("settings.glossaryStrategy") }
+                        Choice {
+                            id: strategy
+                            objectName: "glossaryStrategy"
+                            heading: qsTrId("settings.glossaryStrategy")
+                            selectedId: page.config.glossaryStrategy
+                            model: [{id: "reader", label: qsTrId("strategy.reader")},
+                                    {id: "translator", label: qsTrId("strategy.translator")},
+                                    {id: "innovator", label: qsTrId("strategy.innovator")}]
+                        }
+                        Hint {
+                            text: strategy.currentValue === "reader" ? qsTrId("strategy.readerHint")
+                                  : strategy.currentValue === "innovator" ? qsTrId("strategy.innovatorHint")
+                                  : qsTrId("strategy.translatorHint")
+                        }
+                        Caption { text: qsTrId("settings.sourceTolerance"); Layout.topMargin: 6 }
+                        Choice {
+                            id: tolerance
+                            objectName: "sourceTolerance"
+                            heading: qsTrId("settings.sourceTolerance")
+                            selectedId: page.config.sourceTolerance
+                            model: [{id: "strict", label: qsTrId("tolerance.strict")},
+                                    {id: "names", label: qsTrId("tolerance.names")},
+                                    {id: "unchecked", label: qsTrId("tolerance.unchecked")}]
+                        }
+                        Hint {
+                            text: tolerance.currentValue === "strict" ? qsTrId("tolerance.strictHint")
+                                  : tolerance.currentValue === "unchecked" ? qsTrId("tolerance.uncheckedHint")
+                                  : qsTrId("tolerance.namesHint")
+                        }
+                        Option {
+                            id: thinking
+                            objectName: "sequentialThinking"
+                            text: qsTrId("settings.sequentialThinking")
+                            checked: page.config.sequentialThinking
+                        }
+                        Option {
+                            id: review
+                            objectName: "loopConfirm"
+                            text: qsTrId("settings.loopConfirm")
+                            checked: page.config.loopConfirm
+                        }
+                        Hint { text: qsTrId("settings.reviewHint") }
+                    }
                     Divider { visible: page.lexicon?.id === "free-dictionary" }
                     Text {
                         visible: page.lexicon?.id === "free-dictionary"
@@ -547,6 +601,8 @@ ColumnLayout {
                     dictionaryId: page.offline ? page.config.dictionaryId : dictionary.currentValue, ocr: ocr.currentValue,
                     uiLanguage: uiLanguage.currentValue, baseUrls: {},
                     closeOnClickOutside: closeOnClickOutside.checked,
+                    glossaryStrategy: strategy.currentValue, sourceTolerance: tolerance.currentValue,
+                    sequentialThinking: thinking.checked, loopConfirm: review.checked,
                     model: page.inference ? page.modelName.trim() : page.config.model,
                     keys: {}, removeKeys: [], remember: remember.visible && remember.checked
                 }
