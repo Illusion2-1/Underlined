@@ -15,11 +15,7 @@ Item {
     readonly property bool dictionary: !!answer?.dictionary
     readonly property bool complete: !!answer && !answer.error && !answer.preview
                                      && controller.status === qsTrId("status.done")
-    onAnswerChanged: {
-        copied.stop()
-        if (!answer?.preview)
-            scroll.contentY = 0
-    }
+    onAnswerChanged: copied.stop()
 
     Rectangle {
         id: card
@@ -85,7 +81,7 @@ Item {
                     ink: copied.running ? "#117665" : "#43516c"
                     text: copied.running ? qsTrId("mobile.copied") : qsTrId("result.copy")
                     onClicked: {
-                        result.controller.copy(words.visible ? words.plainText() : body.text)
+                        result.controller.copy(output.plainText())
                         copied.restart()
                     }
                     Timer { id: copied; interval: 1600 }
@@ -97,30 +93,13 @@ Item {
                 implicitHeight: 3; indeterminate: visible
                 palette.highlight: "#5149dd"; palette.dark: "#5149dd"
             }
-            Flickable {
-                id: scroll
+            ResultBody {
+                id: output
+                answer: result.answer
+                mobile: true
+                fallback: result.controller.status
                 Layout.fillWidth: true; Layout.fillHeight: true
                 Layout.leftMargin: 6; Layout.rightMargin: 6; Layout.bottomMargin: 8
-                implicitHeight: contentHeight + 4
-                contentHeight: words.visible ? words.height : body.height
-                clip: true
-                boundsBehavior: Flickable.StopAtBounds
-                ScrollBar.vertical: ScrollBar {}
-                Text {
-                    id: body
-                    visible: !words.visible
-                    width: scroll.width
-                    text: result.answer?.content || result.controller.status
-                    textFormat: Text.PlainText; wrapMode: Text.Wrap
-                    font.pixelSize: result.answer?.error ? 16 : 21; lineHeight: 1.28
-                    color: result.answer?.error ? "#ae412f" : "#19233f"
-                }
-                DictionaryView {
-                    id: words
-                    width: scroll.width
-                    entries: result.answer?.entries || []
-                    visible: entries.length > 0
-                }
             }
         }
     }

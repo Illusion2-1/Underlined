@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/ports/requestfactory.h"
+#include "networktrace.h"
 #include <QJsonDocument>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
@@ -35,4 +36,5 @@ private:
     Parser parse;
     QString notFound;
     QNetworkReply *pending = nullptr;
+    NetworkTrace trace;
 };

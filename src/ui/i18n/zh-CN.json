@@ -248,6 +248,8 @@
     "effort.high": "高 · high",
     "effort.xhigh": "极高 · xhigh",
     "effort.max": "最高 · max",
+    "result.thinking": "思考中…",
+    "result.tool": "工具调用",
     "result.preview": "翻译预览",
     "settings.model": "推理模型",
     "settings.modelId": "模型 ID",

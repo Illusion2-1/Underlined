@@ -17,7 +17,10 @@ struct InferencePlan {
 };
 
 // Corrections retry the same input. Interactive tools instead append one call and reply.
-struct Continue { bool appendReply = false; };
+struct Continue {
+    bool appendReply = false;
+    const char *reason = nullptr; // Static code for a validation or correction, never tool output.
+};
 struct Failure {
     const char *messageId;
     const char *reason;
@@ -41,7 +44,7 @@ private:
     void prepareTranslation();
     Outcome think(const ThinkingStep &step);
     Outcome review(const ToolValue &value);
-    Continue reply(const QJsonObject &result);
+    Continue reply(const QJsonObject &result, const char *reason = nullptr);
     bool foreignScript(const QString &text) const;
     enum class Issue { None, Source, Missing };
     Issue check(const QString &translation) const;

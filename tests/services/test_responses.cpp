@@ -243,7 +243,8 @@ private slots:
         QCOMPARE(body["input"].toString(), "stone");
         QCOMPARE(body["store"], QJsonValue(false));
         QVERIFY(body["stream"].toBool());
-        QVERIFY(!body.contains("reasoning"));
+        QCOMPARE(body["reasoning"]["summary"].toString(), "auto");
+        QVERIFY(body["reasoning"]["effort"].isUndefined());
         QCOMPARE(body["tool_choice"].toString(), "required");
         QVERIFY(body["parallel_tool_calls"].toBool());
         const auto tools = body["tools"].toArray();
@@ -408,14 +409,25 @@ private slots:
         QCOMPARE(network.request.rawHeader("Accept"), "text/event-stream");
         const auto body = QJsonDocument::fromJson(network.body);
         QCOMPARE(body["reasoning"]["effort"].toString(), "high");
+        QCOMPARE(body["reasoning"]["summary"].toString(), "auto");
         QVERIFY(body["stream"].toBool() && !body["store"].toBool());
         auto *reply = network.reply;
         reply->header("x-ratelimit-limit-requests", "10");
         reply->header("x-ratelimit-remaining-requests", "7");
         const auto push = [reply](const QJsonObject &event) { reply->chunk(frame(event)); };
-        push({{"type", "response.reasoning_summary_text.delta"}, {"delta", "Context"}});
-        QVERIFY(last.preview);
-        QCOMPARE(last.content, "Context");
+        push({{"type", "response.output_item.added"}, {"item", QJsonObject{{"type", "reasoning"}}}});
+        QVERIFY(!last.preview && last.content.isEmpty());
+        QCOMPARE(last.progress, QStringList{"result.thinking"});
+        push({{"type", "response.reasoning_text.delta"}, {"delta", "private"}});
+        QCOMPARE(last.progress, QStringList{"result.thinking"});
+        push({{"type", "response.reasoning_summary_text.delta"}, {"delta", "\n **Refin"}});
+        push({{"type", "response.reasoning_summary_text.delta"}, {"delta", "ing context** Inline body\n\nBody"}});
+        push({{"type", "response.reasoning_summary_part.done"}});
+        QCOMPARE(last.progress, QStringList{"result.thinking Refining context"});
+        push({{"type", "response.reasoning_summary_text.delta"}, {"summary_index", 1}, {"delta", "Context"}});
+        QCOMPARE(last.progress, QStringList{"result.thinking Context"});
+        push({{"type", "response.reasoning_summary_text.done"}, {"summary_index", 1}, {"text", "## Context\nBody"}});
+        QCOMPARE(last.progress, QStringList{"result.thinking Context"});
         push({{"type", "response.output_text.delta"}, {"delta", "Draft"}});
         QCOMPARE(last.content, "Draft");
         const auto announce = [&](int index, const QString &name) {
@@ -425,6 +437,10 @@ private slots:
         };
         announce(1, "write_dictionary");
         announce(2, "write_translation");
+        const auto progress = last.progress;
+        QCOMPARE(progress.size(), 3);
+        QVERIFY(progress[1].endsWith("write_dictionary"));
+        QVERIFY(progress[2].endsWith("write_translation"));
         const auto delta = [](int index, const QString &fragment) {
             return QJsonObject{{"type", "response.function_call_arguments.delta"},
                                {"output_index", index}, {"item_id", QString::number(index)}, {"delta", fragment}};
@@ -441,15 +457,20 @@ private slots:
         QCOMPARE(last.content, "初稿\n\"A\"");
         session.toggle();
         QVERIFY(!last.preview && last.view == View::Dictionary);
+        QVERIFY(last.progress.isEmpty());
         push(delta(2, "E00"));
         QVERIFY(!last.preview && last.view == View::Dictionary);
         session.toggle();
         QCOMPARE(last.content, "初稿\n\"A\"😀");
+        QCOMPARE(last.progress, progress);
         QVERIFY(last.preview);
         push(delta(1, "\"}"));
         QCOMPARE(last.content, "初稿\n\"A\"😀");
         push({{"type", "response.function_call_arguments.done"}, {"output_index", 2},
               {"arguments", R"({"translation":"临时译文"})"}});
+        QCOMPARE(last.content, "临时译文");
+        push({{"type", "response.output_item.done"}, {"output_index", 2},
+              {"item", QJsonObject{{"type", "function_call"}, {"name", "write_translation"}, {"id", "2"}}}});
         QCOMPARE(last.content, "临时译文");
         QVERIFY(last.preview && measured.isEmpty() && translated.isEmpty());
 
@@ -457,6 +478,7 @@ private slots:
         final["usage"] = QJsonObject{{"total_tokens", 150}};
         reply->chunk(frame({{"type", "response.completed"}, {"response", final}}));
         QVERIFY(!last.preview && !last.error);
+        QVERIFY(last.progress.isEmpty());
         QCOMPARE(last.content, "石头");
         QCOMPARE(measured.size(), 1);
         QCOMPARE(translated.size(), 1);
@@ -468,6 +490,81 @@ private slots:
         session.toggle();
         QCOMPARE(last.content, "石头");
         QCOMPARE(network.reply, reply);
+    }
+
+    void progressWithoutDraft()
+    {
+        FakeNetwork network;
+        auto factory = makeApiFactory(network);
+        FakeCapture capture;
+        Session session(capture, factory);
+        auto config = settings();
+        config.translationPolicy.sourceTolerance = "strict";
+        Presentation last{};
+        connect(&session, &Session::present, this, [&](Presentation data) { last = data; });
+        session.begin(CaptureMode::Text, config);
+        capture.select("stone");
+        const auto push = [&](QJsonObject event) { network.reply->chunk(frame(event)); };
+        const auto summary = QJsonObject{{"type", "summary_text"}, {"text", "**Checking**\n\nDetails"}};
+        push({{"type", "response.output_item.done"}, {"item", QJsonObject{{"type", "reasoning"},
+              {"summary", QJsonArray{summary}}, {"encrypted_content", "private"}}}});
+        QCOMPARE(last.progress, QStringList{"result.thinking Checking"});
+        push({{"type", "response.reasoning_summary_part.done"}, {"part", QJsonObject{{"text", "Adapting"}}}});
+        QCOMPARE(last.progress, QStringList{"result.thinking Adapting"});
+        push({{"type", "response.output_item.added"}, {"item", call("private", {})}});
+        QCOMPARE(last.progress.size(), 1);
+        push({{"type", "response.output_item.added"}, {"output_index", 1}, {"item", translation()}});
+        push({{"type", "response.output_text.delta"}, {"delta", "not a translation"}});
+        push({{"type", "response.function_call_arguments.done"}, {"output_index", 1},
+              {"arguments", R"({"translation":"private"})"}});
+        push({{"type", "response.output_item.done"}, {"output_index", 1}, {"item", translation()}});
+        QVERIFY(!last.preview && last.content.isEmpty());
+        QCOMPARE(last.progress.size(), 2);
+        QVERIFY(last.progress.last().endsWith("write_translation"));
+        network.reply->respond({});
+        QVERIFY(last.error && last.progress.isEmpty());
+        session.retry();
+        QVERIFY(last.progress.isEmpty());
+        push({{"type", "response.output_item.added"}, {"item", translation()}});
+        QVERIFY(last.progress.last().endsWith("write_translation"));
+        push({{"type", "response.completed"}, {"response", response({translation()}).object()}});
+        QCOMPARE(last.content, "石头");
+        QVERIFY(last.progress.isEmpty());
+    }
+
+    void unsupportedSummary()
+    {
+        FakeNetwork network;
+        auto factory = makeApiFactory(network);
+        FakeCapture capture;
+        Session session(capture, factory);
+        auto config = settings();
+        config.reasoningEfforts[config.translator] = "high";
+        QSignalSpy measured(&session, &Session::measured);
+        const auto start = [&] {
+            session.begin(CaptureMode::Text, config);
+            capture.select("stone");
+        };
+        start();
+        auto *first = network.reply;
+        const auto problem = R"({"error":{"code":"unsupported_parameter","param":"reasoning.summary"}})";
+        first->respond(problem, 400);
+        QVERIFY(first != network.reply && measured.isEmpty());
+        const auto retry = QJsonDocument::fromJson(network.body);
+        QCOMPARE(retry["reasoning"]["effort"].toString(), "high");
+        QVERIFY(retry["reasoning"]["summary"].isUndefined());
+        network.reply->respond(response({translation()}).toJson());
+        QCOMPARE(measured.size(), 1);
+        QCOMPARE(measured[0][0].value<RequestUsage>().requests, 2);
+        QVERIFY(!measured[0][0].value<RequestUsage>().failed);
+        start();
+        network.reply->respond(problem, 422);
+        network.reply->respond(frame({{"type", "error"}, {"param", "reasoning.summary"}}));
+        QCOMPARE(measured.size(), 2);
+        QVERIFY(measured[1][0].value<RequestUsage>().failed);
+        config.reasoningEfforts[config.translator] = "none";
+        start();
+        QVERIFY(QJsonDocument::fromJson(network.body)["reasoning"]["summary"].isUndefined());
     }
 
     void discardDrafts()

@@ -576,25 +576,47 @@ private slots:
         const auto send = [&](QJsonObject event) {
             network.reply->chunk("data: " + QJsonDocument(event).toJson(QJsonDocument::Compact) + "\n\n");
         };
-        send({{"type", "response.output_text.delta"}, {"delta", "湖畔的清晨"}});
+        auto *progress = findItem(popup->contentItem(), "resultProgress");
+        QVERIFY(progress);
+        send({{"type", "response.reasoning_summary_text.delta"}, {"delta", "**Refining the wording**\n\nDetails"}});
+        send({{"type", "response.output_item.added"}, {"output_index", 1},
+              {"item", QJsonObject{{"type", "function_call"}, {"name", "write_translation"}}}});
         QVERIFY(QTest::qWaitForWindowExposed(popup));
+        QTRY_VERIFY(progress->height() > 0);
+        QVERIFY(!copy->isVisible() && body->property("text").toString().isEmpty());
+        if (qEnvironmentVariableIsSet("UNDERLINED_PREVIEW"))
+            popup->grabWindow().save("popup-progress.png");
+        const auto write = [&](const QString &text) {
+            send({{"type", "response.function_call_arguments.delta"}, {"output_index", 1}, {"delta", text}});
+        };
+        write("{\"translation\":\"湖畔的清晨");
         QVERIFY(popup->property("preview").toBool() && !copy->isVisible());
         QCOMPARE(body->property("text").toString(), "湖畔的清晨");
-        if (qEnvironmentVariableIsSet("UNDERLINED_PREVIEW"))
+        if (qEnvironmentVariableIsSet("UNDERLINED_PREVIEW")) {
+            QTest::qWait(80);
             popup->grabWindow().save("popup-preview.png");
-        send({{"type", "response.output_text.delta"}, {"delta", QString("长句\n").repeated(40)}});
+        }
+        write(QString("长句\\n").repeated(40));
         QTRY_VERIFY(popup->height() >= 400);
         auto *scroll = findItem(popup->contentItem(), "resultScroll");
         QVERIFY(scroll);
-        QTRY_VERIFY(scroll->property("atYEnd").toBool());
+        QTRY_VERIFY(!scroll->property("atYEnd").toBool());
+        QCOMPARE(scroll->property("contentY").toInt(), 0);
+        const auto end = scroll->property("contentHeight").toReal() - scroll->height();
+        scroll->setProperty("contentY", end);
+        QVERIFY(scroll->property("atYEnd").toBool());
+        const auto position = scroll->property("contentY").toReal();
+        write("倒数第二句\\n");
+        QCOMPARE(scroll->property("contentY").toReal(), position);
         scroll->setProperty("contentY", 10);
-        send({{"type", "response.output_text.delta"}, {"delta", "尾句"}});
+        write("尾句");
         QCOMPARE(scroll->property("contentY").toInt(), 10);
         const QJsonObject call{{"type", "function_call"}, {"name", "write_translation"},
                                {"arguments", R"({"translation":"湖畔的清晨，静谧安宁。"})"}};
         const QJsonObject response{{"status", "completed"}, {"output", QJsonArray{call}}};
         send({{"type", "response.completed"}, {"response", response}});
         QVERIFY(!popup->property("preview").toBool() && copy->isVisible());
+        QTRY_COMPARE(progress->height(), 0);
         QCOMPARE(body->property("text").toString(), "湖畔的清晨，静谧安宁。");
         QCOMPARE(controller.count(), 1);
         QTRY_VERIFY(popup->height() < 200);
@@ -842,12 +864,15 @@ private slots:
         QVERIFY(!retry->isVisible());
         network.reply->fail(QNetworkReply::HostNotFoundError);
         QTRY_VERIFY(retry->isVisible() && retry->width() > 0);
+        // The action row gains a button between the pending and failed states.
+        retry->parentItem()->ensurePolished();
         if (qEnvironmentVariableIsSet("UNDERLINED_PREVIEW"))
             popup->grabWindow().save("popup-retry.png");
         QTest::mouseClick(popup, Qt::LeftButton, {}, retry->mapToScene({14, 14}).toPoint());
         QVERIFY(!retry->isVisible() && !network.reply->isFinished());
         network.reply->respond({}, 503);
         QTRY_VERIFY(retry->isVisible());
+        retry->parentItem()->ensurePolished();
         QTest::mouseClick(popup, Qt::LeftButton, {}, retry->mapToScene({14, 14}).toPoint());
         QVERIFY(!retry->isVisible() && !network.reply->isFinished());
         network.reply->respond(R"({"translations":[{"text":"石头\n石块\n岩石"}]})");
@@ -1054,7 +1079,30 @@ private slots:
         QVERIFY(source);
         emit input.received("train", 0, {}, true);
         QCOMPARE(input.selected, "train");
+        const QStringList lines{"思考中… Refining the wording", "工具调用 #1 · write_translation"};
+        emit controller.result({}, false, false, true, {}, false, false, lines);
+        auto *body = findItem(root->contentItem(), "resultText");
+        auto *progress = findItem(root->contentItem(), "resultProgress");
+        auto *resultScroll = findItem(root->contentItem(), "resultScroll");
+        QVERIFY(body && progress && resultScroll);
+        QTRY_VERIFY(progress->height() > 0 && progress->isVisible());
+        QVERIFY(body->property("text").toString().isEmpty());
+        if (qEnvironmentVariableIsSet("UNDERLINED_PREVIEW")) {
+            QTest::qWait(80);
+            root->grabWindow().save("mobile-progress.png");
+        }
+        const auto longDraft = QString("火车\n").repeated(40);
+        emit controller.result(longDraft, false, false, true, {}, false, true, lines);
+        QTRY_VERIFY(resultScroll->height() > 100 && !resultScroll->property("atYEnd").toBool());
+        QCOMPARE(resultScroll->property("contentY").toInt(), 0);
+        resultScroll->setProperty("contentY", 50);
+        emit controller.result(longDraft + "末尾", false, false, true, {}, false, true, lines);
+        QCOMPARE(resultScroll->property("contentY").toInt(), 50);
+        emit controller.result(longDraft + "末尾", false, false, true, {}, false, false);
+        QTRY_COMPARE(progress->height(), 0);
+        QCOMPARE(resultScroll->property("contentY").toInt(), 50);
         emit controller.result("火车", false, false, true, {}, false, false);
+        QCOMPARE(resultScroll->property("contentY").toInt(), 0);
         QVERIFY(root->property("showing").toBool());
         QVERIFY(QMetaObject::invokeMethod(root, "openSettings", Q_ARG(QString, QString()), Q_ARG(QString, QString())));
         auto *provider = findItem(root->contentItem(), "provider");

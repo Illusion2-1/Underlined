@@ -15,13 +15,17 @@ public:
     Codec(const InferenceInput &input, Route route);
     QJsonObject requestBody() const;
     Inference::Outcome complete(const QJsonDocument &response);
-    Inference::PreviewMode previewMode() const { return run.plan().preview; }
+    const Inference::InferencePlan &plan() const { return run.plan(); }
+    bool requestsSummary() const { return summary; }
+    bool requestsEffort() const { return !effort.isEmpty(); }
+    void disableSummary() { summary = false; }
 
 private:
     Inference::InferenceRun run;
     Route route;
     QString model;
     QString effort;
+    bool summary;
     QJsonArray history;
     QJsonObject userMessage() const;
 };

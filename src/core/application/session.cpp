@@ -14,6 +14,7 @@ void logResult(QJsonObject fields, const RequestUsage &usage, qint64 elapsed, bo
     fields["sent_bytes"] = usage.sent;
     fields["received_bytes"] = usage.received;
     if (usage.httpStatus >= 0) {
+        fields["requests"] = usage.requests;
         fields["http_status"] = usage.httpStatus;
         fields["network_error"] = usage.networkError;
     }
@@ -107,10 +108,11 @@ void Session::begin(CaptureMode mode, const Settings &settings)
 void Session::invalidate(const char *reason)
 {
     draft.clear();
+    progress.clear();
     const auto id = generation++;
     if (active) {
         Log::write(Log::Info, "lookup.cancelled", {{"session", sessionId}, {"request", qint64(id)},
-                   {"reason", reason}, {"elapsed_ms", phaseTimer.elapsed()}});
+                   {"trace", active->traceId}, {"reason", reason}, {"elapsed_ms", phaseTimer.elapsed()}});
         active.reset();
     }
 }
@@ -183,22 +185,17 @@ void Session::lookup()
     active = std::move(*request);
     const auto service = translating ? query.settings.translator : query.settings.dictionary;
     context["service"] = service;
+    context["trace"] = active->traceId;
     Log::write(Log::Info, "lookup.started", context);
     phaseTimer.start();
     if (translating && capabilities.testFlag(Capability::Streaming)) {
-        connect(active.get(), &Requester::previewCleared, this, [this, id] {
-            if (id != generation || phase != Phase::Waiting || !active || draft.isEmpty())
-                return;
-            draft.clear();
-            if (query.view == View::Translation)
-                waiting();
-        });
-        connect(active.get(), &Requester::preview, this, [this, id](const QString &text) {
-            if (id != generation || phase != Phase::Waiting || !active || text.isEmpty() || text == draft)
+        connect(active.get(), &Requester::preview, this, [this, id](const QString &text, const QStringList &lines) {
+            if (id != generation || phase != Phase::Waiting || !active || (text == draft && lines == progress))
                 return;
             draft = text;
+            progress = lines;
             if (query.view == View::Translation)
-                emit present({anchor, query.view, draft, false, switchable(), {}, false, true});
+                presentWaiting();
         });
     }
     connect(active.get(), &Requester::finished, this,
@@ -216,6 +213,7 @@ void Session::lookup()
         usage.dictionary = result && !result->entries.isEmpty();
         logResult(context, usage, phaseTimer.elapsed(), retryable);
         draft.clear();
+        progress.clear();
         active.release()->deleteLater();
         emit measured(usage);
         if (id == generation)
@@ -228,10 +226,16 @@ void Session::lookup()
 
 void Session::waiting()
 {
-    const QString message = query.view == View::Translation ? qtTrId("status.translating") : qtTrId("status.dictionary");
-    emit status(message);
-    const bool preview = query.view == View::Translation && !draft.isEmpty();
-    emit present({anchor, query.view, preview ? draft : message, false, switchable(), {}, false, preview});
+    emit status(query.view == View::Translation ? qtTrId("status.translating") : qtTrId("status.dictionary"));
+    presentWaiting();
+}
+
+void Session::presentWaiting()
+{
+    if (query.view == View::Dictionary)
+        return emit present({anchor, query.view, qtTrId("status.dictionary"), false, switchable(), {}});
+    const auto content = draft.isEmpty() && progress.isEmpty() ? qtTrId("status.translating") : draft;
+    emit present({anchor, query.view, content, false, switchable(), {}, false, !draft.isEmpty(), progress});
 }
 
 void Session::accept(LookupResult result, bool retryable)

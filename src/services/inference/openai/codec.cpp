@@ -8,7 +8,9 @@ bool validNamespace(Route route, const QJsonValue &item)
 }
 
 Codec::Codec(const InferenceInput &input, Route route)
-    : run(input), route(route), model(input.model.trimmed()), effort(input.reasoningEffort)
+    : run(input), route(route), model(input.model.trimmed()),
+      effort(Settings::effortLevels.contains(input.reasoningEffort) ? input.reasoningEffort : QString{}),
+      summary((input.task == InferenceTask::Translation || input.task == InferenceTask::Both) && effort != "none")
 {
 }
 
@@ -37,8 +39,13 @@ QJsonObject Codec::requestBody() const
     QJsonObject body{{"model", model}, {"input", content}, {"instructions", plan.instructions},
                      {"tools", tools}, {"tool_choice", choice}, {"parallel_tool_calls", parallel},
                      {"store", false}, {"stream", true}};
-    if (Settings::effortLevels.contains(effort))
-        body["reasoning"] = QJsonObject{{"effort", effort}};
+    QJsonObject reasoning;
+    if (requestsEffort())
+        reasoning["effort"] = effort;
+    if (summary)
+        reasoning["summary"] = "auto";
+    if (!reasoning.isEmpty())
+        body["reasoning"] = reasoning;
     return body;
 }
 

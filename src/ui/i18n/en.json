@@ -248,6 +248,8 @@
     "effort.high": "High",
     "effort.xhigh": "Extra high",
     "effort.max": "Maximum",
+    "result.thinking": "Thinking…",
+    "result.tool": "Tool",
     "result.preview": "Translation preview",
     "settings.model": "Inference model",
     "settings.modelId": "Model ID",

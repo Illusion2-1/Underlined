@@ -4,6 +4,7 @@ set(views
     qml/OfflinePanel.qml
     qml/SystemSettings.qml
     qml/DictionaryView.qml
+    qml/ResultBody.qml
 )
 set(mobile_views
     qml/Mobile.qml qml/MobileButton.qml qml/MobileIcon.qml qml/MobileSheet.qml

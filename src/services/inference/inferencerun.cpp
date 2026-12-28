@@ -229,10 +229,10 @@ void InferenceRun::prepareTranslation()
     current.instructions += wordingRules(!matches.isEmpty());
 }
 
-Continue InferenceRun::reply(const QJsonObject &result)
+Continue InferenceRun::reply(const QJsonObject &result, const char *reason)
 {
     current.toolOutput = QString::fromUtf8(QJsonDocument(result).toJson(QJsonDocument::Compact));
-    return {true};
+    return {true, reason};
 }
 
 Outcome InferenceRun::think(const ThinkingStep &step)
@@ -337,7 +337,7 @@ Outcome InferenceRun::review(const ToolValue &value)
     if (action && existing == drafts.cend()) {
         result.insert("error", "unknown_uuid");
         result.insert("available", QJsonArray::fromStringList(drafts.keys()));
-        return reply(result);
+        return reply(result, "unknown_uuid");
     }
     if (write || (action && action->type == DraftAction::Edit)) {
         const auto &text = write ? write->text : action->text;
@@ -351,11 +351,12 @@ Outcome InferenceRun::review(const ToolValue &value)
         result.insert("parent_uuid", draft.parent);
     if (action && action->type == DraftAction::View)
         result.insert("translation", draft.text);
-    result.insert("validation", draft.issue == Issue::Missing ? "missing_required_renderings"
-                                : draft.issue == Issue::Source ? "untranslated_source" : "ok");
+    const auto *issue = draft.issue == Issue::Missing ? "missing_required_renderings"
+                      : draft.issue == Issue::Source ? "untranslated_source" : nullptr;
+    result.insert("validation", issue ? issue : "ok");
     if (action && action->type == DraftAction::Confirm)
         result.insert("error", "rejected: revise this draft or choose another valid one");
-    return reply(result);
+    return reply(result, issue);
 }
 
 Failure InferenceRun::invalid(const char *messageId) const
@@ -404,7 +405,7 @@ Outcome InferenceRun::advance(const QList<ToolCall> &calls)
                   "foreign words, including names and abbreviations. Only allowed_verbatim may be exempt."
                 : " Your last attempt missed required occurrences. Recheck required_counts and restore each "
                   "missing repetition in place, including singular and plural mentions. Never append a glossary.";
-            return Continue{};
+            return Continue{false, issue == Issue::Source ? "untranslated_source" : "missing_glossary_terms"};
         }
         output.observations = std::move(observations);
     }

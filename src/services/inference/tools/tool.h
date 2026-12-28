@@ -49,6 +49,7 @@ struct ToolCall {
 // Each tool may be called once. A combined request can return either or both results.
 struct ToolSet {
     QList<const ToolSpec *> specs;
+    const ToolSpec *find(const QString &name) const;
     bool parallel() const { return specs.contains(&writeTranslation()) && specs.contains(&writeDictionary()); }
     bool requiresReply() const
     {

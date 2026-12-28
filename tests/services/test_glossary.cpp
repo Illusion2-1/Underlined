@@ -709,22 +709,35 @@ private slots:
             call["call_id"] = QStringLiteral("step-%1").arg(++turn);
             items[1] = call;
             doc["output"] = items;
-            network.reply->respond(QJsonDocument(doc).toJson());
+            if (tool == "glossary")
+                return network.reply->respond(QJsonDocument(doc).toJson());
+            const QJsonObject event{{"type", "response.completed"}, {"response", doc}};
+            network.reply->respond("data: " + QJsonDocument(event).toJson(QJsonDocument::Compact) + "\n\n");
         };
         const auto start = [&] {
             session.begin(CaptureMode::Text, settings);
             capture.select("Eos rises");
             send("glossary", {{"terms", QJsonArray{
                 QJsonObject{{"term", "Eos"}, {"kind", "name"}, {"context", "star"}}}}});
+            QVERIFY(last.progress.last().endsWith("glossary"));
+            QVERIFY(last.content.isEmpty());
             QCOMPARE(body()["tools"][0]["name"].toString(), "sequential_thinking");
+            network.reply->chunk("data: {\"type\":\"response.reasoning_summary_text.delta\",\"delta\":\"**Checking names**\"}\n\n");
+            QCOMPARE(last.progress, QStringList{"result.thinking Checking names"});
             send("sequential_thinking", {{"thought", "Eos is a star"}, {"thoughtNumber", 1},
                                          {"totalThoughts", 2}, {"nextThoughtNeeded", true}});
             QCOMPARE(output()["thought"].toString(), "Eos is a star");
+            QVERIFY(last.progress.last().endsWith("sequential_thinking"));
+            QVERIFY(!last.progress.join(" ").contains("Eos"));
+            const auto firstStep = last.progress.last();
             send("sequential_thinking", {{"thought", "Use 升起"}, {"thoughtNumber", 2},
                                          {"totalThoughts", 2}, {"nextThoughtNeeded", false}});
+            QVERIFY(last.progress.last().endsWith("sequential_thinking") && last.progress.last() != firstStep);
             QCOMPARE(body()["tools"].toArray().size(), 1);
             QCOMPARE(body()["tools"][0]["name"].toString(), "write_translation");
             send("write_translation", {{"translation", "Eos rises"}});
+            QVERIFY(last.progress.last().endsWith("write_translation"));
+            QVERIFY(last.content.isEmpty() && !last.progress.join(" ").contains("Eos"));
             QCOMPARE(output()["validation"].toString(), "untranslated_source");
             QCOMPARE(body()["tool_choice"].toString(), "required");
             QVERIFY(!body()["parallel_tool_calls"].toBool() && !body()["store"].toBool());
@@ -746,7 +759,9 @@ private slots:
         QCOMPARE(output()["translation"].toString(), "Eos rises");
         send("confirm-uuid", {{"uuid", id}});
         QVERIFY(output()["error"].isString());
+        QVERIFY(last.progress.last().endsWith("confirm-uuid") && last.content.isEmpty());
         send("edit-uuid", {{"uuid", id}, {"translation", "Eos 升起了。"}});
+        QVERIFY(last.progress.last().endsWith("edit-uuid") && last.content.isEmpty());
         const auto branch = output()["uuid"].toString();
         QCOMPARE(output()["validation"].toString(), "ok");
         QVERIFY(translated.isEmpty() && glossary.snapshot().entries.isEmpty());
@@ -759,6 +774,7 @@ private slots:
         }
         send("confirm-uuid", {{"uuid", branch}});
         QCOMPARE(last.content, "Eos 升起了。");
+        QVERIFY(last.progress.isEmpty());
         QCOMPARE(translated.count(), 1);
         QCOMPARE(measured.count(), 1);
         const auto usage = measured.first().first().value<RequestUsage>();

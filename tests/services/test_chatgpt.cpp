@@ -390,6 +390,7 @@ private slots:
         const auto body = QJsonDocument::fromJson(network.body);
         QCOMPARE(body["model"].toString(), "model-a");
         QCOMPARE(body["reasoning"]["effort"].toString(), "medium");
+        QCOMPARE(body["reasoning"]["summary"].toString(), "auto");
         QVERIFY(!body["store"].toBool(true) && body["stream"].toBool());
         QCOMPARE(body["input"][0]["content"].toString(), "stone");
         QCOMPARE(body["tools"][0]["type"].toString(), "namespace");
@@ -406,23 +407,29 @@ private slots:
                                            {"item", startItem}}) + "\n\ndata: "
             + json({{"type", "response.function_call_arguments.delta"}, {"output_index", 0},
                     {"item_id", "translation"}, {"delta", "{\"translation\":\"临时"}}) + "\n\n";
+        auto foreign = startItem;
+        foreign["namespace"] = "another";
+        const auto invalid = "data: " + json({{"type", "response.output_item.added"}, {"item", foreign}}) + "\n\n";
+        network.reply->chunk(invalid);
+        QVERIFY(!last.preview && last.progress.isEmpty());
         network.reply->chunk(draft);
         QVERIFY(last.preview);
         QCOMPARE(last.content, "临时");
+        QVERIFY(last.progress.last().endsWith("write_translation"));
         const auto split = event.indexOf("石") + 1;
         network.reply->chunk(event.left(split));
         QVERIFY(last.content != "石头");
         network.reply->respond(event.mid(split));
         QCOMPARE(last.content, "石头");
         QCOMPARE(usage.tokens, 40);
-        QVERIFY(!last.preview);
-        QCOMPARE(usage.received, draft.size() + event.size());
+        QVERIFY(!last.preview && last.progress.isEmpty());
+        QCOMPARE(usage.received, invalid.size() + draft.size() + event.size());
         QVERIFY(!usage.failureReason);
         session.toggle();
         const auto tools = QJsonDocument::fromJson(network.body)["tools"][0]["tools"].toArray();
         QVERIFY(QJsonDocument::fromJson(network.body)["reasoning"].isUndefined());
         network.reply->chunk(draft);
-        QVERIFY(last.view == View::Dictionary && !last.preview);
+        QVERIFY(last.view == View::Dictionary && !last.preview && last.progress.isEmpty());
         QCOMPARE(tools.size(), 1);
         QCOMPARE(tools.at(0)["name"].toString(), "write_dictionary");
         network.reply->respond("data: {\"type\":\"response.created\"}\r\n\r\n");

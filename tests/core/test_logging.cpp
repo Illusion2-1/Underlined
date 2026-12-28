@@ -6,6 +6,46 @@
 #include <QtTest>
 
 namespace {
+void streamProbe()
+{
+    Log::initialize();
+    FakeNetwork network;
+    ApiFactory factory;
+    registerOpenAI(factory, network);
+    FakeCapture capture;
+    Session session(capture, factory);
+    Settings settings;
+    settings.translator = "openai-responses";
+    settings.apiKeys["OPENAI_API_KEY"] = "secret-key";
+    settings.model = "secret-model";
+    settings.translationPolicy.sequentialThinking = true;
+    settings.translationPolicy.sourceTolerance = "unchecked";
+    const auto start = [&] {
+        session.begin(CaptureMode::Text, settings);
+        capture.select("secret-source");
+    };
+    const auto send = [&](const QJsonObject &event) {
+        network.reply->chunk("data: " + QJsonDocument(event).toJson(QJsonDocument::Compact) + "\n\n");
+    };
+    const auto call = [&](const QString &name, const QJsonObject &arguments) {
+        QJsonObject item{{"type", "function_call"}, {"name", name}, {"call_id", "secret-id"},
+                         {"arguments", QString::fromUtf8(QJsonDocument(arguments).toJson(QJsonDocument::Compact))}};
+        send({{"type", "response.output_item.added"}, {"output_index", 0}, {"item", item}});
+        send({{"type", "response.output_item.done"}, {"output_index", 0}, {"item", item}});
+        send({{"type", "response.completed"}, {"response", QJsonObject{{"status", "completed"},
+              {"output", QJsonArray{item}}, {"usage", QJsonObject{{"total_tokens", 42}}}}}});
+    };
+    start();
+    send({{"type", "response.reasoning_summary_text.delta"}, {"delta", "secret-summary"}});
+    call("sequential_thinking", {{"thought", "secret-note"}, {"thoughtNumber", 1},
+                                 {"totalThoughts", 1}, {"nextThoughtNeeded", false}});
+    call("write_translation", {{"translation", "secret-translation"}});
+    start();
+    call("secret-tool", {{"secret-argument", "secret"}});
+    start();
+    session.dismiss();
+}
+
 // Run in a child so we exercise the real stdout stream without capturing Qt Test.
 int probe()
 {
@@ -55,6 +95,60 @@ class Tests : public QObject
 {
     Q_OBJECT
 private slots:
+    void streamTrace()
+    {
+        QProcess child;
+        auto env = QProcessEnvironment::systemEnvironment();
+        env.insert("UNDERLINED_LOG_LEVEL", "debug");
+        child.setProcessEnvironment(env);
+        child.start(QCoreApplication::applicationFilePath(), {"--stream-probe"});
+        QVERIFY(child.waitForFinished(5000));
+        QCOMPARE(child.exitCode(), 0);
+        const auto output = child.readAllStandardOutput();
+        QVERIFY(!output.contains("secret"));
+        QHash<QString, QList<QJsonObject>> events;
+        for (const auto &line : output.split('\n')) {
+            if (line.isEmpty())
+                continue;
+            const auto entry = QJsonDocument::fromJson(line).object();
+            QVERIFY(entry.contains("event"));
+            events[entry["event"].toString()].append(entry);
+        }
+        QCOMPARE(events["network.started"].size(), 4);
+        QCOMPARE(events["network.finished"].size(), 4);
+        QCOMPARE(events["network.first_byte"].size(), 3);
+        QCOMPARE(events["tools.call_started"].size(), 3);
+        QCOMPARE(events["tools.call"].size(), 3);
+        QCOMPARE(events["stream.preview_started"].size(), 1);
+        QCOMPARE(events["stream.summary_started"].size(), 1);
+        const auto trace = events["lookup.started"].first()["trace"].toInteger();
+        QVERIFY(trace > 0);
+        for (const auto &event : {"network.started", "network.finished", "tools.call_started", "tools.call"}) {
+            const auto rows = events[event];
+            QCOMPARE(rows[0]["trace"].toInteger(), trace);
+            QCOMPARE(rows[0]["turn"].toInt(), 1);
+            QCOMPARE(rows[1]["trace"].toInteger(), trace);
+            QCOMPARE(rows[1]["turn"].toInt(), 2);
+            QVERIFY(rows[2]["trace"].toInteger() != trace);
+        }
+        const auto calls = events["tools.call"];
+        QCOMPARE(calls[0]["tool"].toString(), "sequential_thinking");
+        QCOMPARE(calls[1]["tool"].toString(), "write_translation");
+        QCOMPARE(calls[2]["tool"].toString(), "unknown");
+        const auto rows = events["network.finished"];
+        QCOMPARE(rows[0]["outcome"].toString(), "tool_reply");
+        QCOMPARE(rows[1]["outcome"].toString(), "completed");
+        QCOMPARE(rows[1]["http_status"].toInt(), 200);
+        QCOMPARE(rows[1]["tokens"].toInt(), 42);
+        QVERIFY(rows[1]["first_byte_ms"].toInteger(-1) >= 0);
+        QVERIFY(rows[1]["elapsed_ms"].toInteger() >= rows[1]["first_byte_ms"].toInteger());
+        const auto lookup = events["lookup.finished"].first();
+        for (const auto *field : {"sent_bytes", "received_bytes", "tokens"})
+            QCOMPARE(rows[0][field].toInteger() + rows[1][field].toInteger(), lookup[field].toInteger());
+        QCOMPARE(rows[2]["reason"].toString(), "invalid_tool_call");
+        QCOMPARE(rows[3]["outcome"].toString(), "cancelled");
+    }
+
     void startupTrace()
     {
         auto env = QProcessEnvironment::systemEnvironment();
@@ -195,6 +289,10 @@ private slots:
 int main(int argc, char **argv)
 {
     QCoreApplication app(argc, argv);
+    if (app.arguments().contains("--stream-probe")) {
+        streamProbe();
+        return 0;
+    }
     if (app.arguments().contains("--probe"))
         return probe();
     if (app.arguments().contains("--live-level")) {

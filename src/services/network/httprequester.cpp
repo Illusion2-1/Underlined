@@ -42,6 +42,7 @@ HttpRequester::HttpRequester(QNetworkAccessManager &network, QNetworkRequest req
 HttpRequester::~HttpRequester()
 {
     if (pending) {
+        trace.finish(*pending, pending->bytesAvailable(), "cancelled");
         pending->disconnect(this);
         pending->abort();
         pending->deleteLater();
@@ -52,12 +53,16 @@ void HttpRequester::start()
 {
     request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
     request.setRawHeader("User-Agent", "Underlined/0.1");
+    trace.start(traceId, 1, body.isEmpty() ? "GET" : "POST", body.size());
     pending = body.isEmpty() ? network.get(request) : network.post(request, body);
     QTimer::singleShot(45000, pending, &QNetworkReply::abort);
+    connect(pending, &QIODevice::readyRead, this, [this] { trace.firstByte(); }, Qt::SingleShotConnection);
     connect(pending, &QNetworkReply::finished, this, [this] {
         auto *reply = std::exchange(pending, nullptr);
         reply->deleteLater();
         const auto bytes = reply->isReadable() ? reply->readAll() : QByteArray{};
+        if (!bytes.isEmpty())
+            trace.firstByte();
         metrics.sent = body.size();
         metrics.received = bytes.size();
         metrics.httpStatus = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
@@ -66,11 +71,13 @@ void HttpRequester::start()
         const auto failure = error(reply, notFound);
         if (!failure.message.isEmpty()) {
             metrics.failureReason = failure.reason;
+            trace.finish(*reply, bytes.size(), "failed", metrics.failureReason);
             return emit finished(tl::make_unexpected(failure.message), failure.retryable);
         }
         auto result = parse(document);
         if (!result)
             metrics.failureReason = document.isNull() ? "invalid_json" : "invalid_response";
+        trace.finish(*reply, bytes.size(), result ? "completed" : "failed", metrics.failureReason);
         emit finished(std::move(result));
     });
 }

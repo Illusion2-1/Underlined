@@ -10,6 +10,7 @@ target_link_libraries(underlined_inference PUBLIC underlined_core)
 add_library(underlined_services STATIC
     apifactory.h apifactory.cpp providers.h
     network/httprequester.h network/httprequester.cpp
+    network/networktrace.h network/networktrace.cpp
     inference/openai/responses.cpp
     inference/openai/stream.h inference/openai/stream.cpp
     inference/chatgpt/client.h inference/chatgpt/client.cpp

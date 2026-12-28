@@ -9,11 +9,12 @@ Window {
     transientParent: null
     flags: Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint
     color: "transparent"
-    property bool dictionary: false
-    property bool switchable: false
-    property bool error: false
-    property bool retryable: false
-    property bool preview: false
+    property var answer: null
+    readonly property bool dictionary: !!answer?.dictionary
+    readonly property bool switchable: !!answer?.switchable
+    readonly property bool error: !!answer?.error
+    readonly property bool retryable: !!answer?.retryable
+    readonly property bool preview: !!answer?.preview
     property bool moved: false
     property point offset
     function place(dx = 0, dy = 0) {
@@ -31,23 +32,10 @@ Window {
         function onHidden() {
             popup.hide()
             popup.moved = false
-            popup.preview = false
-            body.text = ""
-            words.entries = []
+            popup.answer = null
         }
-        function onResult(content, dictionary, error, switchable, entries, retryable, preview) {
-            const follow = !popup.preview || scroll.atYEnd
-            popup.preview = preview
-            popup.dictionary = dictionary
-            popup.switchable = switchable
-            popup.error = error
-            popup.retryable = retryable
-            body.text = content
-            words.entries = entries
-            if (!preview)
-                scroll.contentY = 0
-            else if (follow)
-                scroll.contentY = Math.max(0, scroll.contentHeight - scroll.height)
+        function onResult(content, dictionary, error, switchable, entries, retryable, preview, progress) {
+            popup.answer = { content, dictionary, error, switchable, entries, retryable, preview, progress }
             if (!popup.visible)
                 popup.place()
         }
@@ -59,7 +47,7 @@ Window {
                 popup.place()
         }
         x: popup.offset.x; y: popup.offset.y
-        width: 374; height: Math.ceil(scroll.height) + 96
+        width: 374; height: Math.ceil(result.height) + 96
         color: "#ffffff"; radius: 15; border.color: "#c7cce0"
         MouseArea {
             width: actions.x; height: 46
@@ -92,12 +80,13 @@ Window {
             height: 22
             AbstractButton {
                 objectName: "copyResult"
-                implicitWidth: 32; implicitHeight: 28; visible: !popup.error && !popup.preview
+                implicitWidth: 32; implicitHeight: 28
+                visible: !popup.error && !popup.preview && popup.controller.status === qsTrId("status.done")
                 contentItem: Text {
                     text: qsTrId("result.copy"); font.pixelSize: 12; color: "#69738a"
                     verticalAlignment: Text.AlignVCenter
                 }
-                onClicked: popup.controller.copy(words.visible ? words.plainText() : body.text)
+                onClicked: popup.controller.copy(result.plainText())
             }
             Button {
                 visible: popup.error && !!popup.controller.chatgpt.limited &&
@@ -132,27 +121,11 @@ Window {
                 onClicked: popup.controller.dismiss()
             }
         }
-        Flickable {
-            id: scroll
-            objectName: "resultScroll"
+        ResultBody {
+            id: result
+            answer: popup.answer
             x: 17; y: 48; width: parent.width - 34
-            height: Math.min(310, Math.max(32, contentHeight))
-            contentHeight: words.visible ? words.implicitHeight : body.implicitHeight
-            clip: true; boundsBehavior: Flickable.StopAtBounds
-            ScrollBar.vertical: ScrollBar {}
-            DictionaryView {
-                id: words
-                width: scroll.width - 10
-                visible: entries.length > 0
-            }
-            Text {
-                id: body
-                objectName: "resultText"
-                visible: !words.visible
-                width: scroll.width - 10; textFormat: Text.PlainText
-                font.pixelSize: 16; color: "#19233f"; lineHeight: 1.35
-                wrapMode: Text.Wrap
-            }
+            height: Math.min(310, Math.max(32, implicitHeight))
         }
         Text {
             x: 17; y: parent.height - 32; color: "#6b758e"; font.pixelSize: 12

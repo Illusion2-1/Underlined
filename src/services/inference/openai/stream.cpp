@@ -13,7 +13,7 @@ Quota rate(const QNetworkReply &reply, const QByteArray &unit)
     return {limit - remaining, limit};
 }
 
-void measureTokens(RequestUsage &usage, const QJsonDocument &response)
+qint64 measureTokens(RequestUsage &usage, const QJsonDocument &response)
 {
     const auto tokens = response["usage"];
     auto count = tokens["total_tokens"].toInteger(-1);
@@ -25,18 +25,20 @@ void measureTokens(RequestUsage &usage, const QJsonDocument &response)
         usage.tokens = qMax<qint64>(0, usage.tokens) + count;
         ++usage.tokenReports;
     }
+    return count;
 }
 }
 
 namespace OpenAI {
 Stream::Stream(QNetworkAccessManager &network, const InferenceInput &input, Route route)
-    : network(network), codec(input, route), route(route)
+    : network(network), codec(input, route), route(route),
+      translating(input.task == InferenceTask::Translation || input.task == InferenceTask::Both)
 {
 }
 
 Stream::~Stream()
 {
-    stop();
+    stop("cancelled");
 }
 
 void Stream::post(QNetworkRequest request)
@@ -52,19 +54,28 @@ void Stream::post(QNetworkRequest request)
     if (metrics.sent)
         ++metrics.requests;
     metrics.sent += bytes.size();
-    Log::write(Log::Debug, route == Route::ChatGpt ? "chatgpt.stream_started" : "openai.stream_started",
-               {{"sent_bytes", bytes.size()}});
+    QJsonArray tools;
+    for (const auto *tool : codec.plan().tools.specs)
+        tools.append(tool->name);
+    trace.start(traceId, metrics.requests, "POST", bytes.size(),
+                {{"service", route == Route::ChatGpt ? "chatgpt" : "openai-responses"},
+                 {"tools", tools}, {"summary", codec.requestsSummary()}});
     reply = network.post(request, bytes);
     QTimer::singleShot(120000, reply, &QNetworkReply::abort);
     connect(reply, &QIODevice::readyRead, this, [this] { read(false); });
     connect(reply, &QNetworkReply::finished, this, [this] { read(true); });
 }
 
-void Stream::stop()
+void Stream::stop(const char *outcome, const char *reason)
 {
     finishedStream = true;
     if (!reply)
         return;
+    QJsonObject details{{"events", events}, {"preview", previewStarted},
+                        {"summary_received", summaryStarted || draft.hasSummary()}};
+    if (tokens >= 0)
+        details["tokens"] = tokens;
+    trace.finish(*reply, received, outcome, reason, details);
     reply->disconnect(this);
     if (!reply->isFinished())
         reply->abort();
@@ -72,19 +83,24 @@ void Stream::stop()
     reply = nullptr;
 }
 
-void Stream::restart()
+void Stream::restart(const char *outcome, const char *reason)
 {
-    stop();
+    stop(outcome, reason);
     finishedStream = false;
     startedEvents = false;
+    received = 0;
+    tokens = -1;
+    events = 0;
+    previewStarted = false;
+    summaryStarted = false;
     buffer.clear();
     data.clear();
-    const bool hadPreview = draft.hasText();
+    const auto lines = draft.progress(metrics.requests);
     draft = {};
-    // A rejected translation cannot remain visible during its replacement turn.
+    // Drop rejected drafts immediately. Keep the last tool visible until the next turn speaks.
     QPointer<Stream> guard(this);
-    if (hadPreview)
-        emit previewCleared();
+    if (translating)
+        emit preview({}, lines);
     if (guard)
         start();
 }
@@ -105,34 +121,67 @@ void Stream::fail(Failure error)
     if (finishedStream)
         return;
     metrics.failureReason = error.reason;
-    stop();
+    stop("failed", error.reason);
     emit finished(tl::make_unexpected(error.message), error.retryable);
 }
 
 void Stream::failResponse(const QJsonObject &response)
 {
     const auto param = response["error"]["param"].toString(response["param"].toString());
-    if ((metrics.httpStatus == 400 || metrics.httpStatus == 422 || metrics.httpStatus == 200)
-        && (param == "reasoning.effort" || param == "reasoning"))
-        return fail({qtTrId("error.reasoningEffort"), false, "unsupported_reasoning_effort"});
+    if (metrics.httpStatus == 400 || metrics.httpStatus == 422 || metrics.httpStatus == 200) {
+        const auto message = response["error"]["message"].toString(response["message"].toString());
+        const bool summary = param == "reasoning.summary" || param == "reasoning[summary]"
+            || (param == "reasoning" && !codec.requestsEffort())
+            || (param.isEmpty() && message.contains("reasoning.summary"));
+        if (codec.requestsSummary() && summary) {
+            codec.disableSummary();
+            return restart("retry_without_summary", "unsupported_reasoning_summary");
+        }
+        if (param == "reasoning.effort" || param == "reasoning")
+            return fail({qtTrId("error.reasoningEffort"), false, "unsupported_reasoning_effort"});
+    }
     fail(failure(reply, response));
+}
+
+bool Stream::observeItem(const QJsonValue &item, int index, const char *event)
+{
+    const Inference::ToolSpec *tool = nullptr;
+    if (item["type"] == "function_call") {
+        if (validNamespace(route, item))
+            tool = codec.plan().tools.find(item["name"].toString());
+        if (event) {
+            auto fields = trace.context();
+            fields["output_index"] = index;
+            fields["tool"] = tool ? tool->name : QStringLiteral("unknown");
+            fields["argument_chars"] = item["arguments"].toString().size();
+            Log::write(tool ? Log::Info : Log::Warning, event, fields);
+        }
+    }
+    return translating && draft.item(item, index, tool, codec.plan().preview);
 }
 
 void Stream::complete(const QJsonDocument &response)
 {
-    measureTokens(metrics, response);
+    tokens = measureTokens(metrics, response);
+    // Some gateways only report calls in the terminal event (or a single JSON response).
+    const auto items = response["output"].toArray();
+    for (int i = 0; i < items.size(); ++i)
+        observeItem(items.at(i), i, "tools.call");
     auto outcome = codec.complete(response);
-    if (std::holds_alternative<Inference::Continue>(outcome))
-        return restart();
+    if (const auto *next = std::get_if<Inference::Continue>(&outcome))
+        return restart(next->appendReply ? "tool_reply" : "correction", next->reason);
     if (const auto *error = std::get_if<Inference::Failure>(&outcome))
         return fail({qtTrId(error->messageId), error->retryable, error->reason});
-    stop();
+    stop("completed");
     emit finished(std::get<LookupOutput>(std::move(outcome)));
 }
 
 void Stream::read(bool end)
 {
     const auto bytes = reply->isReadable() ? reply->readAll() : QByteArray{};
+    if (!bytes.isEmpty())
+        trace.firstByte();
+    received += bytes.size();
     metrics.received += bytes.size();
     buffer += bytes;
     metrics.httpStatus = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
@@ -171,19 +220,25 @@ void Stream::read(bool end)
         } else if (line.isEmpty() && !data.isEmpty()) {
             const auto event = QJsonDocument::fromJson(data).object();
             data.clear();
+            ++events;
             const auto type = event["type"].toString();
             if (type == "response.completed")
                 return complete(QJsonDocument(event["response"].toObject()));
             if (type == "response.failed" || type == "response.incomplete" || type == "error") {
-                Log::write(Log::Debug, route == Route::ChatGpt ? "chatgpt.stream_failed" : "openai.stream_failed",
-                           {{"reason", type}});
+                auto fields = trace.context();
+                fields["reason"] = type;
+                Log::write(Log::Debug, "stream.failed", fields);
                 const auto response = event["response"].toObject();
-                measureTokens(metrics, QJsonDocument(response));
+                tokens = measureTokens(metrics, QJsonDocument(response));
                 return failResponse(response.isEmpty() ? event : response);
             }
             if (type.isEmpty())
                 return fail({qtTrId("error.incomplete"), true, "invalid_event"});
-            changed |= draft.update(event, route, codec.previewMode());
+            if (type == "response.output_item.added" || type == "response.output_item.done")
+                changed |= observeItem(event["item"], event["output_index"].toInt(-1),
+                                       type == "response.output_item.added" ? "tools.call_started" : nullptr);
+            else if (translating)
+                changed |= draft.update(event, codec.plan().preview);
         }
     }
     buffer.remove(0, offset);
@@ -193,8 +248,15 @@ void Stream::read(bool end)
     // Coalesce all events in a network read into one UI update.
     if (!changed)
         return;
-    const auto previewText = draft.takeChangedText();
-    if (!previewText.isEmpty())
-        emit preview(previewText);
+    if (draft.hasSummary() && !summaryStarted) {
+        summaryStarted = true;
+        Log::write(Log::Debug, "stream.summary_started", trace.context());
+    }
+    const auto text = draft.translation();
+    if (!text.isEmpty() && !previewStarted) {
+        previewStarted = true;
+        Log::write(Log::Debug, "stream.preview_started", trace.context());
+    }
+    emit preview(text, draft.progress(metrics.requests));
 }
 }

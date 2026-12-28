@@ -4,13 +4,16 @@
 #include "core/domain/usage.h"
 #include "core/domain/lookupresult.h"
 #include <QObject>
+#include <atomic>
 #include <memory>
 
 // One operation per lookup. Destroying an unfinished requester cancels it.
 class Requester : public QObject
 {
     Q_OBJECT
+    inline static std::atomic<qint64> nextTrace{0};
 public:
+    const qint64 traceId = ++nextTrace; // One lookup, including all its network turns.
     virtual void start() = 0;
     RequestUsage usage() const { return metrics; }
 
@@ -18,9 +21,8 @@ protected:
     RequestUsage metrics;
 
 signals:
-    // Complete replacement text for the current translation preview only.
-    void preview(QString text);
-    void previewCleared();
+    // Replace both fields together. Progress is never part of the translation.
+    void preview(QString text, QStringList progress = {});
     void finished(LookupResult result, bool retryable = false);
 };
 

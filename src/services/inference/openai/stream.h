@@ -1,5 +1,6 @@
 #pragma once
 
+#include "codec.h"
 #include "preview.h"
 #include "services/network/httprequester.h"
 #include <QPointer>
@@ -20,8 +21,9 @@ protected:
     virtual Failure failure(QNetworkReply *reply, const QJsonObject &error);
 
 private:
-    void stop();
-    void restart();
+    void stop(const char *outcome, const char *reason = nullptr);
+    void restart(const char *outcome, const char *reason = nullptr);
+    bool observeItem(const QJsonValue &item, int index, const char *event);
     void read(bool end);
     void failResponse(const QJsonObject &response);
     void complete(const QJsonDocument &response);
@@ -30,6 +32,13 @@ private:
     Codec codec;
     Preview draft;
     const Route route;
+    const bool translating;
+    NetworkTrace trace;
+    qint64 received = 0;
+    qint64 tokens = -1;
+    int events = 0;
+    bool previewStarted = false;
+    bool summaryStarted = false;
     QPointer<QNetworkReply> reply;
     QByteArray buffer;
     QByteArray data;

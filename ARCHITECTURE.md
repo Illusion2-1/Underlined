@@ -36,6 +36,8 @@ Log::write(Log::Debug, "capture.reading", {{"session", sessionId}});
 
 `session` 沿用本次划词开始时的序号，`request` 使用发起请求时的序号。初始化阶段的 `elapsed_ms` 从主程序启动时累计，取词和请求则分别计时。服务适配器通过 `RequestUsage::failureReason` 传递固定英文原因码，由会话统一记录请求结果。原因码、HTTP 状态及 Qt 网络错误码只用于诊断，不写入每日用量。仅选择已知安全的字段，避免输出可能包含远端数据的界面错误、请求头、URL、载荷、设置对象或凭据。
 
+每个 `Requester` 在进程内分配独立的 `trace`，前台查询通过它关联会话和底层调用，后台定译也有独立编号。[NetworkTrace](src/services/network/networktrace.cpp) 按 `turn` 单独统计每次 HTTP 请求的耗时、首批数据和流量。流请求器另记 SSE 事件数、工具调用和各轮结果。工具名先通过命名空间和当前 `ToolSet` 校验。摘要和译文只在首次出现时记录时间，不记录内容。
+
 ## 一次划词
 
 1. 系统热键和仪表盘按钮都调用 `Controller::begin`。[Session](src/core/application/session.cpp) 结束上一轮工作，记录设置快照并进入 `Selecting`。
@@ -145,7 +147,11 @@ API 密钥通过 [CredentialStore](src/desktop/credentialstore.h) 在后台线�
 
 翻译推理强度按服务 ID 保存到 `reasoningEffort/<id>`，用于 `Translation` 和 `Both` 请求。`Glossary` 使用当前术语表对该服务单独配置的推理强度。选择「模型默认」、读到无效配置、服务不支持推理强度或单独查词典时省略 `reasoning.effort`。
 
-两种认证方式均请求 SSE。[Preview](src/services/inference/openai/preview.cpp) 按输出索引和条目 ID 区分并行调用，从 `write_translation` 的参数增量中解码可显示的译文，尚无译文时可显示服务返回的文本或推理摘要。流请求器通过 `preview` 发送当前完整预览，词典参数不参与预览。会话仅在翻译视图展示预览，完成或取消后清空。术语校验失败并开始纠正时，流请求器通过 `previewCleared` 清除上一轮草稿。预览不写入结果缓存或日志。只有 API 密钥模式兼容忽略 `stream` 并直接返回完整 JSON 的服务。
+两种认证方式均请求 SSE。前台翻译在推理强度未设为 `none` 时请求 [推理摘要](https://developers.openai.com/api/docs/guides/reasoning#reasoning-summaries)（`reasoning.summary=auto`）。若服务明确拒绝摘要，本次查询禁用摘要并重试当前轮，保留显式推理强度和历史。只有 API 密钥模式兼容忽略 `stream` 并直接返回完整 JSON 的服务。
+
+[Preview](src/services/inference/openai/preview.cpp) 按输出索引和条目 ID 区分并行调用，从 `write_translation` 的参数增量中解码译文。允许文本回退时，译文出现前可先显示普通文本。工具名与摘要标题独立于草稿策略。摘要按条目和分段更新，仅读取公开摘要的标题或首行，最多保留 120 个 UTF-16 单元。
+
+`Requester::preview(text, progress)` 同时替换当前草稿和进度。进入下一轮时丢弃草稿，保留上一轮工具提示直到新进度到达。会话只在翻译视图展示这两个临时字段，结束或取消后清空，均不写入结果缓存。[ResultBody](src/ui/qml/ResultBody.qml) 供小窗和移动端共用，灰色进度行独立于可滚动的正文，追加内容时保留阅读位置。
 
 [Codec](src/services/inference/openai/codec.cpp) 负责请求体、命名空间、工具调用及历史回放，遵循 [Responses 函数调用协议](https://developers.openai.com/api/docs/guides/function-calling)。程序仅接受完成的响应，从 `function_call.arguments` 解码 JSON。两条认证路径都使用 `store: false`。当 `Continue.appendReply` 为真时，保留原始用户消息（含图片），依次追加服务返回的推理项、工具调用及对应 `call_id` 的 `function_call_output`。普通纠正只重用上一次有效历史。普通消息、推理内容和 Markdown 都不作为译文来源。
 
@@ -168,7 +174,7 @@ API 密钥通过 [CredentialStore](src/desktop/credentialstore.h) 在后台线�
 
 ### 大模型翻译策略与草稿
 
-[TranslationPolicy](src/core/domain/translationpolicy.h) 只作用于前台大模型翻译。配置项为 `glossaryStrategy`、`sourceTolerance`、`sequentialThinking` 和 `loopConfirm`。前两项默认 `translator` 和 `names`，后两项独立且默认关闭。术语查询、分步记录、草稿和确认共用一次请求的历史，查询取消或结束后释放。严格模式与循环检查都关闭流式预览。
+[TranslationPolicy](src/core/domain/translationpolicy.h) 只作用于前台大模型翻译。配置项为 `glossaryStrategy`、`sourceTolerance`、`sequentialThinking` 和 `loopConfirm`。前两项默认 `translator` 和 `names`，后两项独立且默认关闭。术语查询、分步记录、草稿和确认共用一次请求的历史，查询取消或结束后释放。严格模式与循环检查都隐藏译文草稿，保留进度。
 
 - **翻译前**。可选的 [分步工具](src/services/inference/tools/review.cpp) 参考 [MCP Sequential Thinking](https://github.com/modelcontextprotocol/servers/tree/main/src/sequentialthinking) 的编号和续步字段。在术语查询之后、写入之前，从 1 开始逐轮核对编号并回送本轮简短的用词决定。每步最多 480 个 UTF-16 单元，遇到 `nextThoughtNeeded=false` 或达到 4 步即进入写入阶段。
 - **循环检查**。首次只开放 `write_translation`，之后每轮从写入、查看、编辑和确认中调用一个工具。每次写入和编辑都会生成不可变的 UUID 版本，并返回校验结果和剩余轮数。可从任意旧版继续分支。未知 UUID 或校验不通过时返回错误供下一轮修正。只有 `confirm-uuid` 命中有效版本才能返回译文和语境。含首稿和确认最多 12 轮，超限后返回可重试错误。词典在切换视图时单独查询。

@@ -16,6 +16,7 @@ struct Presentation {
     QList<DictionaryEntry> entries;
     bool retryable = false;
     bool preview = false;
+    QStringList progress;
 };
 
 // Owns one selection. A new selection invalidates every outstanding callback.
@@ -40,6 +41,7 @@ private:
     bool switchable() const;
     void lookup();
     void waiting();
+    void presentWaiting();
     void accept(LookupResult result, bool retryable);
     void show(const QString &message, bool error = false, bool retryable = false);
 
@@ -57,5 +59,6 @@ private:
     QPoint anchor;
     LookupOutput cache;
     QString draft;
+    QStringList progress;
     bool pendingBoth = false;
 };

@@ -1,4 +1,7 @@
 #include "preview.h"
+#include <QCoreApplication>
+#include <QJsonArray>
+#include <QJsonDocument>
 #include <QRegularExpression>
 
 namespace {
@@ -31,32 +34,80 @@ QString translationPrefix(const QString &arguments)
 }
 
 namespace OpenAI {
-bool Preview::update(const QJsonObject &event, Route route, Inference::PreviewMode mode)
+bool Preview::summary(const QString &id, int index, int part, const QString &fragment, bool append)
 {
+    // Summary parts can arrive as deltas, complete text, or a final reasoning item.
+    // Keep only the start of the current part, never raw reasoning or encrypted content.
+    const bool changed = !thinking || id != reasoningId || index != reasoningIndex || part != summaryIndex;
+    thinking = true;
+    reasoningId = id;
+    reasoningIndex = index;
+    summaryIndex = part;
+    if (changed || !append) {
+        heading.clear();
+        headingComplete = false;
+    }
+    if (headingComplete)
+        return changed;
+
+    for (const auto ch : fragment) {
+        if (heading.isEmpty() && ch.isSpace())
+            continue;
+        if (ch == '\n' || ch == '\r' || ch == QChar::LineSeparator || ch == QChar::ParagraphSeparator) {
+            headingComplete = true;
+            break;
+        }
+        heading += ch;
+        if (heading.size() >= 120 || (heading.size() > 4 && heading.startsWith("**") && heading.endsWith("**"))) {
+            headingComplete = true;
+            break;
+        }
+    }
+    return true;
+}
+
+bool Preview::item(const QJsonValue &item, int index, const Inference::ToolSpec *tool, Inference::PreviewMode mode)
+{
+    if (item["type"] == "reasoning") {
+        const auto parts = item["summary"].toArray();
+        if (!parts.isEmpty())
+            return summary(item["id"].toString(), index, parts.size() - 1, parts.last()["text"].toString(), false);
+        if (!thinking || reasoningId != item["id"].toString() || reasoningIndex != index)
+            return summary(item["id"].toString(), index, 0, {}, false);
+        return false;
+    }
+    if (!tool)
+        return false;
+    const bool announced = !tools.contains(tool->name);
+    if (announced)
+        tools.append(tool->name);
+    if (mode == Inference::PreviewMode::None || tool != &Inference::writeTranslation())
+        return announced;
+    // Some gateways acknowledge a completed item without repeating its arguments.
+    if (!announced && item["arguments"].toString().isEmpty())
+        return false;
+    translationIndex = index;
+    translationId = item["id"].toString();
+    arguments = item["arguments"].toString();
+    return true;
+}
+
+bool Preview::update(const QJsonObject &event, Inference::PreviewMode mode)
+{
+    const auto type = event["type"].toString();
+    const auto index = event["output_index"].toInt(-1);
+    if (type == "response.reasoning_summary_text.delta" || type == "response.reasoning_summary_text.done"
+        || type == "response.reasoning_summary_part.added" || type == "response.reasoning_summary_part.done") {
+        const bool delta = type == "response.reasoning_summary_text.delta";
+        const auto value = event.contains("part") ? event["part"]["text"] : event[delta ? "delta" : "text"];
+        if (type.endsWith(".done") && value.toString().isEmpty())
+            return false;
+        return summary(event["item_id"].toString(), index, event["summary_index"].toInt(), value.toString(), delta);
+    }
     if (mode == Inference::PreviewMode::None)
         return false;
-    const auto type = event["type"].toString();
-    if (mode == Inference::PreviewMode::TranslationOnly
-        && (type == "response.output_text.delta" || type == "response.reasoning_summary_text.delta"))
-        return false;
-    if (type == "response.output_text.delta") {
+    if (type == "response.output_text.delta" && mode == Inference::PreviewMode::WithTextFallback) {
         text += event["delta"].toString();
-        return true;
-    }
-    if (type == "response.reasoning_summary_text.delta") {
-        summary += event["delta"].toString();
-        return true;
-    }
-
-    const auto index = event["output_index"].toInt(-1);
-    if (type == "response.output_item.added" || type == "response.output_item.done") {
-        const auto item = event["item"];
-        if (item["type"] != "function_call" || item["name"] != Inference::writeTranslation().name
-            || !validNamespace(route, item))
-            return false;
-        translationIndex = index;
-        translationId = item["id"].toString();
-        arguments = item["arguments"].toString();
         return true;
     }
 
@@ -72,19 +123,33 @@ bool Preview::update(const QJsonObject &event, Route route, Inference::PreviewMo
     }
     if (type == "response.function_call_arguments.delta")
         arguments += event["delta"].toString();
-    else
+    else if (!event["arguments"].toString().isEmpty())
         arguments = event["arguments"].toString();
+    else
+        return false;
     return true;
 }
 
-QString Preview::takeChangedText()
+QString Preview::translation() const
 {
-    auto previewText = translationPrefix(arguments);
-    if (previewText.isEmpty())
-        previewText = text.isEmpty() ? summary : text;
-    if (previewText.isEmpty() || previewText == lastPreview)
-        return {};
-    lastPreview = previewText;
-    return previewText;
+    const auto prefix = translationPrefix(arguments);
+    return prefix.isEmpty() ? text : prefix;
+}
+
+QStringList Preview::progress(int turn) const
+{
+    auto title = heading.simplified();
+    static const QRegularExpression markers(R"(^[ #*_]+|[ *_]+$)");
+    title.remove(markers);
+    if (!title.isEmpty() && title.back().isHighSurrogate())
+        title.chop(1);
+    QStringList lines;
+    if (!title.isEmpty())
+        lines.append(qtTrId("result.thinking") + " " + title);
+    else if (thinking && tools.isEmpty())
+        lines.append(qtTrId("result.thinking"));
+    for (const auto &name : tools)
+        lines.append(qtTrId("result.tool") + " #" + QString::number(turn) + " · " + name);
+    return lines;
 }
 }
