@@ -35,7 +35,7 @@ const ToolSpec &lookupGlossary()
     static const ToolSpec tool{"glossary",
         "Look up source terms and collect context for unresolved ones.",
         fields({{"terms", QJsonObject{{"type", "array"}, {"items", item}, {"maxItems", maxCandidates}}}}),
-        decode, ToolKind::Intermediate};
+        decode};
     return tool;
 }
 }

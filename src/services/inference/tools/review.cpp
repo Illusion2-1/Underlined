@@ -35,14 +35,14 @@ const ToolSpec &sequentialThinking()
         "Record one concise translation checkpoint for this request, such as an entity identity or a wording decision.",
         fields({{"thought", QJsonObject{{"type", "string"}, {"maxLength", 480}}},
                 {"thoughtNumber", index}, {"totalThoughts", index},
-                {"nextThoughtNeeded", QJsonObject{{"type", "boolean"}}}}), step, ToolKind::Intermediate};
+                {"nextThoughtNeeded", QJsonObject{{"type", "boolean"}}}}), step};
     return spec;
 }
 
 const ToolSpec &viewDraft()
 {
     static const ToolSpec spec{"view-uuid", "Inspect an existing translation draft and its validation result.",
-        fields({{"uuid", uuidField}}), action<DraftAction::View>, ToolKind::Intermediate};
+        fields({{"uuid", uuidField}}), action<DraftAction::View>};
     return spec;
 }
 
@@ -50,7 +50,7 @@ const ToolSpec &editDraft()
 {
     static const ToolSpec spec{"edit-uuid", "Branch from this UUID. Supply the complete revised translation.",
         fields({{"uuid", uuidField}, {"translation", QJsonObject{{"type", "string"}}}}),
-        action<DraftAction::Edit>, ToolKind::Intermediate};
+        action<DraftAction::Edit>};
     return spec;
 }
 

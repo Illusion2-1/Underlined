@@ -22,7 +22,7 @@ tl::expected<QList<ToolValue>, const char *> ToolSet::decode(const QList<ToolCal
 {
     if (calls.isEmpty())
         return tl::make_unexpected("error.noTool");
-    if (calls.size() > 1 && !parallel())
+    if (calls.size() > 1 && !parallel)
         return tl::make_unexpected("error.unexpectedTool");
 
     QSet<QString> seen;

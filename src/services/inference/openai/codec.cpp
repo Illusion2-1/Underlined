@@ -22,7 +22,6 @@ QJsonObject Codec::requestBody() const
         tools.append(QJsonObject{{"type", "function"}, {"name", tool->name}, {"strict", true},
                                  {"description", tool->description}, {"parameters", tool->parameters}});
     }
-    const bool parallel = plan.tools.parallel();
     const QJsonValue choice = tools.size() > 1 || route == Route::ChatGpt
         ? QJsonValue("required")
         : QJsonValue(QJsonObject{{"type", "function"}, {"name", tools.first()["name"]}});
@@ -37,7 +36,7 @@ QJsonObject Codec::requestBody() const
     else if (route == Route::ChatGpt || !plan.jpeg.isEmpty())
         content = QJsonArray{userMessage()};
     QJsonObject body{{"model", model}, {"input", content}, {"instructions", plan.instructions},
-                     {"tools", tools}, {"tool_choice", choice}, {"parallel_tool_calls", parallel},
+                     {"tools", tools}, {"tool_choice", choice}, {"parallel_tool_calls", plan.tools.parallel},
                      {"store", false}, {"stream", true}};
     QJsonObject reasoning;
     if (requestsEffort())
@@ -87,14 +86,14 @@ Inference::Outcome Codec::complete(const QJsonDocument &response)
                       QJsonDocument::fromJson(item["arguments"].toString().toUtf8()).object(),
                       item["status"].isUndefined() || item["status"] == "completed"});
     }
-    if (run.plan().tools.requiresReply() && (unexpected || callId.isEmpty()))
+    // Preparation requires a valid call ID before advancing to the next stage.
+    if (run.plan().isPreparation() && (unexpected || callId.isEmpty()))
         return run.invalid("error.tool");
 
     // Retain the original text or image once. Corrections reuse the last clean
     // history and never replay a rejected final translation as a tool call.
     auto outcome = run.advance(calls);
-    const auto *next = std::get_if<Inference::Continue>(&outcome);
-    if (next && next->appendReply) {
+    if (const auto *reply = std::get_if<Inference::ToolReply>(&outcome)) {
         if (calls.size() != 1 || callId.isEmpty() || unexpected)
             return run.invalid("error.tool");
         if (history.isEmpty())
@@ -102,8 +101,9 @@ Inference::Outcome Codec::complete(const QJsonDocument &response)
         for (const QJsonValue item : items)
             if (item["type"] == "reasoning" || item["type"] == "function_call")
                 history.append(item);
+        const auto output = QJsonDocument(reply->output).toJson(QJsonDocument::Compact);
         history.append(QJsonObject{{"type", "function_call_output"}, {"call_id", callId},
-                                   {"output", run.plan().toolOutput}});
+                                   {"output", QString::fromUtf8(output)}});
     }
     return outcome;
 }

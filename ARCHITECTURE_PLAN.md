@@ -1,13 +1,13 @@
 # Underlined 架构优化方案
 
-评估基线为 `13b2604`，对比上次拆分 Controller 的 `9d41fbe`。第一阶段已落地，后续阶段仍为建议。当前实现见[模块与扩展](ARCHITECTURE.md)。
+评估基线为 `13b2604`，对比上次拆分 Controller 的 `9d41fbe`。前两阶段已落地，第三、四阶段仍为建议。当前实现见[模块与扩展](ARCHITECTURE.md)。
 
-**第一阶段已减少术语表在界面线程上的重复计算，下一阶段建议拆分多轮推理。** 保留现有 Core 分层、服务注册方式和 Qt 信号机制。每次只替换一个边界，保持用户操作、服务请求、计费统计和已有数据兼容。
+**术语表索引和多轮推理已完成拆分，下一阶段建议统一设置输入和保存流程。** 保留现有 Core 分层、服务注册方式和 Qt 信号机制。每次只替换一个边界，保持用户操作、服务请求、计费统计和已有数据兼容。
 
 | 顺序 | 预期收益 | 主要回归风险 | 可以停下来的位置 |
 | --- | --- | --- | --- |
 | 一、术语表 | 降低大表查询和后台定译对交互的影响 | 词形冲突、旧索引和排序 | 已完成索引复用、按输入扫描与通知拆分 |
-| 二、多轮推理 | 新增策略时只改对应阶段 | 提示词、历史回放、轮次与计费 | 校验和草稿各自可测后，独立评审阶段切换 |
+| 二、多轮推理 | 新增策略时只改对应阶段 | 提示词、历史回放、轮次与计费 | 已拆分校验、收词、草稿与提示词，显式调度各阶段 |
 | 三、设置 | 降低增加配置项或入口的成本 | 凭据覆盖、草稿丢失、保存副作用顺序 | 先保留原表单完成提交逻辑迁移 |
 | 四、结果与平台 | 两端共享交互语义，减少跨平台编译依赖 | 取消时序、窗口焦点、外部输入 | 先完成两端结果模型迁移，再单独调整平台依赖 |
 
@@ -67,19 +67,27 @@ Linux x86_64，Ryzen 7 5700G，Qt 6.11.2，Release。通过 `SqliteGlossary` 在
 
 临时 SQLite 测试中，读取活动表并建索引分别耗时 20.5 和 114.6 ms，单次完整 UI 列表转换分别为 6.1 和 36.3 ms。写入后的整表重载仍在界面线程。若大表连续写入成为主要瓶颈，优先测量增量更新与界面端的实际绘制开销，再决定是否引入 `QAbstractListModel` 或异步加载。当前保留原事务和顺序，热查询已达标。
 
-## 二、让推理阶段决定工具行为
+## 二、让推理阶段决定工具行为（已完成）
 
-现有 [ToolSpec 与 ToolSet](src/services/inference/tools/tool.h) 能统一生成声明和校验允许调用的工具，值得保留。现在的困难是同一工具在不同阶段含义不同。普通 `write_translation` 可以结束请求，循环检查中它只创建草稿。`confirm-uuid` 可能提交，也可能返回修改提示。只看工具名称或 `ToolKind` 无法确定本轮是否需要追加历史。
+重构前，普通 `write_translation` 可以结束请求，循环检查时同一工具只创建草稿。`confirm-uuid` 可能提交，也可能返回修改提示。工具本身无法决定是否追加历史，旧实现还需要将本轮的 `appendReply` 和下一轮计划中的 `toolOutput` 配对读取。
 
-建议按以下顺序在 `underlined_inference` 内拆分，保持 `plan()` 和 `advance()` 作为外部入口。
+### 拆分结果
 
-1. 抽出译文约束校验。将 `foreignScript`、`consume`、`check` 和必需译法、允许保留原文的次数放在一起。普通纠正与草稿检查共用一套规则。候选术语筛选输出约束和暂存语境，持久化前仍由 `GlossaryService::record` 校验。
-2. 抽出请求内的草稿历史。集中维护 UUID、父版本、查看、编辑、确认和轮次上限。提示词构造改为纯函数，按当前文本逐字对比，避免在重构时改变模型行为。
-3. 让 `InferenceRun` 显式选择收词、分步、写入、审稿阶段。词典和后台定译保持直接输出。每轮计划产生工具集合、并行许可和预览策略。把继续执行的结果区分为“追加工具回复”和“沿用历史纠正”，回复内容随该结果返回，消除 `appendReply` 与下一轮 `toolOutput` 的隐式配对。
+[InferenceRun](src/services/inference/inferencerun.cpp) 保留 `plan()` 和 `advance()` 入口，按收词、分步、写入、审稿阶段选择工具、并行许可和预览方式。单独查词典和后台定译保持直接输出。[ToolSet](src/services/inference/tools/tool.h) 继续统一工具声明和调用校验。
 
-[Codec](src/services/inference/openai/codec.cpp) 继续负责命名空间、`call_id`、历史和图片编码。[Stream](src/services/inference/openai/stream.cpp) 负责 HTTP、超时、取消和用量。待上述步骤稳定后，可独立抽出 SSE 分帧器，用任意分片边界测试 UTF-8、多行 data 和终止事件。摘要降级留在协议层，用户重试与缺项补查留在 `Session`。
+- [GlossaryDiscovery](src/services/inference/discovery.cpp) 筛选候选，返回译文约束、暂存语境与工具回复。仅有效译文携带语境回到会话，入库前仍由 `GlossaryService::record` 校验。
+- [TranslationConstraints](src/services/inference/translationconstraints.cpp) 统一校验固定译法、专名保留次数和文字脚本。[DraftHistory](src/services/inference/drafthistory.cpp) 管理每次请求内的草稿版本、父子关系、确认和轮数。[Prompts](src/services/inference/prompts.cpp) 以纯函数构造输入和提示词。
+- [本轮结果](src/services/inference/outcome.h) 中的 `ToolReply` 携带回复对象，`Correction` 只触发纠正。[Codec](src/services/inference/openai/codec.cpp) 负责命名空间、`call_id`、历史和图片编码。[Stream](src/services/inference/openai/stream.cpp) 继续负责 HTTP、超时、取消和用量。摘要降级留在协议层，用户重试与缺项补查留在 `Session`。
 
-**验收**　用 [FakeNetwork](tests/support/fakenetwork.h) 比较两条认证路径每轮请求体、工具顺序、提示词、历史、预览和用量，动态 UUID 做一致映射。覆盖普通纠正最多一次、分步最多 4 次、审稿最多 12 轮含确认、图片多轮保留原图、仅词典结果不写语境、取消后无后续轮次。DeepL 标记损坏时沿用本地恢复，不能因此额外发请求。
+### 行为对照
+
+以 `fd64cc0` 为基线，在 Linux 上用临时测试程序对照两条认证路径。动态 UUID 按首次出现顺序映射。
+
+- 用 [FakeNetwork](tests/support/fakenetwork.h) 回放每条路径的 21 个场景，共 138 轮。请求体（含提示词、工具顺序和历史）、预览、结果、错误与用量一致，覆盖图片多轮、摘要降级、仅返回词典、取消与轮次上限。
+- 在 `Codec` 层组合任务、目标语言、收词策略、原文容忍度、术语表、图片、分步和审稿开关。3,456 组输入共生成 6,576 轮请求，请求体、预览模式和结束结果一致。其中 48 组触发缺失译法错误，48 组触发审稿上限，其余返回成功。
+- [推理测试](tests/services/test_inference.cpp) 和 [Responses 测试](tests/services/test_responses.cpp) 保留关键断言，覆盖普通纠正最多一次、分步最多 4 次、第 12 轮仍可确认有效稿、草稿分支、历史复用及图片保留。[DeepL 回归测试](tests/services/test_glossary.cpp) 验证标记损坏时仍在本地恢复。
+
+SSE 分帧仍由 `Stream` 处理。后续若独立拆分，可用任意分片边界测试 UTF-8、多行 data 和终止事件。
 
 ## 三、让设置草稿与保存流程各有一个负责人
 
@@ -109,10 +117,10 @@ Linux x86_64，Ryzen 7 5700G，Qt 6.11.2，Release。通过 `SqliteGlossary` 在
 
 ## 交付与回退
 
-- 下一步从第二阶段的译文约束校验开始。第三、四阶段分别迁移设置和结果接口，避免同一次修改同时影响 Controller 的两组调用方。每次提交都应能独立构建和回退。
+- 下一步从第三阶段的设置输入校验开始。第三、四阶段分别迁移设置和结果接口，避免同一次修改同时影响 Controller 的两组调用方。每次提交都应能独立构建和回退。
 - 测试随对应模块迁移。词形规则仅链接 `underlined_core`，工具和阶段测试仅链接 `underlined_inference`。SQLite、DeepL、Responses 和 UI 各保留对应集成测试。沿用现有测试辅助对象，避免先做一次全仓测试搬迁。
 - 保留 `ApiCatalog` 按视图和 ID 注册、`Lookup::wantsBoth` 统一判断、`Requester` 销毁即取消的约定。当前不引入通用插件框架，不改数据库版本和配置格式。
-- 原始 Linux Release 基线有 12 组 CTest，第一阶段扩展为 13 组，连续三轮通过，`all_qmllint` 通过。Windows x64 和 Android arm64 的应用目标编译、链接通过。真实离线模型用例跳过，未运行 KDE 可选集成测试、真机或在线服务。后续每次提交应在同一环境回放相应场景，平台改动另做目标环境验证。
+- 原始 Linux Release 基线有 12 组 CTest，第一阶段扩展为 13 组，第二阶段仍为 13 组，连续三轮通过，`all_qmllint` 通过。Windows x64 和 Android arm64 的应用目标编译、链接通过。真实离线模型用例跳过，未运行 KDE 可选集成测试、真机或在线服务。后续每次提交应在同一环境回放相应场景，平台改动另做目标环境验证。
 
 ```sh
 cmake --build build/linux-x64 -j6

@@ -13,16 +13,22 @@ private slots:
     void toolsForTask_data()
     {
         QTest::addColumn<InferenceTask>("task");
+        QTest::addColumn<Stage>("stage");
         QTest::addColumn<QStringList>("names");
-        QTest::newRow("translation") << InferenceTask::Translation << QStringList{"write_translation"};
-        QTest::newRow("dictionary") << InferenceTask::Dictionary << QStringList{"write_dictionary"};
-        QTest::newRow("combined") << InferenceTask::Both << QStringList{"write_translation", "write_dictionary"};
-        QTest::newRow("resolution") << InferenceTask::Glossary << QStringList{"write_glossary"};
+        QTest::newRow("translation") << InferenceTask::Translation << Stage::Writing
+            << QStringList{"write_translation"};
+        QTest::newRow("dictionary") << InferenceTask::Dictionary << Stage::Dictionary
+            << QStringList{"write_dictionary"};
+        QTest::newRow("combined") << InferenceTask::Both << Stage::Writing
+            << QStringList{"write_translation", "write_dictionary"};
+        QTest::newRow("resolution") << InferenceTask::Glossary << Stage::Resolution
+            << QStringList{"write_glossary"};
     }
 
     void toolsForTask()
     {
         QFETCH(InferenceTask, task);
+        QFETCH(Stage, stage);
         QFETCH(QStringList, names);
         InferenceInput input{};
         input.task = task;
@@ -32,7 +38,8 @@ private slots:
         for (const auto *spec : tools.specs)
             declared << spec->name;
         QCOMPARE(declared, names);
-        QVERIFY(!tools.requiresReply());
+        QCOMPARE(tools.parallel, task == InferenceTask::Both);
+        QCOMPARE(run.plan().stage, stage);
         QVERIFY(!tools.decode({}));
         QVERIFY(!tools.decode({{"glossary", {{"terms", QJsonArray{}}}}}));
         const ToolCall translation{"write_translation", {{"translation", "  text\n"}}};
@@ -56,6 +63,26 @@ private slots:
         QVERIFY(!writeGlossary().decode({{"translation", "text"}, {"extra", 1}}));
     }
 
+    void translationConstraints()
+    {
+        using Issue = TranslationConstraints::Issue;
+        TranslationConstraints rules{"ZH-HANS", "names", {{"水晶", 1}, {"魔力水晶", 1}}, {{"Eos", 1}}};
+        QCOMPARE(rules.check("魔力水晶和 Eos"), Issue::Missing);
+        QCOMPARE(rules.check("魔力水晶和水晶，Eos 与 Eos"), Issue::Source);
+        QCOMPARE(rules.check("魔力水晶和水晶，Eos"), Issue::None);
+        QCOMPARE(rules.check("魔力水晶和水晶，Eos"), Issue::None);
+
+        rules = {"JA", "strict"};
+        QCOMPARE(rules.check("東京のコーヒー、2 杯"), Issue::None);
+        QCOMPARE(rules.check("東京の coffee"), Issue::Source);
+        rules.language = "KO";
+        QCOMPARE(rules.check("서울 漢字 123"), Issue::None);
+        QCOMPARE(rules.check("서울 カフェ"), Issue::Source);
+        rules.language = "FR";
+        QCOMPARE(rules.check("Café 123"), Issue::None);
+        QCOMPARE(rules.check("Café 東京"), Issue::Source);
+    }
+
     void everyInflectedMentionIsRequired()
     {
         GlossarySnapshot book;
@@ -69,14 +96,15 @@ private slots:
         QCOMPARE(context["matches"]["crystals"].toString(), "水晶");
         QCOMPARE(context["headwords"]["crystals"].toString(), "crystal");
         const QJsonArray terms{QJsonObject{{"term", "crystals"}, {"kind", "name"}, {"context", "already known"}}};
-        QVERIFY(std::holds_alternative<Continue>(run.advance({{"glossary", {{"terms", terms}}}})));
-        const auto result = QJsonDocument::fromJson(run.plan().toolOutput.toUtf8());
+        const auto discovery = run.advance({{"glossary", {{"terms", terms}}}});
+        QVERIFY(std::holds_alternative<ToolReply>(discovery));
+        const auto result = std::get<ToolReply>(discovery).output;
         QCOMPARE(result["translations"]["crystal"].toString(), "水晶");
         QCOMPARE(result["translations"]["crystals"].toString(), "水晶");
         QCOMPARE(result["required_counts"]["水晶"].toInt(), 2);
         QCOMPARE(result["required_counts"]["魔力水晶"].toInt(), 1);
         const ToolCall wrong{"write_translation", {{"translation", "一颗水晶、两颗晶石和一颗魔力水晶"}}};
-        QVERIFY(std::holds_alternative<Continue>(run.advance({wrong})));
+        QVERIFY(std::holds_alternative<Correction>(run.advance({wrong})));
         const ToolCall corrected{"write_translation", {{"translation", "一颗水晶、两颗水晶和一颗魔力水晶"}}};
         const auto outcome = run.advance({corrected});
         QVERIFY(std::holds_alternative<LookupOutput>(outcome));
@@ -93,11 +121,12 @@ private slots:
         InferenceRun run(input);
         const QJsonArray terms{QJsonObject{{"term", "widget"}, {"kind", "term"}, {"context", "one concept"}},
                                QJsonObject{{"term", "widgets"}, {"kind", "term"}, {"context", "duplicate"}}};
-        QVERIFY(std::holds_alternative<Continue>(run.advance({{"glossary", {{"terms", terms}}}})));
-        const auto result = QJsonDocument::fromJson(run.plan().toolOutput.toUtf8());
+        const auto discovery = run.advance({{"glossary", {{"terms", terms}}}});
+        QVERIFY(std::holds_alternative<ToolReply>(discovery));
+        const auto result = std::get<ToolReply>(discovery).output;
         QCOMPARE(result["translate_now"].toArray(), (QJsonArray{"widget", "widgets"}));
         const ToolCall omitted{"write_translation", {{"translation", "widgets 和 widgets"}}};
-        QVERIFY(std::holds_alternative<Continue>(run.advance({omitted})));
+        QVERIFY(std::holds_alternative<Correction>(run.advance({omitted})));
         const auto outcome = run.advance({{"write_translation", {{"translation", "一个组件和多个组件"}}}});
         QVERIFY(std::holds_alternative<LookupOutput>(outcome));
         QCOMPARE(std::get<LookupOutput>(outcome).observations,
@@ -114,8 +143,9 @@ private slots:
         InferenceRun run(input);
         const QJsonArray terms{QJsonObject{{"term", "widget"}, {"kind", "term"}, {"context", "pair of devices"}},
                                QJsonObject{{"term", "gadget"}, {"kind", "term"}, {"context", "not in selection"}}};
-        QVERIFY(std::holds_alternative<Continue>(run.advance({{"glossary", {{"terms", terms}}}})));
-        const auto result = QJsonDocument::fromJson(run.plan().toolOutput.toUtf8());
+        const auto discovery = run.advance({{"glossary", {{"terms", terms}}}});
+        QVERIFY(std::holds_alternative<ToolReply>(discovery));
+        const auto result = std::get<ToolReply>(discovery).output;
         QCOMPARE(result["translate_now"].toArray(), QJsonArray{"widgets"});
         const auto outcome = run.advance({{"write_translation", {{"translation", "两个组件"}}}});
         QVERIFY(std::holds_alternative<LookupOutput>(outcome));
@@ -152,8 +182,9 @@ private slots:
             QJsonObject{{"term", "schema"}, {"kind", "term"}, {"context", "data model"}},
             QJsonObject{{"term", "odd"}, {"kind", "uncertain"}, {"context", "unsure"}},
             QJsonObject{{"term", "Port"}, {"kind", "name"}, {"context", "already settled"}}};
-        QVERIFY(std::holds_alternative<Continue>(run.advance({{"glossary", {{"terms", terms}}}})));
-        const auto result = QJsonDocument::fromJson(run.plan().toolOutput.toUtf8());
+        const auto discovery = run.advance({{"glossary", {{"terms", terms}}}});
+        QVERIFY(std::holds_alternative<ToolReply>(discovery));
+        const auto result = std::get<ToolReply>(discovery).output;
         QCOMPARE(result["allowed_verbatim"].toArray().contains("Eos"), strategy != "reader");
         QVERIFY(result["translate_now"].toArray().contains("widgets"));
         const auto out = run.advance({{"write_translation", {{"translation", "组件、曙光号、模式、奇特、港口"}}}});
@@ -176,11 +207,11 @@ private slots:
         const ToolCall leaked{"write_translation", {{"translation", "Eos at 港口"}}};
         InferenceRun normal(input);
         normal.advance({discover});
-        QVERIFY(std::holds_alternative<Continue>(normal.advance({leaked})));
+        QVERIFY(std::holds_alternative<Correction>(normal.advance({leaked})));
         QVERIFY(std::holds_alternative<LookupOutput>(normal.advance({named})));
         InferenceRun unknown(input);
         unknown.advance({{"glossary", {{"terms", QJsonArray{}}}}});
-        QVERIFY(std::holds_alternative<Continue>(unknown.advance({named})));
+        QVERIFY(std::holds_alternative<Correction>(unknown.advance({named})));
         const auto denied = unknown.advance({named});
         QVERIFY(std::holds_alternative<Failure>(denied));
         QCOMPARE(QString(std::get<Failure>(denied).reason), "untranslated_source");
@@ -188,7 +219,7 @@ private slots:
         input.policy.sourceTolerance = "strict";
         InferenceRun strict(input);
         strict.advance({discover});
-        QVERIFY(std::holds_alternative<Continue>(strict.advance({named})));
+        QVERIFY(std::holds_alternative<Correction>(strict.advance({named})));
         auto out = strict.advance({{"write_translation", {{"translation", "曙光号在港口，12 月。"}}}});
         QVERIFY(std::holds_alternative<LookupOutput>(out));
         QCOMPARE(std::get<LookupOutput>(out).observations.size(), 1);
@@ -200,7 +231,7 @@ private slots:
         input.policy.sourceTolerance = "unchecked";
         InferenceRun unchecked(input);
         unchecked.advance({discover});
-        QVERIFY(std::holds_alternative<Continue>(
+        QVERIFY(std::holds_alternative<Correction>(
             unchecked.advance({{"write_translation", {{"translation", "Eos at Port"}}}})));
         QVERIFY(std::holds_alternative<LookupOutput>(unchecked.advance({leaked})));
     }
@@ -209,36 +240,42 @@ private slots:
     {
         InferenceInput input;
         input.language = "ZH-HANS";
+        input.task = InferenceTask::Both;
         input.policy.loopConfirm = true;
         InferenceRun run(input);
+        QCOMPARE(run.plan().stage, Stage::Writing);
+        QCOMPARE(run.plan().tools.specs.size(), 1);
+        QVERIFY(!run.plan().tools.parallel);
         QCOMPARE(run.plan().preview, PreviewMode::TranslationOnly);
+        QJsonObject result;
         const auto send = [&](const ToolCall &call) {
             const auto outcome = run.advance({call});
-            QVERIFY(std::holds_alternative<Continue>(outcome));
-            QVERIFY(std::get<Continue>(outcome).appendReply);
+            QVERIFY(std::holds_alternative<ToolReply>(outcome));
+            result = std::get<ToolReply>(outcome).output;
         };
-        const auto result = [&] { return QJsonDocument::fromJson(run.plan().toolOutput.toUtf8()); };
         send({"write_translation", {{"translation", "foreign text"}}});
         QCOMPARE(run.plan().preview, PreviewMode::None);
+        QCOMPARE(run.plan().stage, Stage::Review);
+        QVERIFY(!run.plan().tools.parallel);
         QCOMPARE(run.plan().reviewDraft, "foreign text");
-        const auto root = result()["uuid"].toString();
+        const auto root = result["uuid"].toString();
         QVERIFY(!QUuid(root).isNull());
         send({"confirm-uuid", {{"uuid", root}}});
-        QCOMPARE(result()["validation"].toString(), "untranslated_source");
+        QCOMPARE(result["validation"].toString(), "untranslated_source");
         send({"edit-uuid", {{"uuid", root}, {"translation", "初版"}}});
-        const auto first = result()["uuid"].toString();
+        const auto first = result["uuid"].toString();
         QVERIFY(first != root);
-        QCOMPARE(result()["parent_uuid"].toString(), root);
+        QCOMPARE(result["parent_uuid"].toString(), root);
         send({"edit-uuid", {{"uuid", root}, {"translation", "另一版"}}});
-        QCOMPARE(result()["parent_uuid"].toString(), root);
-        QVERIFY(result()["uuid"].toString() != first);
+        QCOMPARE(result["parent_uuid"].toString(), root);
+        QVERIFY(result["uuid"].toString() != first);
         send({"write_translation", {{"translation", "全新版本"}}});
-        QVERIFY(result()["parent_uuid"].isUndefined());
+        QVERIFY(!result.contains("parent_uuid"));
         send({"view-uuid", {{"uuid", first}}});
-        QCOMPARE(result()["translation"].toString(), "初版");
+        QCOMPARE(result["translation"].toString(), "初版");
         QCOMPARE(run.plan().reviewDraft, "全新版本");
         send({"view-uuid", {{"uuid", QUuid::createUuid().toString(QUuid::WithoutBraces)}}});
-        QCOMPARE(result()["error"].toString(), "unknown_uuid");
+        QCOMPARE(result["error"].toString(), "unknown_uuid");
         QCOMPARE(run.plan().reviewDraft, "全新版本");
         const auto confirmed = run.advance({{"confirm-uuid", {{"uuid", first}}}});
         QVERIFY(std::holds_alternative<LookupOutput>(confirmed));
@@ -246,13 +283,28 @@ private slots:
 
         InferenceRun fresh(input);
         QVERIFY(std::holds_alternative<Failure>(fresh.advance({{"confirm-uuid", {{"uuid", first}}}})));
-        InferenceRun endless(input);
-        const ToolCall write{"write_translation", {{"translation", "草稿"}}};
-        for (int i = 0; i < 11; ++i)
-            QVERIFY(std::holds_alternative<Continue>(endless.advance({write})));
-        const auto failure = endless.advance({write});
+    }
+
+    void lastReviewTurnOnlyAllowsConfirmation()
+    {
+        DraftHistory drafts;
+        const TranslationConstraints rules{"ZH-HANS", "strict"};
+        const auto saved = drafts.apply(Translation{"草稿"}, rules);
+        QVERIFY(std::holds_alternative<ToolReply>(saved));
+        const auto uuid = std::get<ToolReply>(saved).output["uuid"].toString();
+        for (int i = 2; i < 12; ++i) {
+            const auto viewed = drafts.apply(DraftAction{DraftAction::View, uuid, {}}, rules);
+            QVERIFY(std::holds_alternative<ToolReply>(viewed));
+            QCOMPARE(std::get<ToolReply>(viewed).output["remaining_calls"].toInt(), 12 - i);
+        }
+        auto endless = drafts;
+        const auto confirmed = drafts.apply(DraftAction{DraftAction::Confirm, uuid, {}}, rules);
+        QVERIFY(std::holds_alternative<LookupOutput>(confirmed));
+        QCOMPARE(std::get<LookupOutput>(confirmed).translation, "草稿");
+        const auto failure = endless.apply(Translation{"草稿"}, rules);
         QVERIFY(std::holds_alternative<Failure>(failure));
         QCOMPARE(QString(std::get<Failure>(failure).reason), "review_limit");
+        QVERIFY(std::get<Failure>(failure).retryable);
     }
 
     void checkpointsAreBounded()
@@ -260,11 +312,13 @@ private slots:
         InferenceInput input;
         input.policy.sequentialThinking = true;
         InferenceRun run(input);
-        for (int i = 1; i <= maxThinkingSteps; ++i) {
+        for (int i = 1; i <= 4; ++i) {
             QCOMPARE(run.plan().tools.specs.first()->name, "sequential_thinking");
             const ToolCall step{"sequential_thinking", {{"thought", "Terminology checked"}, {"thoughtNumber", i},
                                                        {"totalThoughts", maxThinkingSteps}, {"nextThoughtNeeded", true}}};
-            QVERIFY(std::holds_alternative<Continue>(run.advance({step})));
+            const auto outcome = run.advance({step});
+            QVERIFY(std::holds_alternative<ToolReply>(outcome));
+            QCOMPARE(std::get<ToolReply>(outcome).output["nextThoughtNeeded"].toBool(), i < 4);
         }
         QCOMPARE(run.plan().tools.specs.first()->name, "write_translation");
         InferenceRun bad(input);
@@ -287,9 +341,11 @@ private slots:
         for (const auto &mode : TranslationPolicy::tolerances) {
             input.policy.sourceTolerance = mode;
             InferenceRun run(input);
-            QVERIFY(std::holds_alternative<Continue>(run.advance({discover})));
+            QVERIFY(std::holds_alternative<ToolReply>(run.advance({discover})));
+            QCOMPARE(run.plan().stage, Stage::Thinking);
             const auto checkpoint = run.plan().instructions;
-            QVERIFY(std::holds_alternative<Continue>(run.advance({step})));
+            QVERIFY(std::holds_alternative<ToolReply>(run.advance({step})));
+            QCOMPARE(run.plan().stage, Stage::Writing);
             const auto writing = run.plan().instructions;
             for (const auto &instructions : {checkpoint, writing}) {
                 QVERIFY(instructions.contains("required_counts"));
@@ -307,22 +363,27 @@ private slots:
         input.glossary = {true, "Voyage", {{13, "Port City", "港城"}}};
         InferenceRun run(input);
         QCOMPARE(run.plan().preview, PreviewMode::None);
-        QVERIFY(run.plan().tools.requiresReply());
+        QCOMPARE(run.plan().stage, Stage::Discovery);
+        QVERIFY(!run.plan().tools.parallel);
         QCOMPARE(run.plan().tools.specs.first()->name, "glossary");
         const QJsonArray terms{
             QJsonObject{{"term", "Eos"}, {"kind", "name"}, {"context", "  a  ship "}},
             QJsonObject{{"term", "Eos"}, {"kind", "name"}, {"context", "duplicate"}},
             QJsonObject{{"term", "Port"}, {"kind", "name"}, {"context", "fragment"}},
             QJsonObject{{"term", "invented"}, {"kind", "name"}, {"context", "unrelated"}}};
-        QVERIFY(std::holds_alternative<Continue>(run.advance({{"glossary", {{"terms", terms}}}})));
+        const auto discovery = run.advance({{"glossary", {{"terms", terms}}}});
+        QVERIFY(std::holds_alternative<ToolReply>(discovery));
         QCOMPARE(run.plan().preview, PreviewMode::TranslationOnly);
-        QVERIFY(!run.plan().tools.requiresReply());
-        const auto reply = QJsonDocument::fromJson(run.plan().toolOutput.toUtf8());
+        QCOMPARE(run.plan().stage, Stage::Writing);
+        QVERIFY(run.plan().tools.parallel);
+        const auto reply = std::get<ToolReply>(discovery).output;
         QCOMPARE(reply["allowed_verbatim"].toArray(), QJsonArray{"Eos"});
         QCOMPARE(reply["translations"]["Port City"].toString(), "港城");
         const ToolCall missing{"write_translation", {{"translation", "Eos 前往港口"}}};
-        QVERIFY(std::holds_alternative<Continue>(run.advance({missing})));
-        QCOMPARE(QJsonDocument::fromJson(run.plan().toolOutput.toUtf8()), reply);
+        const auto correction = run.advance({missing});
+        QVERIFY(std::holds_alternative<Correction>(correction));
+        QCOMPARE(QString(std::get<Correction>(correction).reason), "missing_glossary_terms");
+        QCOMPARE(run.plan().stage, Stage::Writing);
         const auto outcome = run.advance({{"write_translation", {{"translation", "Eos 前往港城"}}}});
         QVERIFY(std::holds_alternative<LookupOutput>(outcome));
         const auto &out = std::get<LookupOutput>(outcome);

@@ -1,0 +1,13 @@
+#pragma once
+
+#include "input.h"
+#include "translationconstraints.h"
+
+namespace Inference::Prompts {
+QString content(const InferenceInput &input);
+QString instructions(const InferenceInput &input, bool combined);
+QString discovery(const QString &strategy);
+QString thinking(const TranslationConstraints &constraints, bool hasMatches);
+QString review(int maxTurns);
+QString correction(TranslationConstraints::Issue issue);
+}

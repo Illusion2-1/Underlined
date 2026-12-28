@@ -55,6 +55,36 @@ class ResponsesTests : public QObject
 {
     Q_OBJECT
 private slots:
+    void correctionReusesHistory()
+    {
+        for (const auto route : {OpenAI::Route::ApiKey, OpenAI::Route::ChatGpt}) {
+            InferenceInput input;
+            input.input = "stone";
+            input.language = "ZH-HANS";
+            input.glossary = {true, {}, {{0, "stone", "石头"}}};
+            OpenAI::Codec codec(input, route);
+            auto terms = call("glossary", {{"terms", QJsonArray{}}});
+            const auto missingId = codec.complete(response({terms}));
+            QVERIFY(std::holds_alternative<Inference::Failure>(missingId));
+            QCOMPARE(QString(std::get<Inference::Failure>(missingId).reason), "invalid_glossary_call");
+            QCOMPARE(codec.plan().stage, Inference::Stage::Discovery);
+
+            terms["call_id"] = "terms";
+            const auto discovery = codec.complete(response({terms}));
+            QVERIFY(std::holds_alternative<Inference::ToolReply>(discovery));
+            const auto before = codec.requestBody();
+            QCOMPARE(before["input"].toArray().size(), 3);
+            const auto wrong = call("write_translation", {{"translation", "石块"}});
+            const auto correction = codec.complete(response({wrong}));
+            QVERIFY(std::holds_alternative<Inference::Correction>(correction));
+            const auto after = codec.requestBody();
+            QCOMPARE(after["input"], before["input"]);
+            QCOMPARE(after["tools"], before["tools"]);
+            QVERIFY(after["instructions"] != before["instructions"]);
+            QVERIFY(std::holds_alternative<LookupOutput>(codec.complete(response({translation()}))));
+        }
+    }
+
     void imageHistoryWithCheckpointsAndReview()
     {
         for (const auto route : {OpenAI::Route::ApiKey, OpenAI::Route::ChatGpt}) {
@@ -75,10 +105,10 @@ private slots:
             QCOMPARE(original["content"][1]["type"].toString(), "input_image");
             auto step = send("sequential_thinking", "thought", {{"thought", "Photo label"}, {"thoughtNumber", 1},
                              {"totalThoughts", 1}, {"nextThoughtNeeded", false}});
-            QVERIFY(std::holds_alternative<Inference::Continue>(step));
+            QVERIFY(std::holds_alternative<Inference::ToolReply>(step));
             QCOMPARE(codec.requestBody()["input"][0], original);
             auto draft = send("write_translation", "draft", {{"translation", "标签"}});
-            QVERIFY(std::holds_alternative<Inference::Continue>(draft));
+            QVERIFY(std::holds_alternative<Inference::ToolReply>(draft));
             const auto body = codec.requestBody();
             QCOMPARE(body["input"].toArray().size(), 5);
             QCOMPARE(body["input"][0], original);
