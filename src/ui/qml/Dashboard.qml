@@ -18,7 +18,7 @@ Flickable {
     readonly property var target: config.targets.find(option => option.id === config.language)
     readonly property var pair: config.offlineModels.find(item => item.id === config.offlineModel)
     readonly property bool ready: config.offline ? !!controller.offline.installed?.includes(config.offlineModel)
-                                                 : service?.id === "chatgpt" ? !!controller.chatgpt.ready : !!service?.ready
+                                                 : service?.chatgpt ? !!controller.chatgpt.ready : !!service?.ready
     readonly property string provider: service ? service.label : qsTrId("dashboard.unavailable")
 
     ColumnLayout {
@@ -77,7 +77,7 @@ Flickable {
                         text: page.controller.status || (page.controller.keyringBusy ? qsTrId("settings.busy")
                               : page.ready ? qsTrId("dashboard.idle")
                               : page.config.offline ? qsTrId("offline.absent")
-                              : page.service?.id === "chatgpt" ? qsTrId("chatgpt.setup") : qsTrId("dashboard.noKey"))
+                              : page.service?.chatgpt ? qsTrId("chatgpt.setup") : qsTrId("dashboard.noKey"))
                     }
                 }
                 Text {
@@ -195,7 +195,7 @@ Flickable {
             Text {
                 text: page.config.offline ? (page.ready ? qsTrId("offline.hint") : qsTrId("offline.missing"))
                       : page.ready ? qsTrId("dashboard.hint")
-                      : page.service?.id === "chatgpt" ? qsTrId("chatgpt.signInRequired") : qsTrId("dashboard.setup")
+                      : page.service?.chatgpt ? qsTrId("chatgpt.signInRequired") : qsTrId("dashboard.setup")
                 Layout.fillWidth: true; wrapMode: Text.Wrap
                 color: "#68738a"; font.pixelSize: 13
             }

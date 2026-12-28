@@ -10,7 +10,7 @@ bool validTerm(const QString &source)
 }
 
 GlossaryService::GlossaryService(const RequestFactory &factory, GlossaryRepository &repository)
-    : repository(repository), resolver(factory)
+    : factory(factory), repository(repository), resolver(factory)
 {
     connect(&resolver, &GlossaryResolver::ready, this, &GlossaryService::resolveNext);
     connect(&resolver, &GlossaryResolver::changed, this, &GlossaryService::changed);
@@ -21,13 +21,13 @@ GlossaryService::GlossaryService(const RequestFactory &factory, GlossaryReposito
     });
 }
 
-void GlossaryService::configure(const Settings &next, bool canInfer)
+void GlossaryService::configure(const Settings &next)
 {
     resolver.cancel();
     settings = next;
-    inference = canInfer && !settings.offline();
+    capabilities = factory.translationCapabilities(settings.translator);
     auto language = settings.language;
-    if (settings.offline()) {
+    if (capabilities.testFlag(Capability::Offline)) {
         language = settings.offlineModel.section('_', 1).toUpper();
         if (language == "EN")
             language = "EN-US";
@@ -78,7 +78,7 @@ bool GlossaryService::afterWrite(bool saved, bool manual)
 }
 
 bool GlossaryService::saveBook(int id, const QString &name, const QString &description, int threshold,
-                               const QString &provider, const QString &model)
+                               const QString &model)
 {
     const auto title = name.trimmed();
     if ((id && id != data.active.id) || title.isEmpty() || title.size() > 80 || description.size() > 2000
@@ -89,11 +89,10 @@ bool GlossaryService::saveBook(int id, const QString &name, const QString &descr
             return reject("glossary.duplicate");
 
     GlossaryBook book{id, title, description.trimmed(), threshold};
-    if (id)
-        book.models = data.active.models;
-    book.models.insert(provider, model.trimmed());
+    if (canResolve())
+        book.models.insert(settings.translator, model.trimmed());
     const bool saved = afterWrite(repository.saveBook(book), true);
-    if (saved && id && inference)
+    if (saved && id && canResolve())
         resolver.schedule();
     return saved;
 }
@@ -137,7 +136,7 @@ bool GlossaryService::removeTerm(int id)
 
 void GlossaryService::record(const QString &source, const QList<TermObservation> &observations)
 {
-    if (!data.active.id || !inference || observations.isEmpty())
+    if (!data.active.id || !canDiscover() || observations.isEmpty())
         return;
     QList<TermObservation> accepted;
     for (const auto &item : observations) {
@@ -147,7 +146,7 @@ void GlossaryService::record(const QString &source, const QList<TermObservation>
             continue;
         accepted.append(item);
     }
-    if (afterWrite(repository.record(data.active.id, data.language, source, accepted), false))
+    if (afterWrite(repository.record(data.active.id, data.language, source, accepted), false) && canResolve())
         resolver.schedule();
 }
 
@@ -159,7 +158,7 @@ void GlossaryService::retry()
 
 void GlossaryService::resolveNext()
 {
-    if (!data.active.id || !inference || resolver.current())
+    if (!data.active.id || !canResolve() || resolver.current())
         return;
     const auto *term = resolver.next(data);
     if (!term)
@@ -171,6 +170,6 @@ void GlossaryService::resolveNext()
         return;
     }
     query.resolution = TermResolutionInput{data.active.description, summaries,
-        data.active.models.value(settings.translator, data.active.defaultModel)};
+        data.active.models.value(settings.translator)};
     resolver.start(query, {data.active.id, data.active.description, data.language, term->id, term->source, {}});
 }

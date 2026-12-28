@@ -38,13 +38,13 @@ Controller::Controller(Session &session, GlossaryService &terms, ScreenCapture &
     AppSettings store;
     preferredLogLevel = store.logLevel();
     languages.select(store.value("uiLanguage").toString());
-    for (const auto &info : catalog.translations) {
+    for (const auto &info : catalog.services) {
         if (info.chatgpt) {
             account = info.chatgpt;
             connect(account.get(), &ChatGptAccount::changed, this, &Controller::chatGptChanged);
             connect(account.get(), &ChatGptAccount::welcome, this, &Controller::chatGptWelcome);
             connect(account.get(), &ChatGptAccount::accountChanged, this, [this] {
-                if (settings.usesChatGpt()) {
+                if (this->catalog.usesChatGpt(settings)) {
                     this->session.dismiss();
                     configureGlossary();
                 }
@@ -56,8 +56,6 @@ Controller::Controller(Session &session, GlossaryService &terms, ScreenCapture &
         }
         if (!info.defaultBaseUrl.isEmpty())
             settings.baseUrls.insert(info.id, store.value("baseUrls/" + info.id).toString());
-    }
-    for (const auto &info : catalog.translations + catalog.dictionaries) {
         if (!info.keyEnv.isEmpty())
             settings.apiKeys.insert(info.keyEnv, qEnvironmentVariable(qPrintable(info.keyEnv)));
     }
@@ -73,7 +71,10 @@ Controller::Controller(Session &session, GlossaryService &terms, ScreenCapture &
     const auto oldDictionary = store.value("english", false).toBool() ? "free-dictionary" : "openai-responses";
     settings.dictionary = store.value("dictionaryId", oldDictionary).toString();
     settings.model = store.value("model", settings.model).toString();
-    for (const auto &id : catalog.inferenceIds) {
+    for (const auto &service : catalog.services) {
+        if (!service.capabilities.testFlag(Capability::ReasoningEffort))
+            continue;
+        const auto &id = service.id;
         const auto effort = store.value("reasoningEffort/" + id).toString();
         if (Settings::effortLevels.contains(effort))
             settings.reasoningEfforts.insert(id, effort);
@@ -85,7 +86,7 @@ Controller::Controller(Session &session, GlossaryService &terms, ScreenCapture &
     connect(&terms, &GlossaryService::changed, this, &Controller::glossaryChanged);
     configureGlossary();
     Log::write(Log::Info, "settings.loaded", settingsLogFields());
-    if (settings.usesChatGpt())
+    if (this->catalog.usesChatGpt(settings))
         prepareChatGpt();
     if (usesApiKey(settings))
         prepareOnline();
@@ -119,7 +120,8 @@ Controller::Controller(Session &session, GlossaryService &terms, ScreenCapture &
     connect(&session, &Session::measured, this, [this](const RequestUsage &usage) {
         Usage::record(usage);
         emit usageChanged();
-        if (usage.service != "chatgpt" && this->catalog.inferenceIds.contains(usage.service))
+        const auto *service = this->catalog.find(usage.view, usage.service);
+        if (service && !service->chatgpt && service->capabilities.testFlag(Capability::Inference))
             updateQuota(usage.service, usage.quotas);
     });
     connect(&session, &Session::translated, this, [this] {
@@ -152,8 +154,7 @@ QVariantMap Controller::glossary() const
     QVariantMap current;
     if (book.id) {
         current = {{"id", book.id}, {"name", book.name}, {"description", book.description},
-                   {"threshold", book.threshold}, {"apiModel", book.models.value("openai-responses")},
-                   {"chatModel", book.models.value("chatgpt")}};
+                   {"threshold", book.threshold}, {"model", book.models.value(settings.translator)}};
     }
     QVariantList entries;
     for (const auto &entry : data.entries) {
@@ -161,13 +162,13 @@ QVariantMap Controller::glossary() const
                                    {"automatic", entry.automatic}, {"contextCount", entry.contextCount}});
     }
     return {{"books", books}, {"active", book.id}, {"book", current}, {"entries", entries},
-            {"language", data.language}, {"inference", terms.canInfer()}, {"resolving", terms.resolving()},
-            {"failed", terms.failed()}, {"error", terms.error()}};
+            {"language", data.language}, {"discovery", terms.canDiscover()}, {"resolution", terms.canResolve()},
+            {"resolving", terms.resolving()}, {"failed", terms.failed()}, {"error", terms.error()}};
 }
 
 void Controller::configureGlossary()
 {
-    terms.configure(settings, catalog.inferenceIds.contains(settings.translator));
+    terms.configure(settings);
 }
 
 QVariantMap Controller::preferences() const
@@ -192,42 +193,54 @@ QVariantMap Controller::preferences() const
     QVariantList efforts{QVariantMap{{"id", "default"}, {"label", qtTrId("effort.default")}}};
     for (const auto &level : Settings::effortLevels)
         efforts.append(QVariantMap{{"id", level}, {"label", qtTrId(qPrintable("effort." + level))}});
-    QVariantList credentials;
+    const auto *translator = catalog.find(View::Translation, settings.translator);
+    const auto *dictionary = catalog.find(View::Dictionary, settings.dictionary);
+    const bool offline = catalog.offline(settings);
+    QVariantList translators, dictionaries, credentials, endpoints, quotaServices;
     QSet<QString> seen;
-    const auto describe = [&](const QList<ApiInfo> &services) {
-        QVariantList options;
-        for (const auto &service : services) {
-            const auto &env = service.keyEnv;
-            const bool ready = service.chatgpt ? service.chatgpt->state()["ready"].toBool()
-                                               : env.isEmpty() || !settings.apiKeys.value(env).isEmpty();
-            const auto label = languages.translate(nullptr, qPrintable("service." + service.id));
-            options.append(QVariantMap{{"id", service.id}, {"label", label.isEmpty() ? service.label : label},
-                                       {"ready", ready}, {"key", env}, {"keyLabel", service.keyLabel},
-                                       {"offline", bool(service.offline)},
-                                       {"reasoningEffort", settings.reasoningEfforts.value(service.id, "default")},
-                                       {"defaultBaseUrl", service.defaultBaseUrl},
-                                       {"canRefresh", bool(service.fetchQuota)}});
-            if (!env.isEmpty() && !seen.contains(env)) {
-                const bool managed = storedKeys.contains(env) || settings.apiKeys.value(env) != environment.value(env);
-                const bool stored = ready && storedKeys.value(env).toString() == settings.apiKeys.value(env);
-                credentials.append(QVariantMap{{"id", env}, {"label", service.keyLabel}, {"ready", ready},
-                                               {"managed", managed}, {"stored", stored}});
-                seen.insert(env);
-            }
+    for (const auto &service : catalog.services) {
+        const auto &env = service.keyEnv;
+        const bool ready = service.chatgpt ? service.chatgpt->state()["ready"].toBool()
+                                           : env.isEmpty() || !settings.apiKeys.value(env).isEmpty();
+        const auto label = languages.translate(nullptr, qPrintable("service." + service.id));
+        const QVariantMap option{{"id", service.id}, {"label", label.isEmpty() ? service.label : label},
+                                 {"ready", ready}, {"key", env}, {"keyLabel", service.keyLabel},
+                                 {"offline", service.capabilities.testFlag(Capability::Offline)},
+                                 {"chatgpt", bool(service.chatgpt)},
+                                 {"inference", service.capabilities.testFlag(Capability::Inference)},
+                                 {"supportsEffort", service.capabilities.testFlag(Capability::ReasoningEffort)},
+                                 {"reasoningEffort", settings.reasoningEfforts.value(service.id, "default")},
+                                 {"defaultBaseUrl", service.defaultBaseUrl},
+                                 {"canRefresh", bool(service.fetchQuota)}};
+        if (service.supports(View::Translation))
+            translators.append(option);
+        if (service.supports(View::Dictionary))
+            dictionaries.append(option);
+        if (!service.defaultBaseUrl.isEmpty())
+            endpoints.append(option);
+        if (&service == translator || (&service == dictionary && !offline && service.id != settings.translator
+                                        && service.capabilities.testFlag(Capability::Inference)))
+            quotaServices.append(option);
+        if (!env.isEmpty() && !seen.contains(env)) {
+            const bool managed = storedKeys.contains(env) || settings.apiKeys.value(env) != environment.value(env);
+            const bool stored = ready && storedKeys.value(env).toString() == settings.apiKeys.value(env);
+            credentials.append(QVariantMap{{"id", env}, {"label", service.keyLabel}, {"ready", ready},
+                                           {"managed", managed}, {"stored", stored}});
+            seen.insert(env);
         }
-        return options;
-    };
-    const auto translators = describe(catalog.translations);
-    const auto dictionaries = describe(catalog.dictionaries);
+    }
     return {{"translators", translators}, {"dictionaries", dictionaries}, {"credentials", credentials},
-            {"storeAvailable", bool(vault)}, {"inferenceIds", catalog.inferenceIds}, {"baseUrls", baseUrls},
+            {"storeAvailable", bool(vault)}, {"baseUrls", baseUrls},
+            {"endpoints", endpoints}, {"quotaServices", quotaServices},
+            {"translationChatGpt", translator && translator->chatgpt},
+            {"dictionaryChatGpt", dictionary && dictionary->chatgpt},
             {"effortLevels", efforts},
             {"uiLanguages", languages.options("ui")}, {"uiLanguage", languages.uiLanguage()},
             {"targets", languages.options("targets")}, {"ocrOptions", languages.options("ocr")},
             {"translationId", settings.translator}, {"dictionaryId", settings.dictionary},
             {"offlineModels", pairs}, {"offlineModel", settings.offlineModel},
             {"closeOnClickOutside", settings.closeOnClickOutside},
-            {"offline", settings.offline()}, {"configDir", QDir::toNativeSeparators(AppSettings::directory())},
+            {"offline", offline}, {"configDir", QDir::toNativeSeparators(AppSettings::directory())},
             {"language", settings.language}, {"model", settings.model}, {"ocr", settings.ocrLanguages}};
 }
 
@@ -258,7 +271,7 @@ void Controller::removeModel(const QString &id)
 {
     if (!models)
         return;
-    if (settings.offline() && settings.offlineModel == id)
+    if (catalog.offline(settings) && settings.offlineModel == id)
         session.dismiss();
     models->remove(id);
 }
@@ -302,21 +315,19 @@ void Controller::refreshQuota()
         Log::write(Log::Debug, "quota.refresh_skipped", {{"reason", busy ? "keyring_busy" : "already_loading"}});
         return;
     }
-    for (const auto &service : catalog.translations) {
-        if (service.id != id || !service.fetchQuota)
-            continue;
-        const auto url = settings.baseUrls.value(id);
-        const auto base = parseBaseUrl(url.isEmpty() ? service.defaultBaseUrl : url);
-        if (!base.isValid())
-            return updateQuota(id, tl::make_unexpected(qtTrId("error.baseUrl")));
-        Log::write(Log::Debug, "quota.refresh_started", {{"service", service.id}});
-        limits.insert(id, QVariantMap{{"loading", true}});
-        emit quotasChanged();
-        quotaContext = std::make_unique<QObject>();
-        service.fetchQuota(base, settings.apiKeys.value(service.keyEnv), quotaContext.get(),
-                           [this, id](QuotaResult result) { updateQuota(id, result); });
+    const auto *service = catalog.find(View::Translation, id);
+    if (!service || !service->fetchQuota)
         return;
-    }
+    const auto url = settings.baseUrls.value(id);
+    const auto base = parseBaseUrl(url.isEmpty() ? service->defaultBaseUrl : url);
+    if (!base.isValid())
+        return updateQuota(id, tl::make_unexpected(qtTrId("error.baseUrl")));
+    Log::write(Log::Debug, "quota.refresh_started", {{"service", id}});
+    limits.insert(id, QVariantMap{{"loading", true}});
+    emit quotasChanged();
+    quotaContext = std::make_unique<QObject>();
+    service->fetchQuota(base, settings.apiKeys.value(service->keyEnv), quotaContext.get(),
+                        [this, id](QuotaResult result) { updateQuota(id, result); });
 }
 
 void Controller::begin(bool ocr)

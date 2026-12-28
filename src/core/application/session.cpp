@@ -86,6 +86,7 @@ void Session::begin(CaptureMode mode, const Settings &settings)
                {"mode", mode == CaptureMode::Text ? "text" : "ocr"}});
     phase = Phase::Selecting;
     query = {View::Translation, {}, settings};
+    capabilities = factory.translationCapabilities(settings.translator);
     emit status(mode == CaptureMode::Text ? qtTrId("status.text") : qtTrId("status.ocr"));
     capture.start(generation, mode, settings.ocrLanguages);
 }
@@ -115,9 +116,14 @@ void Session::dismiss()
     emit status({});
 }
 
+bool Session::switchable() const
+{
+    return !query.text.isEmpty() && !capabilities.testFlag(Capability::Offline);
+}
+
 void Session::toggle()
 {
-    if (query.text.isEmpty() || query.settings.offline())
+    if (!switchable())
         return;
     query.view = query.view == View::Translation ? View::Dictionary : View::Translation;
     Log::write(Log::Debug, "session.view_changed", {{"session", sessionId}, {"view", viewName(query.view)}});
@@ -145,7 +151,7 @@ void Session::lookup()
         Log::write(Log::Debug, "lookup.cache_hit", {{"session", sessionId}, {"view", viewName(query.view)}});
         return show(translating ? cache.translation : QString{});
     }
-    pendingBoth = query.wantsBoth();
+    pendingBoth = query.wantsBoth(capabilities);
     QJsonObject context{{"session", sessionId}, {"request", qint64(generation)},
                         {"task", pendingBoth ? "both" : viewName(query.view)}};
     Log::write(Log::Debug, "lookup.preparing", context);
@@ -166,21 +172,29 @@ void Session::lookup()
     context["service"] = service;
     Log::write(Log::Info, "lookup.started", context);
     phaseTimer.start();
-    if (translating) {
+    if (translating && capabilities.testFlag(Capability::Streaming)) {
+        connect(active.get(), &Requester::previewCleared, this, [this, id] {
+            if (id != generation || phase != Phase::Waiting || !active || draft.isEmpty())
+                return;
+            draft.clear();
+            if (query.view == View::Translation)
+                waiting();
+        });
         connect(active.get(), &Requester::preview, this, [this, id](const QString &text) {
             if (id != generation || phase != Phase::Waiting || !active || text.isEmpty() || text == draft)
                 return;
             draft = text;
             if (query.view == View::Translation)
-                emit present({anchor, query.view, draft, false, true, {}, false, true});
+                emit present({anchor, query.view, draft, false, switchable(), {}, false, true});
         });
     }
     connect(active.get(), &Requester::finished, this,
-            [this, id, service, context](LookupResult result, bool retryable) {
+            [this, id, service, view = query.view, context](LookupResult result, bool retryable) {
         if (id != generation || phase != Phase::Waiting || !active)
             return;
         auto usage = active->usage();
         usage.service = service;
+        usage.view = view;
         usage.failed = !result;
         if (result && !result->translation.isEmpty())
             usage.characters = query.text.toUcs4().size();
@@ -202,7 +216,7 @@ void Session::waiting()
     const QString message = query.view == View::Translation ? qtTrId("status.translating") : qtTrId("status.dictionary");
     emit status(message);
     const bool preview = query.view == View::Translation && !draft.isEmpty();
-    emit present({anchor, query.view, preview ? draft : message, false, !query.settings.offline(), {}, false, preview});
+    emit present({anchor, query.view, preview ? draft : message, false, switchable(), {}, false, preview});
 }
 
 void Session::accept(LookupResult result, bool retryable)
@@ -245,7 +259,7 @@ void Session::show(const QString &message, bool error, bool retryable)
                {"error", error}, {"retryable", retryable}});
     phase = retryable ? Phase::Retryable : Phase::Showing;
     emit status(error ? qtTrId("status.error") : qtTrId("status.done"));
-    Presentation data{anchor, query.view, message, error, !query.text.isEmpty() && !query.settings.offline(), {}, retryable};
+    Presentation data{anchor, query.view, message, error, switchable(), {}, retryable};
     if (!error && query.view == View::Dictionary)
         data.entries = cache.entries;
     emit present(data);

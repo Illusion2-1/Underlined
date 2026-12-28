@@ -8,6 +8,7 @@ class Preview
 public:
     bool update(const QJsonObject &event, Route route, Inference::PreviewMode mode);
     QString takeChangedText();
+    bool hasText() const { return !lastPreview.isEmpty(); }
 
 private:
     int translationIndex = -1;

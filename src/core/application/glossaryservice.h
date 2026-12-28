@@ -8,15 +8,15 @@ class GlossaryService final : public QObject
     Q_OBJECT
 public:
     GlossaryService(const RequestFactory &factory, GlossaryRepository &repository);
-    void configure(const Settings &settings, bool canInfer);
+    void configure(const Settings &settings);
     const GlossarySnapshot &snapshot() const { return data; }
-    bool canInfer() const { return inference; }
+    bool canDiscover() const { return capabilities.testFlag(Capability::GlossaryDiscovery); }
+    bool canResolve() const { return capabilities.testFlag(Capability::GlossaryResolution); }
     int resolving() const { return resolver.current(); }
     bool failed() const { return resolver.hasFailures(); }
     QString error() const { return problem.isEmpty() ? resolver.error() : problem; }
     QStringList contexts(int termId) const;
-    bool saveBook(int id, const QString &name, const QString &description, int threshold,
-                  const QString &provider, const QString &model);
+    bool saveBook(int id, const QString &name, const QString &description, int threshold, const QString &model);
     bool activate(int id);
     bool removeBook(int id);
     bool saveTerm(int id, const QString &source, const QString &translation);
@@ -37,10 +37,11 @@ private:
     bool reject(const char *message);
     void resolveNext();
 
+    const RequestFactory &factory;
     GlossaryRepository &repository;
     GlossarySnapshot data;
     Settings settings;
-    bool inference = false;
+    Capabilities capabilities;
     QString problem;
     GlossaryResolver resolver;
 };

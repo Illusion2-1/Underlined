@@ -10,16 +10,13 @@
 QJsonObject Controller::settingsLogFields() const
 {
     // Only report identifiers confirmed by the service and language catalogs.
-    const auto registered = [](const QList<ApiInfo> &services, const QString &id) {
-        for (const auto &service : services)
-            if (service.id == id)
-                return service.id;
-        return QStringLiteral("unknown");
+    const auto registered = [this](View view, const QString &id) {
+        return catalog.find(view, id) ? id : QStringLiteral("unknown");
     };
-    QJsonObject fields{{"offline", settings.offline()}, {"ui_language", languages.uiLanguage()},
-                       {"translator", registered(catalog.translations, settings.translator)}};
-    if (!settings.offline()) {
-        fields["dictionary"] = registered(catalog.dictionaries, settings.dictionary);
+    QJsonObject fields{{"offline", catalog.offline(settings)}, {"ui_language", languages.uiLanguage()},
+                       {"translator", registered(View::Translation, settings.translator)}};
+    if (!catalog.offline(settings)) {
+        fields["dictionary"] = registered(View::Dictionary, settings.dictionary);
         fields["target"] = settings.language;
     }
     return fields;
@@ -55,12 +52,11 @@ bool Controller::setLogLevel(const QString &level)
 
 bool Controller::usesApiKey(const Settings &values) const
 {
-    if (values.offline())
+    if (catalog.offline(values))
         return false;
-    for (const auto &info : catalog.translations + catalog.dictionaries)
-        if (!info.keyEnv.isEmpty() && (info.id == values.translator || info.id == values.dictionary))
-            return true;
-    return false;
+    const auto *translator = catalog.find(View::Translation, values.translator);
+    const auto *dictionary = catalog.find(View::Dictionary, values.dictionary);
+    return (translator && !translator->keyEnv.isEmpty()) || (dictionary && !dictionary->keyEnv.isEmpty());
 }
 
 void Controller::prepareOnline()
@@ -108,7 +104,7 @@ void Controller::apply(const QVariantMap &values)
         return;
     auto next = settings;
     const auto urls = values.value("baseUrls").toMap();
-    for (const auto &service : catalog.translations) {
+    for (const auto &service : catalog.services) {
         if (service.defaultBaseUrl.isEmpty() || !urls.contains(service.id))
             continue;
         const auto url = urls.value(service.id).toString().trimmed();
@@ -121,7 +117,7 @@ void Controller::apply(const QVariantMap &values)
 
     const auto uiLanguage = values.value("uiLanguage", languages.uiLanguage()).toString();
     next.translator = values.value("translationId", settings.translator).toString();
-    if (next.offline() && models) {
+    if (catalog.offline(next) && models) {
         const auto id = values.value("offlineModel", settings.offlineModel).toString();
         const auto pairs = models->pairs();
         if (std::none_of(pairs.cbegin(), pairs.cend(), [&](const auto &pair) { return pair.id() == id; })) {
@@ -132,7 +128,8 @@ void Controller::apply(const QVariantMap &values)
     }
     next.dictionary = values.value("dictionaryId", settings.dictionary).toString();
     next.model = values.value("model", settings.model).toString();
-    if (catalog.inferenceIds.contains(next.translator) && values.contains("reasoningEffort")) {
+    if (values.contains("reasoningEffort")
+        && catalog.capabilities(View::Translation, next.translator).testFlag(Capability::ReasoningEffort)) {
         const auto effort = values.value("reasoningEffort").toString();
         if (Settings::effortLevels.contains(effort))
             next.reasoningEfforts.insert(next.translator, effort);
@@ -201,7 +198,7 @@ void Controller::apply(const QVariantMap &values)
 void Controller::commit(const Settings &next, const QString &uiLanguage)
 {
     session.dismiss();
-    if (models && settings.offline() && (!next.offline() || next.offlineModel != settings.offlineModel))
+    if (models && catalog.offline(settings) && (!catalog.offline(next) || next.offlineModel != settings.offlineModel))
         models->unload();
     if (settings.translator != next.translator || settings.dictionary != next.dictionary ||
         settings.model != next.model || settings.baseUrls != next.baseUrls ||
@@ -211,7 +208,7 @@ void Controller::commit(const Settings &next, const QString &uiLanguage)
         emit quotasChanged();
     }
     settings = next;
-    if (settings.usesChatGpt())
+    if (catalog.usesChatGpt(settings))
         prepareChatGpt();
     languages.select(uiLanguage);
     configureGlossary();
@@ -222,7 +219,10 @@ void Controller::commit(const Settings &next, const QString &uiLanguage)
     store.setValue("language", settings.language);
     store.setValue("ocr", settings.ocrLanguages);
     store.setValue("model", settings.model);
-    for (const auto &id : catalog.inferenceIds) {
+    for (const auto &service : catalog.services) {
+        if (!service.capabilities.testFlag(Capability::ReasoningEffort))
+            continue;
+        const auto &id = service.id;
         const auto key = "reasoningEffort/" + id;
         if (settings.reasoningEfforts.contains(id))
             store.setValue(key, settings.reasoningEfforts.value(id));

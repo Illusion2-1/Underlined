@@ -21,8 +21,9 @@ private slots:
     {
         FakeNetwork network;
         auto factory = makeApiFactory(network);
-        auto models = factory.catalog().translations.last().offline;
-        QVERIFY(models);
+        const auto *info = factory.catalog().find(View::Translation, "bergamot");
+        QVERIFY(info && info->offline);
+        auto models = info->offline;
         QVERIFY(!models->pairs().isEmpty());
         QVERIFY(!QDir(AppSettings::directory() + "/models").exists());
         Settings settings;
@@ -122,7 +123,9 @@ private slots:
             QSKIP("Set UNDERLINED_TEST_MODEL to a language pair to test a real download.");
         QNetworkAccessManager network;
         auto factory = makeApiFactory(network);
-        auto models = factory.catalog().translations.last().offline;
+        const auto *info = factory.catalog().find(View::Translation, "bergamot");
+        QVERIFY(info && info->offline);
+        auto models = info->offline;
         const auto fixture = qEnvironmentVariable("UNDERLINED_TEST_MODEL_DIR");
         if (!fixture.isEmpty()) {
             for (const auto &pack : Bergamot::catalog()) {
@@ -176,8 +179,8 @@ private slots:
             QVERIFY(!disconnected.reply);
         }
         if (id.startsWith("en_")) {
-            glossary.configure(settings, false);
-            QVERIFY(glossary.saveBook(0, "Voyage", {}, 3, "bergamot", {}));
+            glossary.configure(settings);
+            QVERIFY(glossary.saveBook(0, "Voyage", {}, 3, {}));
             QVERIFY(glossary.saveTerm(0, "Eos", "★"));
             QVERIFY(glossary.saveTerm(0, "Nova", {}));
             session.begin(CaptureMode::Text, settings);
@@ -188,7 +191,9 @@ private slots:
             QVERIFY(!disconnected.reply);
             measured.clear();
         }
-        const auto local = offline.catalog().translations.last().offline;
+        const auto *registered = offline.catalog().find(View::Translation, "bergamot");
+        QVERIFY(registered && registered->offline);
+        const auto local = registered->offline;
         local->unload();
         session.begin(CaptureMode::Text, settings);
         capture.select(id.startsWith("en_") ? first : QString("今天天气很好。"));

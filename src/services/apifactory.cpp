@@ -18,33 +18,50 @@ bool ApiFactory::addTranslation(ApiInfo info, TranslationAdapter adapter)
         return adapter({q.text, q.settings.language, key, baseUrl, q.settings.offlineModel, q.glossary.matches});
     };
     translations.insert(info.id, {info.keyEnv, info.defaultBaseUrl, build});
-    available.translations.append(info);
+    info.capabilities = Capability::Translation;
+    if (info.offline)
+        info.capabilities |= Capability::Offline;
+    available.services.append(info);
     return true;
 }
 
-bool ApiFactory::addInference(ApiInfo info, InferenceAdapter adapter)
+bool ApiFactory::addInference(ApiInfo info, InferenceAdapter adapter, Capabilities features)
 {
-    if (info.id.isEmpty() || !adapter || translations.contains(info.id) || dictionaries.contains(info.id))
+    const bool translates = features.testFlag(Capability::Translation);
+    const bool defines = features.testFlag(Capability::Dictionary);
+    if (info.id.isEmpty() || !adapter || (translates && translations.contains(info.id))
+        || (defines && dictionaries.contains(info.id)))
         return registrationFailed("inference", info, bool(adapter));
-    const auto build = [adapter](const Lookup &q, const QString &key, const QUrl &baseUrl) {
+    if ((!translates && !defines) || features.testFlag(Capability::Offline) || info.offline
+        || (features.testFlag(Capability::CombinedLookup) && !(translates && defines))
+        || (!translates && (features & (Capability::GlossaryDiscovery | Capability::GlossaryResolution
+                                       | Capability::ReasoningEffort)))) {
+        Log::write(Log::Error, "service.registration_failed", {{"kind", "inference"}, {"reason", "invalid_capabilities"}});
+        return false;
+    }
+    info.capabilities = features | Capability::Inference;
+    const auto build = [adapter, features](const Lookup &q, const QString &key, const QUrl &baseUrl) {
         const auto &settings = q.settings;
         if (q.resolution) {
             const auto &term = *q.resolution;
             return adapter({q.text, settings.language, term.model.isEmpty() ? settings.model : term.model,
                             key, InferenceTask::Glossary, baseUrl, {}, {}, term});
         }
-        const auto task = q.view == View::Dictionary ? InferenceTask::Dictionary
-                        : q.wantsBoth() ? InferenceTask::Both : InferenceTask::Translation;
-        const auto effort = task == InferenceTask::Dictionary ? QString{}
-            : settings.reasoningEfforts.value(settings.translator);
-        return adapter({q.text, settings.language, settings.model, key, task, baseUrl, effort, q.glossary});
+        const bool translating = q.view == View::Translation;
+        const auto task = !translating ? InferenceTask::Dictionary
+                        : q.wantsBoth(features) ? InferenceTask::Both : InferenceTask::Translation;
+        const auto effort = translating && features.testFlag(Capability::ReasoningEffort)
+            ? settings.reasoningEfforts.value(settings.translator) : QString{};
+        const auto glossary = translating && features.testFlag(Capability::GlossaryDiscovery)
+            ? q.glossary : Terminology{};
+        return adapter({q.text, settings.language, settings.model, key, task, baseUrl, effort, glossary});
     };
     Entry entry{info.keyEnv, info.defaultBaseUrl, build};
-    translations.insert(info.id, entry);
-    dictionaries.insert(info.id, entry);
-    available.translations.append(info);
-    available.dictionaries.append(info);
-    available.inferenceIds.append(info.id);
+    if (translates)
+        translations.insert(info.id, entry);
+    if (defines)
+        dictionaries.insert(info.id, entry);
+    available.services.append(info);
     return true;
 }
 
@@ -55,21 +72,23 @@ bool ApiFactory::addDictionary(ApiInfo info, DictionaryAdapter adapter)
     const auto build = [adapter](const Lookup &q, const QString &key, const QUrl &) {
         return adapter({q.text, key});
     };
+    info.capabilities = Capability::Dictionary;
     dictionaries.insert(info.id, {info.keyEnv, {}, build});
-    available.dictionaries.append(info);
+    available.services.append(info);
     return true;
 }
 
 CreatedRequest ApiFactory::create(const Lookup &query) const
 {
     const bool translating = query.view == View::Translation;
-    if (!translating && query.settings.offline()) {
+    if (!translating && available.offline(query.settings)) {
         Log::write(Log::Warning, "service.offline_dictionary_rejected");
         return tl::make_unexpected(qtTrId("offline.noDictionary"));
     }
     const auto &entries = translating ? translations : dictionaries;
     const auto &id = translating ? query.settings.translator : query.settings.dictionary;
-    if (query.resolution && (!translating || query.resolution->contexts.isEmpty() || !available.inferenceIds.contains(id)))
+    if (query.resolution && (!translating || query.resolution->contexts.isEmpty()
+                             || !translationCapabilities(id).testFlag(Capability::GlossaryResolution)))
         return tl::make_unexpected(qtTrId("error.service"));
     const auto it = entries.constFind(id);
     if (it == entries.cend()) {

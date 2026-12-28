@@ -45,17 +45,48 @@ bool SqliteGlossary::open()
     if (!QFile::setPermissions(path, QFile::ReadOwner | QFile::WriteOwner))
         return false;
 #endif
-    return execute("PRAGMA foreign_keys=ON")
-        && execute("CREATE TABLE IF NOT EXISTS books (id INTEGER PRIMARY KEY AUTOINCREMENT,"
-                   "name TEXT NOT NULL UNIQUE, description TEXT NOT NULL, threshold INTEGER NOT NULL,"
-                   "api_model TEXT NOT NULL DEFAULT '', chat_model TEXT NOT NULL DEFAULT '', active INTEGER DEFAULT 0)")
-        && execute("CREATE UNIQUE INDEX IF NOT EXISTS one_active ON books(active) WHERE active=1")
-        && execute("CREATE TABLE IF NOT EXISTS terms (id INTEGER PRIMARY KEY AUTOINCREMENT,"
-                   "book INTEGER NOT NULL REFERENCES books ON DELETE CASCADE, language TEXT NOT NULL,"
-                   "source TEXT NOT NULL, translation TEXT NOT NULL DEFAULT '', automatic INTEGER DEFAULT 0,"
-                   "UNIQUE(book,language,source))")
-        && execute("CREATE TABLE IF NOT EXISTS contexts (term INTEGER NOT NULL REFERENCES terms ON DELETE CASCADE,"
-                   "fingerprint BLOB NOT NULL, summary TEXT NOT NULL, UNIQUE(term,fingerprint))");
+    return execute("PRAGMA foreign_keys=ON") && transaction([this] { return initializeSchema(); });
+}
+
+bool SqliteGlossary::initializeSchema()
+{
+    QSqlQuery query(QSqlDatabase::database(connection));
+    if (!query.exec("PRAGMA user_version") || !query.next())
+        return false;
+    const int version = query.value(0).toInt();
+    query.finish();
+    if (version != 0)
+        return version == 1;
+
+    // Version zero covers both new installations and the original unversioned schema.
+    if (!execute("CREATE TABLE IF NOT EXISTS books (id INTEGER PRIMARY KEY AUTOINCREMENT,"
+                 "name TEXT NOT NULL UNIQUE, description TEXT NOT NULL, threshold INTEGER NOT NULL,"
+                 "active INTEGER DEFAULT 0)")
+        || !execute("CREATE UNIQUE INDEX IF NOT EXISTS one_active ON books(active) WHERE active=1")
+        || !execute("CREATE TABLE IF NOT EXISTS terms (id INTEGER PRIMARY KEY AUTOINCREMENT,"
+                    "book INTEGER NOT NULL REFERENCES books ON DELETE CASCADE, language TEXT NOT NULL,"
+                    "source TEXT NOT NULL, translation TEXT NOT NULL DEFAULT '', automatic INTEGER DEFAULT 0,"
+                    "UNIQUE(book,language,source))")
+        || !execute("CREATE TABLE IF NOT EXISTS contexts (term INTEGER NOT NULL REFERENCES terms ON DELETE CASCADE,"
+                    "fingerprint BLOB NOT NULL, summary TEXT NOT NULL, UNIQUE(term,fingerprint))")
+        || !execute("CREATE TABLE glossary_models (book_id INTEGER NOT NULL REFERENCES books ON DELETE CASCADE,"
+                    "provider_id TEXT NOT NULL, model TEXT NOT NULL, PRIMARY KEY(book_id,provider_id))"))
+        return false;
+
+    if (!query.exec("PRAGMA table_info(books)"))
+        return false;
+    QStringList columns;
+    while (query.next())
+        columns.append(query.value(1).toString());
+    query.finish();
+    // Copy every book once, including inactive ones. Clearing an override must survive reopening.
+    if (columns.contains("api_model")
+        && !execute("INSERT INTO glossary_models SELECT id,'openai-responses',api_model FROM books WHERE api_model<>''"))
+        return false;
+    if (columns.contains("chat_model")
+        && !execute("INSERT INTO glossary_models SELECT id,'chatgpt',chat_model FROM books WHERE chat_model<>''"))
+        return false;
+    return execute("PRAGMA user_version=1");
 }
 
 bool SqliteGlossary::execute(const QString &sql, const QVariantList &values) const
@@ -78,27 +109,31 @@ bool SqliteGlossary::transaction(const std::function<bool()> &action)
 bool SqliteGlossary::load(GlossarySnapshot &snapshot, const QString &language)
 {
     snapshot = {language};
-    if (!QSqlDatabase::contains(connection) && !open())
+    if (!QSqlDatabase::contains(connection) && !open()) {
+        if (QSqlDatabase::contains(connection))
+            QSqlDatabase::removeDatabase(connection);
         return false;
+    }
 
     QSqlQuery query(QSqlDatabase::database(connection));
-    if (!query.exec("SELECT id,name,description,threshold,api_model,chat_model,active FROM books ORDER BY id"))
+    if (!query.exec("SELECT id,name,description,threshold,active FROM books ORDER BY id"))
         return false;
     while (query.next()) {
         GlossaryBook book{query.value(0).toInt(), query.value(1).toString()};
         snapshot.books.append(book);
-        if (query.value(6).toBool()) {
+        if (query.value(4).toBool()) {
             book.description = query.value(2).toString();
             book.threshold = query.value(3).toInt();
-            // Legacy books share api_model for all providers except ChatGPT.
-            book.defaultModel = query.value(4).toString();
-            book.models = {{"openai-responses", book.defaultModel},
-                           {"chatgpt", query.value(5).toString()}};
             snapshot.active = book;
         }
     }
     if (!snapshot.active.id)
         return true;
+    if (!run(query, "SELECT provider_id,model FROM glossary_models WHERE book_id=?", {snapshot.active.id}))
+        return false;
+    while (query.next())
+        snapshot.active.models.insert(query.value(0).toString(), query.value(1).toString());
+
     if (!run(query, "SELECT id,source,translation,automatic,"
                     "(SELECT count(*) FROM contexts WHERE term=terms.id) FROM terms "
                     "WHERE book=? AND language=? ORDER BY id DESC", {snapshot.active.id, language}))
@@ -125,15 +160,31 @@ QStringList SqliteGlossary::contexts(int active, const QString &language, int te
 
 bool SqliteGlossary::saveBook(const GlossaryBook &book)
 {
-    const QVariantList fields{book.name, book.description, book.threshold,
-                              book.models.value("openai-responses"), book.models.value("chatgpt")};
+    const QVariantList fields{book.name, book.description, book.threshold};
     return transaction([&] {
-        if (book.id)
-            return execute("UPDATE books SET name=?,description=?,threshold=?,api_model=?,chat_model=? "
-                           "WHERE id=? AND active=1", fields + QVariantList{book.id});
-        return execute("UPDATE books SET active=0 WHERE active=1")
-            && execute("INSERT INTO books(name,description,threshold,api_model,chat_model,active) "
-                       "VALUES(?,?,?,?,?,1)", fields);
+        QSqlQuery query(QSqlDatabase::database(connection));
+        int id = book.id;
+        if (id) {
+            if (!run(query, "UPDATE books SET name=?,description=?,threshold=? WHERE id=? AND active=1",
+                     fields + QVariantList{id}) || query.numRowsAffected() != 1)
+                return false;
+        } else {
+            if (!execute("UPDATE books SET active=0 WHERE active=1")
+                || !run(query, "INSERT INTO books(name,description,threshold,active) VALUES(?,?,?,1)", fields))
+                return false;
+            id = query.lastInsertId().toInt();
+        }
+        for (auto it = book.models.cbegin(); it != book.models.cend(); ++it) {
+            if (it.value().isEmpty()) {
+                if (!execute("DELETE FROM glossary_models WHERE book_id=? AND provider_id=?", {id, it.key()}))
+                    return false;
+            } else if (!execute("INSERT INTO glossary_models(book_id,provider_id,model) VALUES(?,?,?) "
+                                "ON CONFLICT(book_id,provider_id) DO UPDATE SET model=excluded.model",
+                                {id, it.key(), it.value()})) {
+                return false;
+            }
+        }
+        return true;
     });
 }
 

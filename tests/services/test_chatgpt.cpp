@@ -168,7 +168,9 @@ private slots:
     {
         FakeNetwork network;
         auto factory = makeApiFactory(network);
-        auto client = factory.catalog().dictionaries.at(1).chatgpt;
+        const auto *info = factory.catalog().find(View::Dictionary, "chatgpt");
+        QVERIFY(info);
+        const auto client = info->chatgpt;
         QVERIFY(client);
         QSignalSpy welcome(client.get(), &ChatGptAccount::welcome);
         QVERIFY(!factory.create({View::Translation, "stone", settings()}));
@@ -318,7 +320,9 @@ private slots:
         seed();
         FakeNetwork network;
         auto factory = makeApiFactory(network);
-        const auto client = factory.catalog().dictionaries.at(1).chatgpt;
+        const auto *info = factory.catalog().find(View::Dictionary, "chatgpt");
+        QVERIFY(info && info->chatgpt);
+        const auto client = info->chatgpt;
         client->prepare();
         network.reply->respond(catalog);
         FakeCapture capture;
@@ -326,8 +330,8 @@ private slots:
         GlossaryService glossary(factory, repository);
         Session session(capture, factory, &glossary);
         const auto config = settings();
-        glossary.configure(config, true);
-        QVERIFY(glossary.saveBook(0, "Stars", "Astronomy", 1, "chatgpt", "model-z"));
+        glossary.configure(config);
+        QVERIFY(glossary.saveBook(0, "Stars", "Astronomy", 1, "model-z"));
         session.begin(CaptureMode::Text, config);
         capture.select("Eos rises");
         const auto body = [&] { return QJsonDocument::fromJson(network.body); };
@@ -361,9 +365,10 @@ private slots:
         seed();
         FakeNetwork network;
         auto factory = makeApiFactory(network);
-        const auto info = factory.catalog().dictionaries.at(1);
-        QVERIFY(info.defaultBaseUrl.isEmpty() && info.keyEnv.isEmpty());
-        info.chatgpt->prepare();
+        const auto *info = factory.catalog().find(View::Dictionary, "chatgpt");
+        QVERIFY(info && info->chatgpt);
+        QVERIFY(info->defaultBaseUrl.isEmpty() && info->keyEnv.isEmpty());
+        info->chatgpt->prepare();
         network.reply->respond(catalog);
         FakeCapture capture;
         Session session(capture, factory);
@@ -437,7 +442,7 @@ private slots:
         network.reply->respond(R"(data: {"type":"response.failed","response":{"error":{"code":"subscription_sharing_usage_limit_exceeded"}}}
 
 )");
-        QVERIFY(last.error && !last.retryable && info.chatgpt->state()["limited"].toBool());
+        QVERIFY(last.error && !last.retryable && info->chatgpt->state()["limited"].toBool());
         QCOMPARE(usage.failureReason, "usage_limit");
         QVERIFY(!factory.create({View::Translation, "stone", settings()}));
     }

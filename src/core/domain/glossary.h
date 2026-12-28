@@ -9,7 +9,6 @@ struct GlossaryBook {
     QString description;
     int threshold = 0;
     QHash<QString, QString> models;
-    QString defaultModel;
 };
 
 struct GlossaryTerm {

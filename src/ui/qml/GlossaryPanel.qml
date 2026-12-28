@@ -10,10 +10,9 @@ Item {
     readonly property var book: dataSet.book
     readonly property var config: controller.preferences
     readonly property bool active: dataSet.active > 0
-    readonly property bool chat: config.translationId === "chatgpt"
+    readonly property bool chat: config.translationChatGpt
     readonly property string target: config.targets.find(item => item.id === dataSet.language)?.label || dataSet.language
-    readonly property string modelName: chat ? book.chatModel || controller.chatgpt.model || "ChatGPT"
-                                             : book.apiModel || config.model
+    readonly property string modelName: book.model || (chat ? controller.chatgpt.model || "ChatGPT" : config.model)
     readonly property var options: [{id: 0, name: qsTrId("glossary.off")}].concat(dataSet.books)
     readonly property var filtered: {
         const key = search.text.trim().toLowerCase()
@@ -128,12 +127,12 @@ Item {
                     Caption {
                         Layout.fillWidth: true
                         color: "#5149dd"; font.weight: Font.Medium
-                        text: page.target + "    ·    " + (page.dataSet.inference
+                        text: page.target + "    ·    " + (page.dataSet.resolution
                             ? qsTrId("glossary.auto").arg(page.book.threshold || 3).arg(page.modelName)
-                            : qsTrId("glossary.readOnly"))
+                            : page.dataSet.discovery ? qsTrId("glossary.collectOnly") : qsTrId("glossary.readOnly"))
                     }
                     Action {
-                        visible: page.dataSet.inference && !page.dataSet.resolving &&
+                        visible: page.dataSet.resolution && !page.dataSet.resolving &&
                                  page.dataSet.entries.some(row => !row.translation && row.contextCount >= page.book.threshold)
                         text: qsTrId("glossary.resolve")
                         onClicked: page.controller.retryGlossary()
@@ -275,7 +274,7 @@ Item {
                 }
                 Caption {
                     Layout.fillWidth: true; wrapMode: Text.Wrap; font.pixelSize: 12
-                    text: page.dataSet.inference ? qsTrId("glossary.notice") : qsTrId("glossary.local")
+                    text: page.dataSet.discovery || page.dataSet.resolution ? qsTrId("glossary.notice") : qsTrId("glossary.local")
                 }
             }
         }
@@ -292,8 +291,8 @@ Item {
             titleField.text = item.name || ""
             description.text = item.description || ""
             threshold.value = item.threshold || 3
-            apiModel.text = item.apiModel || ""
-            chatModel.currentIndex = Math.max(0, models.findIndex(m => m.id === item.chatModel))
+            apiModel.text = item.model || ""
+            chatModel.currentIndex = Math.max(0, models.findIndex(m => m.id === item.model))
             problem = ""
             open()
             titleField.forceActiveFocus()
@@ -324,15 +323,15 @@ Item {
                 Caption { Layout.fillWidth: true; text: qsTrId("glossary.threshold") }
                 SpinBox { id: threshold; objectName: "glossaryThreshold"; from: 1; to: 20; editable: true }
             }
-            Caption { visible: page.dataSet.inference; text: qsTrId("glossary.model") }
+            Caption { visible: page.dataSet.resolution; text: qsTrId("glossary.model") }
             Field {
                 id: apiModel
-                visible: page.dataSet.inference && !page.chat
+                visible: page.dataSet.resolution && !page.chat
                 maximumLength: 160; placeholderText: qsTrId("glossary.defaultModel") + "  ·  " + page.config.model
             }
             Choice {
                 id: chatModel
-                visible: page.chat
+                visible: page.dataSet.resolution && page.chat
                 model: editor.models; textRole: "label"
             }
             Caption {

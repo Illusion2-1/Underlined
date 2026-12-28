@@ -37,6 +37,7 @@ signals:
 private:
     enum class Phase { Idle, Selecting, Reading, Waiting, Showing, Retryable };
     void invalidate(const char *reason);
+    bool switchable() const;
     void lookup();
     void waiting();
     void accept(LookupResult result, bool retryable);
@@ -51,6 +52,7 @@ private:
     QElapsedTimer phaseTimer;
     Phase phase = Phase::Idle;
     Lookup query{};
+    Capabilities capabilities;
     QPoint anchor;
     LookupOutput cache;
     QString draft;

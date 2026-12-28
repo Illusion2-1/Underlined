@@ -20,6 +20,7 @@ protected:
 signals:
     // Complete replacement text for the current translation preview only.
     void preview(QString text);
+    void previewCleared();
     void finished(LookupResult result, bool retryable = false);
 };
 
@@ -29,5 +30,6 @@ class RequestFactory
 {
 public:
     virtual ~RequestFactory() = default;
+    virtual Capabilities translationCapabilities(const QString &id) const = 0;
     virtual CreatedRequest create(const Lookup &query) const = 0;
 };

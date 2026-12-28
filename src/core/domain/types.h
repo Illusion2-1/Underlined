@@ -1,6 +1,7 @@
 #pragma once
 
 #include "terminology.h"
+#include <QFlags>
 #include <QHash>
 #include <QPoint>
 #include <QString>
@@ -10,6 +11,20 @@
 
 enum class CaptureMode { Text, Ocr };
 enum class View { Translation, Dictionary };
+
+enum class Capability {
+    Translation = 1 << 0,
+    Dictionary = 1 << 1,
+    Inference = 1 << 2,
+    CombinedLookup = 1 << 3,
+    GlossaryDiscovery = 1 << 4,
+    GlossaryResolution = 1 << 5,
+    ReasoningEffort = 1 << 6,
+    Streaming = 1 << 7,
+    Offline = 1 << 8,
+};
+Q_DECLARE_FLAGS(Capabilities, Capability)
+Q_DECLARE_OPERATORS_FOR_FLAGS(Capabilities)
 
 struct Settings {
     QString translator;
@@ -23,9 +38,6 @@ struct Settings {
     bool closeOnClickOutside = false;
     QHash<QString, QString> reasoningEfforts;
     inline static const QStringList effortLevels{"none", "minimal", "low", "medium", "high", "xhigh", "max"};
-
-    bool offline() const { return translator == "bergamot"; }
-    bool usesChatGpt() const { return !offline() && (translator == "chatgpt" || dictionary == "chatgpt"); }
 };
 
 using TextResult = tl::expected<QString, QString>;
@@ -38,9 +50,10 @@ struct Lookup {
     Terminology glossary;
     std::optional<TermResolutionInput> resolution;
 
-    bool wantsBoth() const
+    bool wantsBoth(Capabilities capabilities) const
     {
-        return !resolution && initial && view == View::Translation && !settings.offline() && !settings.translator.isEmpty()
+        return !resolution && initial && view == View::Translation
+            && capabilities.testFlag(Capability::CombinedLookup) && !settings.translator.isEmpty()
             && settings.translator == settings.dictionary;
     }
 };

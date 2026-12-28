@@ -17,7 +17,7 @@ target_compile_definitions(test_logging PRIVATE UNDERLINED_APP_PATH="$<TARGET_FI
 underlined_test(services services/test_services.cpp underlined_services)
 underlined_test(offline services/test_offline.cpp underlined_services underlined_storage)
 set_tests_properties(offline PROPERTIES TIMEOUT 260)
-underlined_test(glossary services/test_glossary.cpp underlined_services underlined_storage)
+underlined_test(glossary services/test_glossary.cpp underlined_services underlined_storage Qt6::Sql)
 underlined_test(inference services/test_inference.cpp underlined_inference)
 underlined_test(responses services/test_responses.cpp underlined_services)
 underlined_test(chatgpt services/test_chatgpt.cpp underlined_services underlined_storage MbedTLS::mbedcrypto)

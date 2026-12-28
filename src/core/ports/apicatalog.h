@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/domain/usage.h"
+#include "core/domain/types.h"
 #include "offlinemodels.h"
 #include "chatgptaccount.h"
 #include <functional>
@@ -24,10 +25,21 @@ struct ApiInfo {
     QuotaReader fetchQuota;
     std::shared_ptr<OfflineModels> offline;
     std::shared_ptr<ChatGptAccount> chatgpt;
+    Capabilities capabilities;
+
+    bool supports(View view) const
+    {
+        return capabilities.testFlag(view == View::Translation ? Capability::Translation : Capability::Dictionary);
+    }
 };
 
 struct ApiCatalog {
-    QList<ApiInfo> translations;
-    QList<ApiInfo> dictionaries;
-    QStringList inferenceIds;
+    QList<ApiInfo> services;
+
+    int count(View view) const;
+
+    const ApiInfo *find(View view, const QString &id) const;
+    Capabilities capabilities(View view, const QString &id) const;
+    bool offline(const Settings &settings) const;
+    bool usesChatGpt(const Settings &settings) const;
 };

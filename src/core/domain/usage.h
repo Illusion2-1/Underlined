@@ -1,6 +1,6 @@
 #pragma once
 
-#include <QString>
+#include "types.h"
 
 // Negative values mean that the provider did not report this field.
 struct Quota {
@@ -18,6 +18,7 @@ struct Quotas {
 // One completed lookup. A glossary-assisted lookup may span several provider calls.
 struct RequestUsage {
     QString service;
+    View view = View::Translation; // Requested view, even when the result is partial or failed.
     qint64 sent = 0;
     qint64 received = 0;
     qint64 tokens = -1;

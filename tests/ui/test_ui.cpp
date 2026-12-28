@@ -110,6 +110,53 @@ private slots:
         QVERIFY(previous.contains("baseUrls/deepl-free"));
     }
 
+    void providerSettingsAndGlossary()
+    {
+        ApiFactory factory;
+        const auto infer = [](const InferenceInput &) {
+            return std::unique_ptr<Requester>(new FakeRequester);
+        };
+        QVERIFY(factory.addInference({"openai-responses", "First"}, infer));
+        QVERIFY(factory.addInference({"custom", "Second"}, infer,
+                                     Capability::Translation | Capability::GlossaryResolution));
+        QVERIFY(factory.addInference({"lexicon", "Dictionary", "TEST_KEY", "Key", "https://dict.example"},
+                                     infer, Capability::Dictionary));
+        FakeCapture capture;
+        ScreenCapture screen;
+        TestShortcuts keys;
+        SqliteGlossary repository;
+        GlossaryService glossary(factory, repository);
+        Session session(capture, factory, &glossary);
+        const QString url = "https://proxy.example/dict";
+        {
+            Controller controller(session, glossary, screen, keys, factory.catalog());
+            const auto model = [&] { return controller.glossary()["book"].toMap()["model"].toString(); };
+            QVERIFY(controller.saveGlossary(0, "Voyage", {}, 2, "first-editor"));
+            const auto id = controller.glossary()["active"].toInt();
+            QCOMPARE(model(), "first-editor");
+            controller.apply({{"translationId", "custom"}, {"dictionaryId", "lexicon"},
+                              {"reasoningEffort", "high"}, {"baseUrls", QVariantMap{{"lexicon", url}}}});
+            QVERIFY(model().isEmpty());
+            QVERIFY(controller.glossary()["resolution"].toBool());
+            QVERIFY(!controller.glossary()["discovery"].toBool());
+            const auto config = controller.preferences();
+            QCOMPARE(config["translators"].toList().size(), 2);
+            QCOMPARE(config["dictionaries"].toList().size(), 2);
+            QCOMPARE(config["endpoints"].toList().size(), 1);
+            QCOMPARE(config["quotaServices"].toList().size(), 2);
+            QVERIFY(!config["translators"].toList().last().toMap()["supportsEffort"].toBool());
+            QVERIFY(!AppSettings().contains("reasoningEffort/custom"));
+            QVERIFY(controller.saveGlossary(id, "Voyage", {}, 2, "second-editor"));
+            QCOMPARE(model(), "second-editor");
+            controller.apply({{"translationId", "openai-responses"}});
+            QCOMPARE(model(), "first-editor");
+        }
+        Controller restored(session, glossary, screen, keys, factory.catalog());
+        QCOMPARE(restored.preferences()["baseUrls"].toMap()["lexicon"].toString(), url);
+        restored.apply({{"translationId", "custom"}});
+        QCOMPARE(restored.glossary()["book"].toMap()["model"].toString(), "second-editor");
+    }
+
     void keyringLifecycle()
     {
         qputenv("OPENAI_API_KEY", "env-secret");

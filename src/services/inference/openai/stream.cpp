@@ -79,8 +79,14 @@ void Stream::restart()
     startedEvents = false;
     buffer.clear();
     data.clear();
+    const bool hadPreview = draft.hasText();
     draft = {};
-    start();
+    // A rejected translation cannot remain visible during its replacement turn.
+    QPointer<Stream> guard(this);
+    if (hadPreview)
+        emit previewCleared();
+    if (guard)
+        start();
 }
 
 Stream::Failure Stream::failure(QNetworkReply *reply, const QJsonObject &error)

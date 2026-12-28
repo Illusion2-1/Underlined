@@ -43,7 +43,7 @@ public:
     QVariantMap glossary() const;
     Q_INVOKABLE bool saveGlossary(int id, const QString &name, const QString &description,
                                   int threshold, const QString &model)
-    { return terms.saveBook(id, name, description, threshold, settings.translator, model); }
+    { return terms.saveBook(id, name, description, threshold, model); }
     Q_INVOKABLE bool activateGlossary(int id) { return terms.activate(id); }
     Q_INVOKABLE bool removeGlossary(int id) { return terms.removeBook(id); }
     Q_INVOKABLE QStringList termContexts(int id) const { return terms.contexts(id); }

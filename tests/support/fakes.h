@@ -26,6 +26,8 @@ public:
 class FakeFactory final : public RequestFactory
 {
 public:
+    Capabilities features;
+    Capabilities translationCapabilities(const QString &) const override { return features; }
     mutable QPointer<FakeRequester> current;
     mutable QList<Lookup> calls;
     CreatedRequest create(const Lookup &query) const override

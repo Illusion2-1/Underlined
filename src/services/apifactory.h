@@ -28,9 +28,16 @@ public:
     using DictionaryAdapter = std::function<CreatedRequest(const DictionaryInput &)>;
 
     bool addTranslation(ApiInfo info, TranslationAdapter adapter);
-    bool addInference(ApiInfo info, InferenceAdapter adapter);
+    static constexpr Capabilities defaultInference = Capability::Translation | Capability::Dictionary
+        | Capability::CombinedLookup | Capability::GlossaryDiscovery | Capability::GlossaryResolution
+        | Capability::ReasoningEffort | Capability::Streaming;
+    bool addInference(ApiInfo info, InferenceAdapter adapter, Capabilities features = defaultInference);
     bool addDictionary(ApiInfo info, DictionaryAdapter adapter);
     const ApiCatalog &catalog() const { return available; }
+    Capabilities translationCapabilities(const QString &id) const override
+    {
+        return available.capabilities(View::Translation, id);
+    }
     CreatedRequest create(const Lookup &query) const override;
 
 private:

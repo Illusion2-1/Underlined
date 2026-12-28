@@ -101,8 +101,8 @@ Window {
             }
             Button {
                 visible: popup.error && !!popup.controller.chatgpt.limited &&
-                         (popup.dictionary ? popup.controller.preferences.dictionaryId
-                                           : popup.controller.preferences.translationId) === "chatgpt"
+                         (popup.dictionary ? popup.controller.preferences.dictionaryChatGpt
+                                           : popup.controller.preferences.translationChatGpt)
                 text: qsTrId("chatgpt.manage")
                 font.pixelSize: 12
                 onClicked: popup.controller.manageChatGptUsage()

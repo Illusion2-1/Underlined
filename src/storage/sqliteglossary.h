@@ -25,6 +25,7 @@ public:
 
 private:
     bool open();
+    bool initializeSchema();
     bool execute(const QString &sql, const QVariantList &values = {}) const;
     bool transaction(const std::function<bool()> &action);
     const QString connection;

@@ -9,6 +9,7 @@ public:
     virtual ~GlossaryRepository() = default;
     virtual bool load(GlossarySnapshot &snapshot, const QString &language) = 0;
     virtual QStringList contexts(int bookId, const QString &language, int termId) const = 0;
+    // Only submitted model keys change. An empty model clears that provider override.
     virtual bool saveBook(const GlossaryBook &book) = 0;
     virtual bool activate(int bookId) = 0;
     virtual bool removeBook(int bookId) = 0;

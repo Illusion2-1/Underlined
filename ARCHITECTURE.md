@@ -75,15 +75,21 @@ API 密钥通过 [CredentialStore](src/desktop/credentialstore.h) 在后台线�
 
 ## 请求工厂
 
-[ApiFactory](src/services/apifactory.cpp) 根据视图和服务 ID 选择已注册的适配器。每个适配器收到当前请求的专用参数和对应密钥。服务目录提供服务标识、显示名称、凭据配置和可选的配额查询能力。
+[ApiFactory](src/services/apifactory.cpp) 根据视图和服务 ID 选择已注册的适配器。每个适配器收到当前请求的专用参数和对应密钥。[ApiCatalog](src/core/ports/apicatalog.h) 每次注册保存一条记录，包含可用视图、服务能力、凭据配置和可选的配额查询函数。会话和术语服务通过 [RequestFactory](src/core/ports/requestfactory.h) 读取当前翻译服务的能力，设置页从同一目录中生成选项。
 
 | 注册方法 | 可用视图 | 适配器输入 | 内置实现 |
 | --- | --- | --- | --- |
 | `addTranslation` | 译文 | 原文、目标语言、密钥、基础地址、离线方向 | [DeepL Free / Pro](src/services/translation/deepl.cpp)、[Bergamot / Marian](src/services/translation/bergamot/models.cpp) |
-| `addInference` | 译文、词典 | 原文、目标语言、模型、密钥、任务类型、基础地址、翻译推理强度 | [OpenAI Responses](src/services/inference/openai/responses.cpp)、[ChatGPT](src/services/inference/chatgpt/responses.cpp) |
+| `addInference` | 译文、词典或两者 | 原文、目标语言、模型、密钥、任务类型、基础地址、可选的推理强度和术语信息 | [OpenAI Responses](src/services/inference/openai/responses.cpp)、[ChatGPT](src/services/inference/chatgpt/responses.cpp) |
 | `addDictionary` | 词典 | 词条、密钥 | [Free Dictionary](src/services/dictionary/freedictionary.cpp) |
 
-注册翻译或推理服务时设置 `ApiInfo.defaultBaseUrl` 即可在设置页生成地址输入框。工厂按服务 ID 选取覆盖值或默认值，验证并补齐末尾斜杠。适配器调用 `input.baseUrl.resolved(...)` 时使用相对路径以保留代理前缀。推理服务的两种视图共用地址。
+`addInference` 的第三个参数声明服务能力。省略时沿用内置服务的完整能力。传入显式集合时，至少要有 `Translation` 或 `Dictionary`，工厂自动标记 `Inference`。例如，支持流式翻译和独立查词的适配器可传入 `Capability::Translation | Capability::Dictionary | Capability::Streaming`。
+
+- `CombinedLookup` 要求同一适配器支持两种视图。仅当首次翻译的两个服务 ID 相同且已声明合并能力时，[Lookup::wantsBoth](src/core/domain/types.h) 才允许会话和工厂共用一次请求。两个独立适配器可以在不同视图使用同一个 ID。
+- `GlossaryDiscovery` 允许翻译时发送术语信息并记录语境，`GlossaryResolution` 允许后台定译，`ReasoningEffort` 允许传入翻译推理强度。三者均要求支持翻译，可分别启用。`Streaming` 控制会话是否接收译文预览。
+- 普通翻译适配器通过 `ApiInfo.offline` 提供离线模型管理器，工厂据此标记 `Offline`。离线模式禁用词典，保留原在线服务设置。
+
+使用密钥的翻译或推理服务设置 `ApiInfo.defaultBaseUrl` 即可在设置页生成地址输入框。工厂按服务 ID 选取覆盖值或默认值，验证并补齐末尾斜杠。适配器调用 `input.baseUrl.resolved(...)` 时使用相对路径以保留代理前缀。推理服务的两种视图共用地址。
 
 [HttpRequester](src/services/network/httprequester.cpp) 处理普通 JSON 请求，[OpenAI::Stream](src/services/inference/openai/stream.cpp) 处理 Responses 事件流。两者各自管理超时、重定向策略、错误和取消，具体服务的返回值最终转换为 [LookupOutput](src/core/domain/lookupresult.h)。
 
@@ -105,7 +111,7 @@ API 密钥通过 [CredentialStore](src/desktop/credentialstore.h) 在后台线�
 
 ## 推理任务和工具
 
-[ApiFactory](src/services/apifactory.cpp) 根据视图和首次查询标记选择 `Translation`、`Dictionary` 或 `Both`。后台定译使用独立的 `Lookup::resolution` 传入描述、语境和模型，工厂只把它分派给推理服务。
+[ApiFactory](src/services/apifactory.cpp) 根据视图和首次查询标记选择 `Translation`、`Dictionary` 或 `Both`。后台定译使用独立的 `Lookup::resolution` 传入描述、语境和模型，工厂只把它分派给支持定译的翻译服务。
 
 [InferenceRun](src/services/inference/inferencerun.cpp) 为每次请求维护一份 `InferencePlan`，其中包括本轮提示词、输入、允许调用的工具和预览策略。模型返回后，`advance` 处理解析结果，返回下一轮指令、最终 `LookupOutput` 或失败原因。切换结果视图和缺项补查仍由会话负责。
 
@@ -115,7 +121,7 @@ API 密钥通过 [CredentialStore](src/desktop/credentialstore.h) 在后台线�
 
 翻译推理强度按服务 ID 保存到 `reasoningEffort/<id>`。工厂只在 `Translation` 和 `Both` 请求中传递该值。选择「模型默认」或读到无效配置时省略 `reasoning.effort`。
 
-两种认证方式均请求 SSE。[Preview](src/services/inference/openai/preview.cpp) 按输出索引和条目 ID 区分并行调用，从 `write_translation` 的参数增量中解码可显示的译文，尚无译文时可显示服务返回的文本或推理摘要。流请求器通过 `preview` 发送当前完整预览，词典参数不参与预览。会话仅在翻译视图展示预览，完成或取消后清空，预览不写入结果缓存或日志。只有 API 密钥模式兼容忽略 `stream` 并直接返回完整 JSON 的服务。
+两种认证方式均请求 SSE。[Preview](src/services/inference/openai/preview.cpp) 按输出索引和条目 ID 区分并行调用，从 `write_translation` 的参数增量中解码可显示的译文，尚无译文时可显示服务返回的文本或推理摘要。流请求器通过 `preview` 发送当前完整预览，词典参数不参与预览。会话仅在翻译视图展示预览，完成或取消后清空。术语校验失败并开始纠正时，流请求器通过 `previewCleared` 清除上一轮草稿。预览不写入结果缓存或日志。只有 API 密钥模式兼容忽略 `stream` 并直接返回完整 JSON 的服务。
 
 [Codec](src/services/inference/openai/codec.cpp) 负责请求体、命名空间、工具调用及历史回放，遵循 [Responses 函数调用协议](https://developers.openai.com/api/docs/guides/function-calling)。程序仅接受完成的响应，从 `function_call.arguments` 解码 JSON。`glossary` 的查询结果作为下一轮输入，其他工具直接返回最终结果。普通消息、推理内容和 Markdown 都不作为结果来源。
 
@@ -128,13 +134,15 @@ API 密钥通过 [CredentialStore](src/desktop/credentialstore.h) 在后台线�
 
 每个义项包含 `part_of_speech`、`definition`、`example` 和 `example_translation`。至少一个义项必须存在，每个释义均需非空。没有读音或词性时使用空字符串。例句和译例须成对提供或同时为空，搭配允许空数组。每层对象都禁止额外属性。重复、未知或当前任务未开放的工具，以及结构错误的参数，都会使本轮响应校验失败。
 
-- **同一推理服务**。首次查询的结果写入阶段同时声明两个严格工具，设置 `tool_choice: required`，允许并行调用。按工具名分发，调用顺序不影响结果。模型可能只调用一个工具。已有的有效结果会保留，如果当前视图缺失，会额外定向请求一次，另一个视图缺失时等用户切换再请求。
-- **不同服务或补充查询**。发给 OpenAI 的请求只声明并要求调用目标工具，禁用并行调用。使用不同服务时，首次切换到词典视图才将选区文本发送给词典服务。
+- **支持合并查询的同一推理服务**。首次查询的结果写入阶段同时声明两个严格工具，设置 `tool_choice: required`，允许并行调用。按工具名分发，调用顺序不影响结果。模型可能只调用一个工具。已有的有效结果会保留，如果当前视图缺失，会额外定向请求一次，另一个视图缺失时等用户切换再请求。
+- **独立查询或补充查询**。发给 OpenAI 的请求只声明并要求调用目标工具，禁用并行调用。使用不同服务时，首次切换到词典视图才将选区文本发送给词典服务。
 - **展示与复制**。[DictionaryView.qml](src/ui/qml/DictionaryView.qml) 逐项展示词条、读音、词性、释义、双语例句和搭配，按纯文本渲染。复制时才把这些字段排成文本。
 
 ## 术语表和关联语境
 
 控制器在加载设置、凭据或切换账号时更新 [GlossaryService](src/core/application/glossaryservice.cpp) 的配置。[SqliteGlossary](src/storage/sqliteglossary.cpp) 读写 SQLite 文件 `glossaries.sqlite`。`books` 用部分唯一索引限制活动表数量。`terms` 按术语表、目标语言和原词唯一，空译法表示待定。`contexts` 以词条 ID 外键关联，按词条和规范化选区的 SHA-256 指纹去重，级联删除。每条摘要最长 480 个 UTF-16 单元，每词最多 20 条。列表只加载条数，打开词条或发起定译时才按 ID 读取摘要。
+
+`glossary_models` 按 `(book_id, provider_id)` 保存定译模型。首次打开旧库时，仓库在一个事务中把所有术语表的非空 `api_model` 和 `chat_model` 分别迁入 `openai-responses` 和 `chatgpt`，并将 `PRAGMA user_version` 设为 1。旧列保留，后续读写只使用新表。保存术语表只更新当前支持定译的服务。清空模型会删除该项并恢复当前翻译模型，删除术语表会级联删除全部模型设置。
 
 1. [Session](src/core/application/session.cpp) 在译文请求前匹配活动表的原词，优先使用同一位置最长的完整匹配。DeepL 使用 [XML 忽略标签](https://developers.deepl.com/docs/translate/translating-xml) 和编号保护命中范围，离线引擎仅翻译未命中范围。词典请求不附带术语表。
 2. [InferenceRun](src/services/inference/inferencerun.cpp) 在启用术语表的模型翻译前要求一次批量 `glossary` 调用，最多 32 个候选。只接收选区内的词和简短语境，忽略已定词、重复词和不在原文的候选。按 [Responses 工具协议](https://developers.openai.com/api/docs/guides/function-calling) 在 `input` 中回送原始用户消息、推理项、工具调用及对应 `call_id` 的 `function_call_output`。两条认证路径都保持 `store: false`。术语查询不产生可见预览，后续只预览 `write_translation` 参数。
@@ -144,7 +152,7 @@ API 密钥通过 [CredentialStore](src/desktop/credentialstore.h) 在后台线�
 ## 扩展与测试
 
 1. 在 [src/services](src/services) 的对应目录新增适配器，在 [makeApiFactory](src/services/providers.h) 中注册并更新 [服务层构建文件](src/services/CMakeLists.txt)。同一视图的服务 ID 必须唯一。密钥字段留空表示无需密钥，使用同一环境变量名的服务共享凭据。设置页和仪表盘根据目录生成选项。
-2. 新推理服务应分别支持 `Translation`、`Dictionary`、`Both` 和 `Glossary`，在适配器内部将目标协议转换为统一结果。可以复用现有 HTTP 请求器，也可以实现自定义 `Requester`，在销毁时终止未完成的操作。
+2. 新推理服务按声明的能力处理对应的 `Translation`、`Dictionary`、`Both` 或 `Glossary` 任务，在适配器内部将目标协议转换为统一结果。可以复用现有 HTTP 请求器，也可以实现自定义 `Requester`，在销毁时终止未完成的操作。
 3. 更换取词技术时遵守 [Capture](src/core/ports/capture.h) 的 `reading → finished` 或 `cancelled` 信号约定。新增平台时在 [src/desktop](src/desktop) 实现平台接口，在该目录的 CMake 分支中选取源文件，并添加预设和 Conan 配置。
 4. `make test` 运行启动、[会话](tests/core/test_session.cpp)、[日志](tests/core/test_logging.cpp)、[服务](tests/services/test_services.cpp)、[离线翻译](tests/services/test_offline.cpp)、[术语表](tests/services/test_glossary.cpp)、[推理计划与工具](tests/services/test_inference.cpp)、[Responses 协议](tests/services/test_responses.cpp)、[ChatGPT 授权和流式推理](tests/services/test_chatgpt.cpp)、[桌面](tests/desktop/test_desktop.cpp) 和 [界面](tests/ui/test_ui.cpp) 十一组检查。ChatGPT 测试使用临时签名密钥与真实本机回调，不使用个人账号。外部网络由 [FakeNetwork](tests/support/fakenetwork.h) 拦截。安装 Tesseract 和英文语言包后可测试合成截图识别。`UNDERLINED_PREVIEW=1 make test` 在原生构建目录输出仪表盘、设置、译文和词典预览。仪表盘预览使用合成数据，包含空状态、混合服务与小窗口布局。
 

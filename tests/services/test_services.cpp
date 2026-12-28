@@ -7,6 +7,74 @@ class Tests : public QObject
 {
     Q_OBJECT
 private slots:
+    void independentAdaptersWithSameId()
+    {
+        ApiFactory factory;
+        QPointer<FakeRequester> translation, dictionary;
+        QVERIFY(factory.addTranslation({"shared", "Translator"}, [&](const TranslationInput &) {
+            translation = new FakeRequester;
+            return std::unique_ptr<Requester>(translation.data());
+        }));
+        QVERIFY(factory.addDictionary({"shared", "Dictionary"}, [&](const DictionaryInput &) {
+            dictionary = new FakeRequester;
+            return std::unique_ptr<Requester>(dictionary.data());
+        }));
+        FakeCapture capture;
+        Session session(capture, factory);
+        Settings settings;
+        settings.translator = settings.dictionary = "shared";
+        session.begin(CaptureMode::Text, settings);
+        capture.select("stone");
+        QVERIFY(translation && translation->started && !dictionary);
+        QSignalSpy presentations(&session, &Session::present);
+        emit translation->preview("unsupported");
+        QVERIFY(presentations.isEmpty());
+        session.toggle();
+        QVERIFY(!translation && dictionary && dictionary->started);
+    }
+
+    void limitedInferenceCapabilities()
+    {
+        ApiFactory factory;
+        QList<InferenceInput> inputs;
+        const auto infer = [&](const InferenceInput &input) {
+            inputs << input;
+            return std::unique_ptr<Requester>(new FakeRequester);
+        };
+        const ApiInfo info{"limited", "Limited"};
+        QVERIFY(!factory.addInference(info, infer, Capability::Translation | Capability::CombinedLookup));
+        QVERIFY(!factory.addInference(info, infer, Capability::Dictionary | Capability::GlossaryResolution));
+        QVERIFY(factory.catalog().services.isEmpty());
+        QVERIFY(factory.addInference(info, infer, Capability::Translation | Capability::Dictionary));
+        Settings settings;
+        settings.translator = settings.dictionary = info.id;
+        settings.reasoningEfforts[info.id] = "high";
+        Lookup query{View::Translation, "stone", settings};
+        query.glossary = {true, "private", {{0, "stone", "石头"}}};
+        QVERIFY(factory.create(query));
+        QCOMPARE(inputs.last().task, InferenceTask::Translation);
+        QVERIFY(inputs.last().reasoningEffort.isEmpty());
+        QVERIFY(!inputs.last().glossary.enabled && inputs.last().glossary.description.isEmpty());
+        QVERIFY(inputs.last().glossary.matches.isEmpty());
+        query.resolution = TermResolutionInput{"private", {"summary"}, "editor"};
+        QVERIFY(!factory.create(query));
+        QCOMPARE(inputs.size(), 1);
+
+        FakeCapture capture;
+        Session session(capture, factory);
+        session.begin(CaptureMode::Text, settings);
+        capture.select("stone");
+        session.toggle();
+        QCOMPARE(inputs.size(), 3);
+        QCOMPARE(inputs.last().task, InferenceTask::Dictionary);
+        QVERIFY(factory.addInference({"single", "Translation only"}, infer, Capability::Translation));
+        QVERIFY(!factory.catalog().find(View::Dictionary, "single"));
+        QVERIFY(factory.addDictionary({"single", "Independent"}, [](const DictionaryInput &) {
+            return std::unique_ptr<Requester>(new FakeRequester);
+        }));
+        QVERIFY(!factory.catalog().capabilities(View::Dictionary, "single").testFlag(Capability::Inference));
+    }
+
     void customAdapters()
     {
         ApiFactory factory;
@@ -21,8 +89,9 @@ private slots:
         QVERIFY(!factory.addTranslation(info, [](const TranslationInput &) {
             return std::unique_ptr<Requester>(new FakeRequester);
         }));
-        QCOMPARE(factory.catalog().translations.size(), 1);
-        QCOMPARE(factory.catalog().dictionaries.size(), 1);
+        QCOMPARE(factory.catalog().services.size(), 1);
+        QCOMPARE(factory.catalog().count(View::Translation), 1);
+        QCOMPARE(factory.catalog().count(View::Dictionary), 1);
 
         Lookup query{View::Translation, "stone", {}};
         query.settings.translator = query.settings.dictionary = info.id;
@@ -57,7 +126,7 @@ private slots:
         settings.reasoningEfforts["test"] = "high";
         Lookup query{View::Translation, "Eos", settings};
         query.resolution = TermResolutionInput{"Voyage", {"a ship"}, "editor"};
-        QVERIFY(!query.wantsBoth());
+        QVERIFY(!query.wantsBoth(factory.translationCapabilities(settings.translator)));
         QVERIFY(factory.create(query));
         QCOMPARE(inputs.first().task, InferenceTask::Glossary);
         QCOMPARE(inputs.first().model, "editor");
@@ -144,6 +213,7 @@ private slots:
         network.reply->fail(QNetworkReply::OperationCanceledError);
         QVERIFY(latest.retryable);
         QCOMPARE(usage.failureReason, "timeout");
+        QCOMPARE(usage.view, View::Dictionary);
         session.retry();
         QCOMPARE(network.request.url(), url);
         QCOMPARE(latest.view, View::Dictionary);

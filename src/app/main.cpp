@@ -58,8 +58,8 @@ int main(int argc, char *argv[])
     ScreenCapture capture;
     QNetworkAccessManager network;
     auto factory = makeApiFactory(network);
-    Log::write(Log::Debug, "services.initialized", {{"translators", factory.catalog().translations.size()},
-               {"dictionaries", factory.catalog().dictionaries.size()}, {"elapsed_ms", lifetime.elapsed()}});
+    Log::write(Log::Debug, "services.initialized", {{"translators", factory.catalog().count(View::Translation)},
+               {"dictionaries", factory.catalog().count(View::Dictionary)}, {"elapsed_ms", lifetime.elapsed()}});
     SqliteGlossary repository;
     GlossaryService glossary(factory, repository);
     Session session(capture, factory, &glossary);

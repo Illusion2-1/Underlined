@@ -8,12 +8,11 @@ Rectangle {
     required property Controller controller
     readonly property bool compact: height < 260
     readonly property var config: controller.preferences
-    readonly property var services: config.translators.filter(item =>
-        item.id === config.translationId || (!config.offline && item.id === config.dictionaryId))
+    readonly property var services: config.quotaServices
     property string choice: ""
     readonly property var provider: services.find(item => item.id === (choice || config.translationId))
     readonly property var quota: controller.quotas[provider?.id] || {}
-    readonly property bool chatgpt: provider?.id === "chatgpt"
+    readonly property bool chatgpt: !!provider?.chatgpt
     readonly property bool refreshable: !!provider?.canRefresh
     readonly property bool ready: !!provider?.ready
     readonly property bool hasData: !!quota.rows?.length
@@ -61,7 +60,7 @@ Rectangle {
                     Layout.preferredWidth: 1
                     onClicked: panel.choice = modelData.id
                     contentItem: Text {
-                        text: service.multiple && panel.config.inferenceIds.includes(service.modelData.id)
+                        text: service.multiple && service.modelData.inference
                               ? service.modelData.keyLabel : service.text
                         font.pixelSize: 13; font.weight: Font.DemiBold
                         fontSizeMode: Text.HorizontalFit; minimumPixelSize: 10

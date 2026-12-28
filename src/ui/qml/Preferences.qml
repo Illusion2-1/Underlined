@@ -17,9 +17,9 @@ ColumnLayout {
     readonly property bool offline: translator?.offline === true
     readonly property var lexicon: offline ? null : config.dictionaries[dictionary.currentIndex]
     readonly property bool inference: [translator, lexicon].some(service =>
-                                       service?.key && config.inferenceIds.includes(service.id))
+                                       service?.key && service.inference)
     readonly property bool usesKeys: !!translator?.key || !!lexicon?.key
-    readonly property bool usesChatGpt: translator?.id === "chatgpt" || lexicon?.id === "chatgpt"
+    readonly property bool usesChatGpt: !!translator?.chatgpt || !!lexicon?.chatgpt
     onUsesChatGptChanged: if (usesChatGpt) controller.prepareChatGpt()
     property string modelName: config.model
     onTranslatorChanged: error = ""
@@ -294,11 +294,11 @@ ColumnLayout {
                         Layout.fillWidth: true
                         visible: page.usesChatGpt
                         controller: page.controller
-                        translates: page.translator?.id === "chatgpt"
-                        defines: page.lexicon?.id === "chatgpt"
+                        translates: !!page.translator?.chatgpt
+                        defines: !!page.lexicon?.chatgpt
                     }
                     ReasoningChoice {
-                        visible: page.translator?.id === "chatgpt" && !!page.controller.chatgpt.models?.length
+                        visible: !!page.translator?.chatgpt && !!page.translator?.supportsEffort && !!page.controller.chatgpt.models?.length
                     }
                     Repeater {
                         // Keep drafts alive when changing choices. Only the active forms participate in save.
@@ -380,7 +380,7 @@ ColumnLayout {
                                     : credential.modelData.stored ? qsTrId("settings.keepKey") : qsTrId("settings.temporary")
                             }
                             ColumnLayout {
-                                visible: page.config.inferenceIds.includes(credential.service?.id)
+                                visible: !!credential.service?.inference
                                 Layout.topMargin: 5; Layout.fillWidth: true
                                 Caption { text: qsTrId("settings.model") }
                                 Field {
@@ -391,11 +391,10 @@ ColumnLayout {
                                 }
                             }
                             ReasoningChoice {
-                                visible: credential.translates && page.config.inferenceIds.includes(credential.service?.id)
+                                visible: credential.translates && !!credential.service?.supportsEffort
                             }
                             Repeater {
-                                model: page.config.translators.filter(item =>
-                                    item.key === credential.modelData.id && item.defaultBaseUrl.length > 0)
+                                model: page.config.endpoints.filter(item => item.key === credential.modelData.id)
                                 delegate: ColumnLayout {
                                     id: endpoint
                                     required property var modelData
