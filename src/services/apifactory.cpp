@@ -43,9 +43,12 @@ bool ApiFactory::addInference(ApiInfo info, InferenceAdapter adapter, Capabiliti
     const auto build = [adapter, features](const Lookup &q, const QString &key, const QUrl &baseUrl) {
         const auto &settings = q.settings;
         if (q.resolution) {
-            const auto &term = *q.resolution;
+            auto term = *q.resolution;
+            if (!features.testFlag(Capability::ReasoningEffort)
+                || !Settings::effortLevels.contains(term.reasoningEffort))
+                term.reasoningEffort.clear();
             return adapter({q.text, settings.language, term.model.isEmpty() ? settings.model : term.model,
-                            key, InferenceTask::Glossary, baseUrl, {}, {}, term});
+                            key, InferenceTask::Glossary, baseUrl, term.reasoningEffort, {}, term});
         }
         const bool translating = q.view == View::Translation;
         const auto task = !translating ? InferenceTask::Dictionary

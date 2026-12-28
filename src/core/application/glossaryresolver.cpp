@@ -32,9 +32,10 @@ void GlossaryResolver::schedule()
 
 const GlossaryTerm *GlossaryResolver::next(const GlossarySnapshot &snapshot) const
 {
+    const auto index = snapshot.formIndex();
     for (const auto &term : snapshot.entries) {
         if (term.translation.isEmpty() && !failed.contains(term.id)
-            && term.contextCount >= snapshot.active.threshold)
+            && term.contextCount >= snapshot.active.threshold && index.value(term.source) == &term)
             return &term;
     }
     return nullptr;

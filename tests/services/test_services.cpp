@@ -117,10 +117,13 @@ private slots:
     {
         ApiFactory factory;
         QList<InferenceInput> inputs;
-        QVERIFY(factory.addInference({"test", "Test"}, [&](const InferenceInput &input) {
+        const auto infer = [&](const InferenceInput &input) {
             inputs << input;
             return std::unique_ptr<Requester>(new FakeRequester);
-        }));
+        };
+        QVERIFY(factory.addInference({"test", "Test"}, infer));
+        QVERIFY(factory.addInference({"simple", "Simple"}, infer,
+                                     Capability::Translation | Capability::GlossaryResolution));
         Settings settings;
         settings.translator = settings.dictionary = "test";
         settings.reasoningEfforts["test"] = "high";
@@ -133,14 +136,21 @@ private slots:
         QCOMPARE(inputs.first().resolution.contexts, QStringList{"a ship"});
         QVERIFY(inputs.first().reasoningEffort.isEmpty());
         query.resolution->model.clear();
+        query.resolution->reasoningEffort = "invalid";
         QVERIFY(factory.create(query));
         QCOMPARE(inputs.last().model, settings.model);
+        QVERIFY(inputs.last().reasoningEffort.isEmpty());
+        query.settings.translator = "simple";
+        query.resolution->reasoningEffort = "medium";
+        QVERIFY(factory.create(query));
+        QVERIFY(inputs.last().reasoningEffort.isEmpty());
+        QVERIFY(inputs.last().resolution.reasoningEffort.isEmpty());
         query.view = View::Dictionary;
         QVERIFY(!factory.create(query));
         query.view = View::Translation;
         query.resolution->contexts.clear();
         QVERIFY(!factory.create(query));
-        QCOMPARE(inputs.size(), 2);
+        QCOMPARE(inputs.size(), 3);
     }
 
     void configurableBaseUrls()

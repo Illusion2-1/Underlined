@@ -1,4 +1,5 @@
 #include "services/inference/inferencerun.h"
+#include "core/domain/glossary.h"
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QtTest>
@@ -53,6 +54,69 @@ private slots:
         QCOMPARE(std::get<Translation>(*text).text, "  text\n");
         QVERIFY(!writeGlossary().decode({{"translation", " "}}));
         QVERIFY(!writeGlossary().decode({{"translation", "text"}, {"extra", 1}}));
+    }
+
+    void everyInflectedMentionIsRequired()
+    {
+        GlossarySnapshot book;
+        book.active.id = 1;
+        book.entries = {{1, "crystal", "水晶"}, {2, "magic crystal", "魔力水晶"}};
+        InferenceInput input{};
+        input.input = "one crystal, two crystals and a magic crystal";
+        input.glossary = book.lookup(input.input);
+        InferenceRun run(input);
+        const auto context = QJsonDocument::fromJson(run.plan().content.toUtf8());
+        QCOMPARE(context["matches"]["crystals"].toString(), "水晶");
+        QCOMPARE(context["headwords"]["crystals"].toString(), "crystal");
+        const QJsonArray terms{QJsonObject{{"term", "crystals"}, {"context", "already known"}}};
+        QVERIFY(std::holds_alternative<Continue>(run.advance({{"glossary", {{"terms", terms}}}})));
+        const auto result = QJsonDocument::fromJson(run.plan().toolOutput.toUtf8());
+        QCOMPARE(result["translations"]["crystal"].toString(), "水晶");
+        QCOMPARE(result["translations"]["crystals"].toString(), "水晶");
+        QCOMPARE(result["required_counts"]["水晶"].toInt(), 2);
+        QCOMPARE(result["required_counts"]["魔力水晶"].toInt(), 1);
+        const ToolCall wrong{"write_translation", {{"translation", "一颗水晶、两颗晶石和一颗魔力水晶"}}};
+        QVERIFY(std::holds_alternative<Continue>(run.advance({wrong})));
+        const ToolCall corrected{"write_translation", {{"translation", "一颗水晶、两颗水晶和一颗魔力水晶"}}};
+        const auto outcome = run.advance({corrected});
+        QVERIFY(std::holds_alternative<LookupOutput>(outcome));
+        QVERIFY(std::get<LookupOutput>(outcome).observations.isEmpty());
+    }
+
+    void pendingFormsStayVerbatim()
+    {
+        InferenceInput input{};
+        input.input = "widget and widgets";
+        input.glossary.enabled = true;
+        InferenceRun run(input);
+        const QJsonArray terms{QJsonObject{{"term", "widget"}, {"context", "one concept"}},
+                               QJsonObject{{"term", "widgets"}, {"context", "duplicate"}}};
+        QVERIFY(std::holds_alternative<Continue>(run.advance({{"glossary", {{"terms", terms}}}})));
+        const auto result = QJsonDocument::fromJson(run.plan().toolOutput.toUtf8());
+        QCOMPARE(result["keep_verbatim"].toArray(), (QJsonArray{"widget", "widgets"}));
+        const ToolCall omitted{"write_translation", {{"translation", "widgets 和 widgets"}}};
+        QVERIFY(std::holds_alternative<Continue>(run.advance({omitted})));
+        const auto outcome = run.advance({{"write_translation", {{"translation", "widget 和 widgets"}}}});
+        QVERIFY(std::holds_alternative<LookupOutput>(outcome));
+        QCOMPARE(std::get<LookupOutput>(outcome).observations,
+                 (QList<TermObservation>{{"widget", "one concept"}}));
+    }
+
+    void modelMayReturnALemma()
+    {
+        InferenceInput input{};
+        input.input = "two widgets";
+        input.glossary.enabled = true;
+        InferenceRun run(input);
+        const QJsonArray terms{QJsonObject{{"term", "widget"}, {"context", "pair of devices"}},
+                               QJsonObject{{"term", "gadget"}, {"context", "not in selection"}}};
+        QVERIFY(std::holds_alternative<Continue>(run.advance({{"glossary", {{"terms", terms}}}})));
+        const auto result = QJsonDocument::fromJson(run.plan().toolOutput.toUtf8());
+        QCOMPARE(result["keep_verbatim"].toArray(), QJsonArray{"widgets"});
+        const auto outcome = run.advance({{"write_translation", {{"translation", "两个 widgets"}}}});
+        QVERIFY(std::holds_alternative<LookupOutput>(outcome));
+        QCOMPARE(std::get<LookupOutput>(outcome).observations,
+                 (QList<TermObservation>{{"widgets", "pair of devices"}}));
     }
 
     void discoveryAndCorrection()

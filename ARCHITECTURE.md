@@ -132,7 +132,7 @@ API 密钥通过 [CredentialStore](src/desktop/credentialstore.h) 在后台线�
 
 ## OpenAI Responses 工具约定
 
-翻译推理强度按服务 ID 保存到 `reasoningEffort/<id>`。工厂只在 `Translation` 和 `Both` 请求中传递该值。选择「模型默认」或读到无效配置时省略 `reasoning.effort`。
+翻译推理强度按服务 ID 保存到 `reasoningEffort/<id>`，用于 `Translation` 和 `Both` 请求。`Glossary` 使用当前术语表对该服务单独配置的推理强度。选择「模型默认」、读到无效配置、服务不支持推理强度或单独查词典时省略 `reasoning.effort`。
 
 两种认证方式均请求 SSE。[Preview](src/services/inference/openai/preview.cpp) 按输出索引和条目 ID 区分并行调用，从 `write_translation` 的参数增量中解码可显示的译文，尚无译文时可显示服务返回的文本或推理摘要。流请求器通过 `preview` 发送当前完整预览，词典参数不参与预览。会话仅在翻译视图展示预览，完成或取消后清空。术语校验失败并开始纠正时，流请求器通过 `previewCleared` 清除上一轮草稿。预览不写入结果缓存或日志。只有 API 密钥模式兼容忽略 `stream` 并直接返回完整 JSON 的服务。
 
@@ -155,12 +155,12 @@ API 密钥通过 [CredentialStore](src/desktop/credentialstore.h) 在后台线�
 
 控制器在加载设置、凭据或切换账号时更新 [GlossaryService](src/core/application/glossaryservice.cpp) 的配置。[SqliteGlossary](src/storage/sqliteglossary.cpp) 读写 SQLite 文件 `glossaries.sqlite`。`books` 用部分唯一索引限制活动表数量。`terms` 按术语表、目标语言和原词唯一，空译法表示待定。`contexts` 以词条 ID 外键关联，按词条和规范化选区的 SHA-256 指纹去重，级联删除。每条摘要最长 480 个 UTF-16 单元，每词最多 20 条。列表只加载条数，打开词条或发起定译时才按 ID 读取摘要。
 
-`glossary_models` 按 `(book_id, provider_id)` 保存定译模型。首次打开旧库时，仓库在一个事务中把所有术语表的非空 `api_model` 和 `chat_model` 分别迁入 `openai-responses` 和 `chatgpt`，并将 `PRAGMA user_version` 设为 1。旧列保留，后续读写只使用新表。保存术语表只更新当前支持定译的服务。清空模型会删除该项并恢复当前翻译模型，删除术语表会级联删除全部模型设置。
+`glossary_models` 按 `(book_id, provider_id)` 保存定译模型和推理强度。首次打开无版本号的旧库时，仓库把所有术语表的非空 `api_model` 和 `chat_model` 分别迁入 `openai-responses` 和 `chatgpt`。旧列保留，后续只使用新表。无版本号和版本 1 的库都会添加默认为空的 `reasoning_effort` 列并将 `PRAGMA user_version` 设为 2，整个升级在一个事务中完成。保存术语表只更新当前支持定译的服务。模型留空沿用当前翻译模型，推理强度留空使用模型默认值。两项都为空时删除该服务的记录。
 
-1. [Session](src/core/application/session.cpp) 在译文请求前匹配活动表的原词，优先使用同一位置最长的完整匹配。DeepL 使用 [XML 忽略标签](https://developers.deepl.com/docs/translate/translating-xml) 和编号保护命中范围，离线引擎仅翻译未命中范围。词典请求不附带术语表。
+1. [Session](src/core/application/session.cpp) 在译文请求前匹配活动表，优先使用同一位置最长的完整匹配。[TermMatch](src/core/domain/terminology.cpp) 保留原文范围，用 `headword` 关联词条。英语名词末词的单复数双向匹配，收词时去掉所有格。已定优先于待定，人工优先于自动，人工分别指定时优先精确拼写，其余冲突按最小词条 ID 选择。匹配、收词、定译和界面共用这套规则，旧行和旧语境保持原样。DeepL 使用 [XML 忽略标签](https://developers.deepl.com/docs/translate/translating-xml) 和编号保护命中范围，离线引擎仅翻译未命中范围。词典请求不附带术语表。
 2. [InferenceRun](src/services/inference/inferencerun.cpp) 在启用术语表的模型翻译前要求一次批量 `glossary` 调用，最多 32 个候选。只接收选区内的词和简短语境，忽略已定词、重复词和不在原文的候选。按 [Responses 工具协议](https://developers.openai.com/api/docs/guides/function-calling) 在 `input` 中回送原始用户消息、推理项、工具调用及对应 `call_id` 的 `function_call_output`。两条认证路径都保持 `store: false`。术语查询不产生可见预览，后续只预览 `write_translation` 参数。
-3. 译文须包含固定译法及待定原词。缺失时最多重做一次结果写入。取消、失败和仅返回词典的响应不会提交语境。有效译文连同 `observations` 回到会话后，事务写入词条和摘要。多轮调用累计流量、请求次数与 Token，划词翻译只计一次。
-4. 达到阈值后，[GlossaryResolver](src/core/application/glossaryresolver.cpp) 使用独立请求器串行处理活动表中当前目标语言的达标词。每次 `Glossary` 推理任务只提供一个词、关联摘要和全局描述，仅允许 `write_glossary`。定译请求单独统计用量，不更新结果框和翻译计数。失败的词保留语境，可手动重试。关闭结果框不影响后台定译，切表、人工编辑、修改服务设置或切换账号会取消过期任务。写回时再次检查活动表、描述、词条 ID、原词、语言和待定状态。
+3. 工具返回固定译法、待定原词和每项至少应出现的次数 `required_counts`。程序按译法长度降序检查，每段译文只能计数一次。缺失时最多重做一次结果写入。取消、失败和仅返回词典的响应不会提交语境。有效译文连同 `observations` 回到会话后，每个词条每次选区只写入一条摘要。多轮调用累计流量、请求次数与 Token，划词翻译只计一次。
+4. 达到阈值后，[GlossaryResolver](src/core/application/glossaryresolver.cpp) 使用独立请求器串行处理活动表中当前目标语言的达标词。每次 `Glossary` 推理任务提供一个词、关联摘要、全局描述和可选的 `references`，仅允许 `write_glossary`。优先引用待定词中的已定术语，其次是摘要中提到的术语，再次是含共同单词的术语。最多 8 条，原词与译法合计不超过 1000 个 UTF-16 单元。定译请求单独统计用量，不更新结果框和翻译计数。失败的词保留语境，可手动重试。关闭结果框不影响后台定译，切表、人工编辑、修改服务设置或切换账号会取消过期任务。写回时再次检查活动表、描述、词条 ID、原词、语言和待定状态。
 
 ## 扩展与测试
 

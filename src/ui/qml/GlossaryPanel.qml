@@ -16,7 +16,7 @@ Item {
     readonly property var options: [{id: 0, name: qsTrId("glossary.off")}].concat(dataSet.books)
     readonly property var filtered: {
         const key = search.text.trim().toLowerCase()
-        return dataSet.entries.filter(row => (!pending.checked || !row.translation) &&
+        return dataSet.entries.filter(row => (!pending.checked || (!row.translation && !row.inheritedFrom)) &&
             (!key || row.source.toLowerCase().includes(key) || row.translation.toLowerCase().includes(key)))
     }
 
@@ -133,7 +133,8 @@ Item {
                     }
                     Action {
                         visible: page.dataSet.resolution && !page.dataSet.resolving &&
-                                 page.dataSet.entries.some(row => !row.translation && row.contextCount >= page.book.threshold)
+                                 page.dataSet.entries.some(row => !row.translation && !row.inheritedFrom &&
+                                                            row.contextCount >= page.book.threshold)
                         text: qsTrId("glossary.resolve")
                         onClicked: page.controller.retryGlossary()
                     }
@@ -224,6 +225,7 @@ Item {
                         Layout.preferredWidth: 116
                         text: !parent.entry ? qsTrId("glossary.status")
                               : parent.running ? qsTrId("glossary.working")
+                              : parent.entry.inheritedFrom ? qsTrId("glossary.uses").arg(parent.entry.inheritedFrom)
                               : !parent.entry.translation ? qsTrId("glossary.pending")
                               : parent.entry.automatic ? qsTrId("glossary.automatic") : qsTrId("glossary.manual")
                         color: !parent.entry ? "#5e6b85" : parent.running ? "#5149dd"
@@ -232,7 +234,7 @@ Item {
                     Caption {
                         Layout.preferredWidth: 84
                         text: !parent.entry ? qsTrId("glossary.contexts") : parent.entry.contextCount +
-                              (parent.entry.translation ? "" : " / " + page.book.threshold)
+                              (parent.entry.translation || parent.entry.inheritedFrom ? "" : " / " + page.book.threshold)
                     }
                     Caption {
                         Layout.preferredWidth: 16; font.pixelSize: 18
@@ -292,6 +294,7 @@ Item {
             description.text = item.description || ""
             threshold.value = item.threshold || 3
             apiModel.text = item.model || ""
+            effort.currentIndex = Math.max(0, page.config.effortLevels.findIndex(m => m.id === item.reasoningEffort))
             chatModel.currentIndex = Math.max(0, models.findIndex(m => m.id === item.model))
             problem = ""
             open()
@@ -323,16 +326,37 @@ Item {
                 Caption { Layout.fillWidth: true; text: qsTrId("glossary.threshold") }
                 SpinBox { id: threshold; objectName: "glossaryThreshold"; from: 1; to: 20; editable: true }
             }
-            Caption { visible: page.dataSet.resolution; text: qsTrId("glossary.model") }
-            Field {
-                id: apiModel
-                visible: page.dataSet.resolution && !page.chat
-                maximumLength: 160; placeholderText: qsTrId("glossary.defaultModel") + "  ·  " + page.config.model
-            }
-            Choice {
-                id: chatModel
-                visible: page.dataSet.resolution && page.chat
-                model: editor.models; textRole: "label"
+            RowLayout {
+                visible: page.dataSet.resolution
+                spacing: 12
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    Caption { text: qsTrId("glossary.model") }
+                    Field {
+                        id: apiModel
+                        objectName: "glossaryModel"
+                        visible: !page.chat
+                        maximumLength: 160
+                        placeholderText: qsTrId("glossary.defaultModel") + "  ·  " + page.config.model
+                    }
+                    Choice {
+                        id: chatModel
+                        visible: page.chat
+                        model: editor.models; textRole: "label"
+                    }
+                }
+                ColumnLayout {
+                    visible: page.dataSet.supportsEffort
+                    Layout.fillWidth: false
+                    Layout.preferredWidth: 162
+                    Caption { text: qsTrId("glossary.effort") }
+                    Choice {
+                        id: effort
+                        objectName: "glossaryEffort"
+                        model: page.config.effortLevels
+                        textRole: "label"
+                    }
+                }
             }
             Caption {
                 Layout.fillWidth: true; wrapMode: Text.Wrap; font.pixelSize: 12
@@ -353,7 +377,8 @@ Item {
                     text: editor.bookId ? qsTrId("glossary.save") : qsTrId("glossary.enable")
                     onClicked: {
                         if (page.controller.saveGlossary(editor.bookId, titleField.text, description.text,
-                                                         threshold.value, page.chat ? chatModel.currentValue || "" : apiModel.text)) {
+                                                         threshold.value, page.chat ? chatModel.currentValue || "" : apiModel.text,
+                                                         effort.currentValue || "default")) {
                             editor.close()
                             if (!editor.bookId) {
                                 search.clear()
@@ -371,12 +396,14 @@ Item {
     Sheet {
         id: termEditor
         property int termId: 0
+        property string inheritedFrom: ""
         property var contexts: []
         property string problem: ""
         function edit(item) {
             termId = item.id || 0
             source.text = item.source || ""
-            translation.text = item.translation || ""
+            inheritedFrom = item.inheritedFrom || ""
+            translation.text = inheritedFrom ? item.savedTranslation : item.translation || ""
             contexts = termId ? page.controller.termContexts(termId) : []
             problem = ""
             open()
@@ -395,6 +422,11 @@ Item {
                 id: translation
                 objectName: "termTranslation"; maximumLength: 320
                 placeholderText: qsTrId("glossary.blank")
+            }
+            Caption {
+                visible: !!termEditor.inheritedFrom
+                Layout.fillWidth: true; wrapMode: Text.Wrap
+                text: qsTrId("glossary.inherited").arg(termEditor.inheritedFrom)
             }
             Caption {
                 visible: termEditor.contexts.length > 0

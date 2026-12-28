@@ -1,13 +1,18 @@
 #pragma once
 
+#include <QMap>
 #include <QStringList>
 
 struct TermMatch {
     qsizetype offset = 0;
-    QString source;
+    QString source; // Exact span in this selection, including inflection.
     QString translation; // Empty while collecting context.
+    QString headword; // Original glossary key, which need not occur literally.
+    static QStringList forms(const QString &term);
+    static QString withoutPossessive(const QString &term);
     static qsizetype find(const QString &text, const QString &term, qsizetype from = 0);
-    QString rendering() const { return translation.isEmpty() ? source : translation; }
+    QString key() const { return headword.isEmpty() ? source : headword; }
+    QString rendering() const { return translation.isEmpty() || translation == key() ? source : translation; }
 };
 
 struct TermObservation {
@@ -32,4 +37,6 @@ struct TermResolutionInput {
     QString description;
     QStringList contexts;
     QString model;
+    QString reasoningEffort;
+    QMap<QString, QString> references;
 };

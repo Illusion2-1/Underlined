@@ -1,6 +1,7 @@
 #include "glossaryservice.h"
 #include "core/log.h"
 #include <algorithm>
+#include <QSet>
 
 namespace {
 bool validTerm(const QString &source)
@@ -78,7 +79,7 @@ bool GlossaryService::afterWrite(bool saved, bool manual)
 }
 
 bool GlossaryService::saveBook(int id, const QString &name, const QString &description, int threshold,
-                               const QString &model)
+                               const QString &model, const QString &effort)
 {
     const auto title = name.trimmed();
     if ((id && id != data.active.id) || title.isEmpty() || title.size() > 80 || description.size() > 2000
@@ -89,8 +90,16 @@ bool GlossaryService::saveBook(int id, const QString &name, const QString &descr
             return reject("glossary.duplicate");
 
     GlossaryBook book{id, title, description.trimmed(), threshold};
-    if (canResolve())
+    if (canResolve()) {
         book.models.insert(settings.translator, model.trimmed());
+        auto level = id ? data.active.reasoningEfforts.value(settings.translator) : QString{};
+        if (canSetEffort() && !effort.isEmpty()) {
+            if (effort != "default" && !Settings::effortLevels.contains(effort))
+                return reject("glossary.invalid");
+            level = effort == "default" ? QString{} : effort;
+        }
+        book.reasoningEfforts.insert(settings.translator, level);
+    }
     const bool saved = afterWrite(repository.saveBook(book), true);
     if (saved && id && canResolve())
         resolver.schedule();
@@ -138,14 +147,27 @@ void GlossaryService::record(const QString &source, const QList<TermObservation>
 {
     if (!data.active.id || !canDiscover() || observations.isEmpty())
         return;
+    // Validate the observed spelling against the actual selection, then route it
+    // to the existing key. Both forms in one selection provide only one context.
+    const auto index = data.formIndex();
+    QSet<QString> seen;
     QList<TermObservation> accepted;
     for (const auto &item : observations) {
-        const auto *term = data.find(item.source);
-        if (!validTerm(item.source) || TermMatch::find(source, item.source) < 0 || (term && !term->translation.isEmpty())
+        const auto form = TermMatch::withoutPossessive(item.source);
+        if (!validTerm(form) || TermMatch::find(source, form) < 0
             || item.context.trimmed().isEmpty() || item.context.size() > 480)
             continue;
-        accepted.append(item);
+        const auto *term = index.value(form);
+        const auto key = term ? term->source : form;
+        if (seen.contains(key) || (term && !term->translation.isEmpty()))
+            continue;
+        accepted.append({key, item.context});
+        const auto variants = TermMatch::forms(key);
+        for (const auto &variant : variants)
+            seen.insert(variant);
     }
+    if (accepted.isEmpty())
+        return;
     if (afterWrite(repository.record(data.active.id, data.language, source, accepted), false) && canResolve())
         resolver.schedule();
 }
@@ -170,6 +192,7 @@ void GlossaryService::resolveNext()
         return;
     }
     query.resolution = TermResolutionInput{data.active.description, summaries,
-        data.active.models.value(settings.translator)};
+        data.active.models.value(settings.translator), data.active.reasoningEfforts.value(settings.translator),
+        data.references(term->source, summaries)};
     resolver.start(query, {data.active.id, data.active.description, data.language, term->id, term->source, {}});
 }

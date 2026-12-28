@@ -39,7 +39,8 @@ private:
 
     InferencePlan current;
     InferencePlan afterDiscovery;
-    QMap<QString, QString> terms;
+    QList<TermMatch> matches;
+    QMap<QString, int> required;
     QList<TermObservation> observations;
     QString unmatched;
     bool corrected = false;

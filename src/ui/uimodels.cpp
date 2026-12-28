@@ -35,15 +35,24 @@ QVariantMap glossary(const GlossaryService &terms, const QString &translator)
     QVariantMap current;
     if (book.id) {
         current = {{"id", book.id}, {"name", book.name}, {"description", book.description},
-                   {"threshold", book.threshold}, {"model", book.models.value(translator)}};
+                   {"threshold", book.threshold}, {"model", book.models.value(translator)},
+                   {"reasoningEffort", book.reasoningEfforts.value(translator, "default")}};
     }
     QVariantList entries;
+    const auto index = data.formIndex();
     for (const auto &entry : data.entries) {
-        entries.append(QVariantMap{{"id", entry.id}, {"source", entry.source}, {"translation", entry.translation},
-                                   {"automatic", entry.automatic}, {"contextCount", entry.contextCount}});
+        const auto *effective = index.value(entry.source);
+        QVariantMap row{{"id", entry.id}, {"source", entry.source}, {"translation", effective->translation},
+                        {"automatic", entry.automatic}, {"contextCount", entry.contextCount}};
+        if (effective != &entry) {
+            row.insert("inheritedFrom", effective->source);
+            row.insert("savedTranslation", entry.translation);
+        }
+        entries.append(row);
     }
     return {{"books", books}, {"active", book.id}, {"book", current}, {"entries", entries},
             {"language", data.language}, {"discovery", terms.canDiscover()}, {"resolution", terms.canResolve()},
+            {"supportsEffort", terms.canSetEffort()},
             {"resolving", terms.resolving()}, {"failed", terms.failed()}, {"error", terms.error()}};
 }
 

@@ -71,7 +71,43 @@ private slots:
         QVERIFY(sql.exec("DROP VIEW glossary_models"));
         QVERIFY(repository.load(state, "FR"));
         QVERIFY(sql.exec("PRAGMA user_version") && sql.next());
-        QCOMPARE(sql.value(0).toInt(), 1);
+        QCOMPARE(sql.value(0).toInt(), 2);
+    }
+
+    void migrateModelOnlyBooks()
+    {
+        const auto connection = QStringLiteral("versionOne");
+        const auto cleanup = qScopeGuard([&] { QSqlDatabase::removeDatabase(connection); });
+        const QDir dir(AppSettings::directory());
+        QVERIFY(dir.mkpath("."));
+        auto db = QSqlDatabase::addDatabase("QSQLITE", connection);
+        db.setDatabaseName(dir.filePath("glossaries.sqlite"));
+        QVERIFY(db.open());
+        QSqlQuery sql(db);
+        QVERIFY(sql.exec("CREATE TABLE books (id INTEGER PRIMARY KEY,name TEXT,description TEXT,threshold INT,active INT)"));
+        QVERIFY(sql.exec("INSERT INTO books VALUES(1,'Project','Domain',2,1)"));
+        QVERIFY(sql.exec("CREATE TABLE terms (id INTEGER PRIMARY KEY,book INT,language TEXT,source TEXT,"
+                         "translation TEXT,automatic INT)"));
+        QVERIFY(sql.exec("CREATE TABLE contexts (term INT,summary TEXT)"));
+        QVERIFY(sql.exec("CREATE TABLE glossary_models (book_id INT, provider_id TEXT, model TEXT,"
+                         "PRIMARY KEY(book_id,provider_id))"));
+        QVERIFY(sql.exec("INSERT INTO glossary_models VALUES(1,'openai-responses','existing')"));
+        QVERIFY(sql.exec("PRAGMA user_version=1"));
+        GlossarySnapshot state;
+        {
+            SqliteGlossary repository;
+            QVERIFY(repository.load(state, "FR"));
+            QCOMPARE(state.active.models.value("openai-responses"), "existing");
+            QVERIFY(state.active.reasoningEfforts.isEmpty());
+            QVERIFY(repository.saveBook({1, "Project", "Domain", 2, {{"openai-responses", ""}},
+                                         {{"openai-responses", "high"}}}));
+        }
+        SqliteGlossary reopened;
+        QVERIFY(reopened.load(state, "FR"));
+        QVERIFY(state.active.models.isEmpty());
+        QCOMPARE(state.active.reasoningEfforts.value("openai-responses"), "high");
+        QVERIFY(sql.exec("PRAGMA user_version") && sql.next());
+        QCOMPARE(sql.value(0).toInt(), 2);
     }
 
     void migrateLegacyBooks()
@@ -145,22 +181,25 @@ private slots:
         SqliteGlossary repository;
         GlossaryService glossary(factory, repository);
         glossary.configure(settings);
-        QVERIFY(glossary.saveBook(0, "A", "Voyage", 1, "first-editor"));
+        QVERIFY(glossary.saveBook(0, "A", "Voyage", 1, "first-editor", "high"));
         const int id = glossary.snapshot().active.id;
         settings.translator = "custom";
         glossary.configure(settings);
         glossary.record("Eos", {{"Eos", "a ship"}});
         QTRY_COMPARE(inputs.size(), 1);
         QCOMPARE(inputs.last().model, "normal-model");
+        QVERIFY(inputs.last().reasoningEffort.isEmpty());
         QCOMPARE(inputs.last().task, InferenceTask::Glossary);
-        QVERIFY(glossary.saveBook(id, "A", "Voyage", 1, " custom-editor "));
+        QVERIFY(glossary.saveBook(id, "A", "Voyage", 1, " custom-editor ", "none"));
         QTRY_COMPARE(inputs.size(), 2);
         QCOMPARE(inputs.last().model, "custom-editor");
+        QCOMPARE(inputs.last().reasoningEffort, "none");
         settings.translator = "openai-responses";
         glossary.configure(settings);
         glossary.retry();
         QTRY_COMPARE(inputs.size(), 3);
         QCOMPARE(inputs.last().model, "first-editor");
+        QCOMPARE(inputs.last().reasoningEffort, "high");
         settings.translator = "discovery";
         glossary.configure(settings);
         QVERIFY(glossary.canDiscover() && !glossary.canResolve());
@@ -174,10 +213,152 @@ private slots:
         settings.translator = "custom";
         glossary.configure(settings);
         QCOMPARE(glossary.snapshot().active.models.value("custom"), "custom-editor");
-        QVERIFY(glossary.saveBook(id, "A", "Voyage", 1, {}));
+        QVERIFY(!glossary.saveBook(id, "A", "Voyage", 1, {}, "bogus"));
+        QVERIFY(glossary.saveBook(id, "A", "Voyage", 1, {}, "default"));
         QTRY_COMPARE(inputs.size(), 4);
+        QVERIFY(inputs.last().reasoningEffort.isEmpty());
         QCOMPARE(inputs.last().model, "normal-model");
         QCOMPARE(glossary.snapshot().active.models.value("openai-responses"), "first-editor");
+    }
+
+    void inflectedSpans()
+    {
+        GlossarySnapshot state;
+        state.active.id = 1;
+        const QList<QPair<QString, QString>> pairs{
+            {"widget", "widgets"}, {"power supply", "power supplies"}, {"box", "boxes"},
+            {"boss", "bosses"}, {"brush", "brushes"}, {"key", "keys"}, {"status", "statuses"},
+            {"analysis", "analyses"}, {"matrix", "matrices"}, {"mouse", "mice"},
+            {"index", "indexes"}, {"indices", "indexes"}, {"database index", "database indices"},
+            {"child", "children"}, {"API", "APIs"}, {"check-point", "check-points"}
+        };
+        for (const auto &pair : pairs) {
+            for (const bool reverse : {false, true}) {
+                const auto &key = reverse ? pair.second : pair.first;
+                const auto &other = reverse ? pair.first : pair.second;
+                state.entries = {{1, key, "译法"}};
+                const auto matches = state.lookup("中" + other + ", " + key + ".").matches;
+                QCOMPARE(matches.size(), 2);
+                QCOMPARE(matches.first().source, other);
+                QCOMPARE(matches.first().key(), key);
+                QCOMPARE(matches.first().offset, 1);
+                QCOMPARE(matches.first().rendering(), "译法");
+                QCOMPARE(matches.last().offset, other.size() + 3);
+            }
+        }
+        state.entries = {{1, "new", "新"}, {2, "cat", "猫"}, {3, "bus", "车"}, {4, "Eos", "星"}};
+        QVERIFY(state.lookup("news category bobcats cat_id Cat bu Eo").matches.isEmpty());
+        state.entries = {{1, "magic crystal", "魔晶"}, {2, "crystals", "晶体"}};
+        const auto longest = state.lookup("magic crystals, crystal").matches;
+        QCOMPARE(longest.size(), 2);
+        QCOMPARE(longest.first().source, "magic crystals");
+        QCOMPARE(longest.first().rendering(), "魔晶");
+        QCOMPARE(longest.last().rendering(), "晶体");
+        state.entries = {{1, "widget", "widget"}, {2, "child", {}}};
+        const auto kept = state.lookup("widgets and children").matches;
+        QCOMPARE(kept.size(), 2);
+        QCOMPARE(kept.first().rendering(), "widgets");
+        QCOMPARE(kept.last().rendering(), "children");
+    }
+
+    void existingVariantsRespectManualChoices()
+    {
+        GlossarySnapshot state;
+        state.active.id = 1;
+        state.entries = {{2, "crystals", "水晶", true}, {1, "crystal", "晶体", true}};
+        auto matches = state.lookup("crystal crystals").matches;
+        QCOMPARE(matches.size(), 2);
+        QCOMPARE(matches.first().rendering(), "晶体");
+        QCOMPARE(matches.last().rendering(), "晶体");
+        QCOMPARE(state.references("crystal shard", {}), (QMap<QString, QString>{{"crystal", "晶体"}}));
+        state.entries.first().automatic = false;
+        matches = state.lookup("crystal crystals").matches;
+        QCOMPARE(matches.first().rendering(), "水晶");
+        QCOMPARE(matches.last().rendering(), "水晶");
+        state.entries.last().automatic = false;
+        matches = state.lookup("crystal crystals").matches;
+        QCOMPARE(matches.first().rendering(), "晶体");
+        QCOMPARE(matches.last().rendering(), "水晶");
+    }
+
+    void sharedContextsAndBoundedReferences()
+    {
+        FakeNetwork network;
+        auto factory = makeApiFactory(network);
+        SqliteGlossary repository;
+        GlossaryService glossary(factory, repository);
+        FakeCapture capture;
+        Session session(capture, factory, &glossary);
+        auto settings = config();
+        settings.reasoningEfforts[settings.translator] = "low";
+        glossary.configure(settings);
+        QVERIFY(glossary.saveBook(0, "Game", "Fantasy", 2, {}, "high"));
+        QVERIFY(glossary.saveTerm(0, "Eos", "曙光"));
+        QVERIFY(glossary.saveTerm(0, "unrelated", "private"));
+        QVERIFY(glossary.saveTerm(0, "mana shard", "魔力碎片"));
+        const auto translate = [&](const QString &text, const QJsonArray &terms, const QString &translation) {
+            session.begin(CaptureMode::Text, settings);
+            capture.select(text);
+            QCOMPARE(QJsonDocument::fromJson(network.body)["reasoning"]["effort"].toString(), "low");
+            network.reply->respond(response("glossary", {{"terms", terms}}));
+            QCOMPARE(QJsonDocument::fromJson(network.body)["reasoning"]["effort"].toString(), "low");
+            network.reply->respond(response("write_translation", {{"translation", translation}}));
+        };
+        translate("two mana crystals power Eos", {QJsonObject{{"term", "mana crystal"}, {"context", "powers Eos"}}},
+                  "两颗 mana crystals 为曙光供能");
+        const auto *term = glossary.snapshot().find("mana crystals");
+        QVERIFY(term);
+        const auto id = term->id;
+        QVERIFY(glossary.saveTerm(0, "mana", "魔力"));
+        translate("a mana crystal and three mana crystals",
+                  {QJsonObject{{"term", "mana crystal"}, {"context", "energy source"}},
+                   QJsonObject{{"term", "mana crystals"}, {"context", "duplicate"}}},
+                  "一颗 mana crystal 和三颗 mana crystals");
+        QCOMPARE(glossary.contexts(id), (QStringList{"powers Eos", "energy source"}));
+        QVERIFY(!glossary.snapshot().find("mana crystal"));
+        QTRY_COMPARE(QJsonDocument::fromJson(network.body)["tools"][0]["name"].toString(), "write_glossary");
+        const auto body = QJsonDocument::fromJson(network.body);
+        QCOMPARE(body["reasoning"]["effort"].toString(), "high");
+        QCOMPARE(body["model"].toString(), settings.model);
+        auto prompt = QJsonDocument::fromJson(body["input"].toString().toUtf8());
+        QCOMPARE(prompt["references"]["mana"].toString(), "魔力");
+        QCOMPARE(prompt["references"]["mana shard"].toString(), "魔力碎片");
+        QCOMPARE(prompt["references"]["Eos"].toString(), "曙光");
+        QVERIFY(!network.body.contains("private") && !network.body.contains("unrelated"));
+        network.reply->respond(response("write_glossary", {{"translation", "魔力水晶"}}));
+        translate("a mana crystal and two mana crystals", {}, "一颗魔力水晶和两颗魔力水晶");
+        QCOMPARE(glossary.contexts(id).size(), 2);
+        const auto matches = glossary.lookup("mana crystal and mana crystals").matches;
+        QCOMPARE(matches.size(), 2);
+        QCOMPARE(matches.first().rendering(), "魔力水晶");
+        QCOMPARE(matches.last().rendering(), "魔力水晶");
+        auto snapshot = glossary.snapshot();
+        for (int i = 0; i < 30; ++i)
+            snapshot.entries.append({i + 10, "mana " + QString::number(i), "example"});
+        const auto hints = snapshot.references("mana mine", {});
+        QCOMPARE(hints.size(), 8);
+        QVERIFY(hints.contains("mana"));
+        QCOMPARE(snapshot.references("Helios", {"与曙光同船"}).value("Eos"), "曙光");
+        for (auto &entry : snapshot.entries)
+            entry.translation = QString(320, 'a');
+        QVERIFY(snapshot.references("mana mine", {}).size() <= 3);
+    }
+
+    void pendingFormsShareOneRow()
+    {
+        FakeFactory factory;
+        factory.features = ApiFactory::defaultInference;
+        SqliteGlossary repository;
+        GlossaryService glossary(factory, repository);
+        glossary.configure(config());
+        QVERIFY(glossary.saveBook(0, "Book", {}, 5, {}));
+        glossary.record("a widget and two widgets", {{"widget", "first"}, {"widgets", "duplicate"}});
+        glossary.record("three widgets", {{"widgets", "second"}});
+        glossary.record("widget’s lid", {{"widget’s", "third"}});
+        QCOMPARE(glossary.snapshot().entries.size(), 1);
+        const auto &term = glossary.snapshot().entries.first();
+        QCOMPARE(term.source, "widget");
+        QCOMPARE(glossary.contexts(term.id), (QStringList{"first", "second", "third"}));
     }
 
     void persistenceAndIsolation()
@@ -546,6 +727,10 @@ private slots:
         QCOMPARE(last.content, "Eos 和 新星");
         session.begin(CaptureMode::Text, settings);
         capture.select("Novas");
+        QVERIFY(network.body.contains("tag_handling"));
+        QVERIFY(QJsonDocument::fromJson(network.body)["text"][0].toString().contains(">Novas</term>"));
+        session.begin(CaptureMode::Text, settings);
+        capture.select("SuperNovas");
         QVERIFY(!network.body.contains("tag_handling"));
     }
 };

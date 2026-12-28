@@ -183,11 +183,13 @@ private slots:
             QVERIFY(glossary.saveBook(0, "Voyage", {}, 3, {}));
             QVERIFY(glossary.saveTerm(0, "Eos", "★"));
             QVERIFY(glossary.saveTerm(0, "Nova", {}));
+            QVERIFY(glossary.saveTerm(0, "crystal", "◆"));
             session.begin(CaptureMode::Text, settings);
-            capture.select("I saw Eos and Nova today.");
+            capture.select("I saw Eos and two Novas with a crystal and three crystals today.");
             QTRY_COMPARE_WITH_TIMEOUT(measured.size(), 1, 30000);
             QVERIFY2(!last.error, qPrintable(last.content));
-            QVERIFY(last.content.contains("★") && last.content.contains("Nova"));
+            QVERIFY(last.content.contains("★") && last.content.contains("Novas"));
+            QCOMPARE(last.content.count("◆"), 2);
             QVERIFY(!disconnected.reply);
             measured.clear();
         }

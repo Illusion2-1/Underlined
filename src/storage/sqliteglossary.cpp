@@ -55,9 +55,17 @@ bool SqliteGlossary::initializeSchema()
         return false;
     const int version = query.value(0).toInt();
     query.finish();
-    if (version != 0)
-        return version == 1;
+    if (version == 2)
+        return true;
+    if (version < 0 || version > 2 || (version == 0 && !createModelTable()))
+        return false;
+    return execute("ALTER TABLE glossary_models ADD COLUMN reasoning_effort TEXT NOT NULL DEFAULT ''")
+        && execute("PRAGMA user_version=2");
+}
 
+bool SqliteGlossary::createModelTable()
+{
+    QSqlQuery query(QSqlDatabase::database(connection));
     // Version zero covers both new installations and the original unversioned schema.
     if (!execute("CREATE TABLE IF NOT EXISTS books (id INTEGER PRIMARY KEY AUTOINCREMENT,"
                  "name TEXT NOT NULL UNIQUE, description TEXT NOT NULL, threshold INTEGER NOT NULL,"
@@ -86,7 +94,7 @@ bool SqliteGlossary::initializeSchema()
     if (columns.contains("chat_model")
         && !execute("INSERT INTO glossary_models SELECT id,'chatgpt',chat_model FROM books WHERE chat_model<>''"))
         return false;
-    return execute("PRAGMA user_version=1");
+    return true;
 }
 
 bool SqliteGlossary::execute(const QString &sql, const QVariantList &values) const
@@ -129,10 +137,17 @@ bool SqliteGlossary::load(GlossarySnapshot &snapshot, const QString &language)
     }
     if (!snapshot.active.id)
         return true;
-    if (!run(query, "SELECT provider_id,model FROM glossary_models WHERE book_id=?", {snapshot.active.id}))
+    if (!run(query, "SELECT provider_id,model,reasoning_effort FROM glossary_models WHERE book_id=?", {snapshot.active.id}))
         return false;
-    while (query.next())
-        snapshot.active.models.insert(query.value(0).toString(), query.value(1).toString());
+    while (query.next()) {
+        const auto provider = query.value(0).toString();
+        const auto model = query.value(1).toString();
+        const auto effort = query.value(2).toString();
+        if (!model.isEmpty())
+            snapshot.active.models.insert(provider, model);
+        if (!effort.isEmpty())
+            snapshot.active.reasoningEfforts.insert(provider, effort);
+    }
 
     if (!run(query, "SELECT id,source,translation,automatic,"
                     "(SELECT count(*) FROM contexts WHERE term=terms.id) FROM terms "
@@ -175,12 +190,14 @@ bool SqliteGlossary::saveBook(const GlossaryBook &book)
             id = query.lastInsertId().toInt();
         }
         for (auto it = book.models.cbegin(); it != book.models.cend(); ++it) {
-            if (it.value().isEmpty()) {
+            const auto effort = book.reasoningEfforts.value(it.key());
+            if (it.value().isEmpty() && effort.isEmpty()) {
                 if (!execute("DELETE FROM glossary_models WHERE book_id=? AND provider_id=?", {id, it.key()}))
                     return false;
-            } else if (!execute("INSERT INTO glossary_models(book_id,provider_id,model) VALUES(?,?,?) "
-                                "ON CONFLICT(book_id,provider_id) DO UPDATE SET model=excluded.model",
-                                {id, it.key(), it.value()})) {
+            } else if (!execute("INSERT INTO glossary_models(book_id,provider_id,model,reasoning_effort) "
+                                "VALUES(?,?,?,?) ON CONFLICT(book_id,provider_id) DO UPDATE SET "
+                                "model=excluded.model,reasoning_effort=excluded.reasoning_effort",
+                                {id, it.key(), it.value(), effort})) {
                 return false;
             }
         }

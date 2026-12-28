@@ -9,6 +9,7 @@ struct GlossaryBook {
     QString description;
     int threshold = 0;
     QHash<QString, QString> models;
+    QHash<QString, QString> reasoningEfforts;
 };
 
 struct GlossaryTerm {
@@ -25,7 +26,10 @@ struct GlossarySnapshot {
     GlossaryBook active;
     QList<GlossaryTerm> entries;
 
+    // The pointers refer to entries in this snapshot.
+    QHash<QString, const GlossaryTerm *> formIndex() const;
     Terminology lookup(const QString &source) const;
+    QMap<QString, QString> references(const QString &source, const QStringList &contexts) const;
     const GlossaryTerm *find(const QString &source) const;
 };
 

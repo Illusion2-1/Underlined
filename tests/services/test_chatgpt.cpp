@@ -331,7 +331,7 @@ private slots:
         Session session(capture, factory, &glossary);
         const auto config = settings();
         glossary.configure(config);
-        QVERIFY(glossary.saveBook(0, "Stars", "Astronomy", 1, "model-z"));
+        QVERIFY(glossary.saveBook(0, "Stars", "Astronomy", 1, "model-z", "low"));
         session.begin(CaptureMode::Text, config);
         capture.select("Eos rises");
         const auto body = [&] { return QJsonDocument::fromJson(network.body); };
@@ -343,6 +343,7 @@ private slots:
         };
         QCOMPARE(body()["model"].toString(), "model-a");
         QCOMPARE(body()["tools"][0]["tools"][0]["name"].toString(), "glossary");
+        QCOMPARE(body()["reasoning"]["effort"].toString(), "medium");
         QVERIFY(body()["input"][0]["content"].toString().contains("Astronomy"));
         send("glossary", R"({"terms":[{"term":"Eos","context":"a star"}]})");
         QCOMPARE(body()["tools"][0]["tools"][0]["name"].toString(), "write_translation");
@@ -352,6 +353,7 @@ private slots:
         send("write_translation", R"({"translation":"Eos 升起了。"})");
         QTRY_VERIFY(network.reply != final);
         QCOMPARE(body()["model"].toString(), "model-z");
+        QCOMPARE(body()["reasoning"]["effort"].toString(), "low");
         QCOMPARE(body()["tools"][0]["tools"][0]["name"].toString(), "write_glossary");
         QCOMPARE(network.request.rawHeader("Authorization"), "Bearer access-secret");
         QCOMPARE(network.request.url(), QUrl("https://api.openai.com/v1/responses"));

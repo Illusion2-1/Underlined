@@ -12,11 +12,13 @@ public:
     const GlossarySnapshot &snapshot() const { return data; }
     bool canDiscover() const { return capabilities.testFlag(Capability::GlossaryDiscovery); }
     bool canResolve() const { return capabilities.testFlag(Capability::GlossaryResolution); }
+    bool canSetEffort() const { return canResolve() && capabilities.testFlag(Capability::ReasoningEffort); }
     int resolving() const { return resolver.current(); }
     bool failed() const { return resolver.hasFailures(); }
     QString error() const { return problem.isEmpty() ? resolver.error() : problem; }
     QStringList contexts(int termId) const;
-    bool saveBook(int id, const QString &name, const QString &description, int threshold, const QString &model);
+    bool saveBook(int id, const QString &name, const QString &description, int threshold,
+                  const QString &model, const QString &effort = {});
     bool activate(int id);
     bool removeBook(int id);
     bool saveTerm(int id, const QString &source, const QString &translation);
