@@ -1,18 +1,16 @@
 set(views
-    qml/Main.qml
-    qml/Dashboard.qml
-    qml/GlossaryPanel.qml
-    qml/UsagePanel.qml
-    qml/QuotaPanel.qml
     qml/Preferences.qml
     qml/ChatGptPanel.qml
     qml/OfflinePanel.qml
-    qml/ShortcutSettings.qml
     qml/SystemSettings.qml
-    qml/Selection.qml
-    qml/Result.qml
     qml/DictionaryView.qml
 )
+if(ANDROID)
+    list(APPEND views qml/Mobile.qml qml/ImageSelection.qml)
+else()
+    list(APPEND views qml/Main.qml qml/Dashboard.qml qml/GlossaryPanel.qml
+        qml/ShortcutSettings.qml qml/UsagePanel.qml qml/QuotaPanel.qml qml/Selection.qml qml/Result.qml)
+endif()
 foreach(view IN LISTS views)
     get_filename_component(name "${view}" NAME)
     set_source_files_properties("${view}" PROPERTIES QT_RESOURCE_ALIAS "${name}")
@@ -34,4 +32,9 @@ qt_add_resources(underlined_ui languages
     FILES i18n/languages.json i18n/zh-CN.json i18n/en.json
 )
 target_include_directories(underlined_ui PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
-target_link_libraries(underlined_ui PUBLIC underlined_desktop Qt6::Quick Qt6::QuickControls2 PRIVATE underlined_storage Qt6::Concurrent)
+target_link_libraries(underlined_ui PUBLIC Qt6::Quick Qt6::QuickControls2 PRIVATE underlined_storage Qt6::Concurrent)
+if(ANDROID)
+    target_link_libraries(underlined_ui PUBLIC underlined_android)
+else()
+    target_link_libraries(underlined_ui PUBLIC underlined_desktop)
+endif()

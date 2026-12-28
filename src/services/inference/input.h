@@ -15,4 +15,5 @@ struct InferenceInput {
     QString reasoningEffort;
     Terminology glossary;
     TermResolutionInput resolution;
+    QByteArray jpeg;
 };

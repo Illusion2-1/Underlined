@@ -24,7 +24,11 @@ set(QT_QML_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/qml")
 add_subdirectory(src/core)
 add_subdirectory(src/storage)
 add_subdirectory(src/services)
-add_subdirectory(src/desktop)
+if(ANDROID)
+    add_subdirectory(src/android)
+else()
+    add_subdirectory(src/desktop)
+endif()
 add_subdirectory(src/ui)
 
 qt_add_executable(Underlined src/app/main.cpp)
@@ -55,4 +59,28 @@ if(NOT CMAKE_CROSSCOMPILING)
             TIMEOUT 10
         )
     endif()
+endif()
+
+if(ANDROID)
+    qt_policy(SET QTP0002 NEW)
+    include(FetchContent)
+    FetchContent_Declare(android_openssl
+        DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+        URL https://codeload.github.com/KDAB/android_openssl/tar.gz/b71f1470962019bd89534a2919f5925f93bc5779
+        URL_HASH SHA256=6c1dfff0af367bba2f2c2a27f1c2061019537524dc7892ee8efbdc8e1c6224fa
+        SOURCE_SUBDIR _source_only)
+    FetchContent_MakeAvailable(android_openssl)
+    include("${android_openssl_SOURCE_DIR}/android_openssl.cmake")
+    add_android_openssl_libraries(Underlined)
+    # androiddeployqt only scans plugins of modules directly linked to the app.
+    target_link_libraries(Underlined PRIVATE Qt6::Sql)
+    set_target_properties(Underlined PROPERTIES
+        QT_ANDROID_MIN_SDK_VERSION 28
+        QT_ANDROID_COMPILE_SDK_VERSION 36
+        QT_ANDROID_TARGET_SDK_VERSION 36
+        QT_ANDROID_SDK_BUILD_TOOLS_REVISION 36.0.0
+        QT_ANDROID_PACKAGE_SOURCE_DIR "${PROJECT_SOURCE_DIR}/packaging/android"
+        QT_ANDROID_PACKAGE_NAME "io.underlined.app"
+        QT_ANDROID_VERSION_CODE 1
+        QT_ANDROID_VERSION_NAME "${PROJECT_VERSION}")
 endif()

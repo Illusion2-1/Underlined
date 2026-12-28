@@ -1,8 +1,28 @@
 # Underlined
 
-Underlined 是一个用 Qt Quick / QML 和 C++17 编写的桌面划词翻译工具。主窗口有仪表盘、设置和术语表三个页面。直接划词优先使用原应用的文本选区，截图和翻译结果各使用独立的覆盖窗口。
+Underlined 是用 Qt Quick / QML 和 C++17 编写的划词翻译工具，支持 Windows、Linux、macOS 和 [Android](#android)。桌面端使用热键和覆盖窗口，Android 端使用系统选区菜单、分享、相册和相机。
 
 ## 使用
+
+### Android
+
+安装 [Android 调试包](#构建-android) 后，先在「设置」中选好服务并保存。在线服务需要密钥或登录账号。想完全在本机翻译，可以选择 Bergamot，下载对应方向的模型。
+
+- **划词**。在其他应用中长按选中文字，点「翻译 · Underlined」。它可能在「⋮」里。若应用自定义了选区菜单，改用「分享 → Underlined」，也可以在首页粘贴文字。选区和分享的文字会自动翻译，单次上限为 8000 个 UTF-16 代码单元。
+- **截图**。用系统快捷方式截屏，在截图预览中点「分享 → Underlined」。也可以在首页点「截图或图片」选择以前的截图。无需常驻悬浮窗、无障碍服务或录屏权限。
+- **拍照**。点「拍照翻译」，在系统相机中确认照片。应用用私有缓存接收照片，读完或取消后删除临时文件。
+- **框选**。图片打开后先预览，拖动可向任意方向框选，点「整张图片」恢复全图。确认范围后再选翻译方式。结果页可以复制、重试或重新框选。从外部唤起时，点「返回原应用」退出当前会话，原文保持不变。
+
+| 方式 | 图片如何处理 | 可用服务 |
+| --- | --- | --- |
+| 本机 OCR 翻译 | 使用内置 [ML Kit](https://developers.google.com/ml-kit/vision/text-recognition/v2/android) 识别所选区域，只把文字交给翻译服务。在线模式可以切换词典 | 全部，含 DeepL 和 Bergamot |
+| 图片直传 | 将所选区域重新编码为 JPEG，发送给当前翻译服务。直接请求译文，跳过 OCR、词典和术语匹配 | OpenAI Responses 和 ChatGPT，所选模型需支持图片输入和函数调用 |
+
+图片解码时长边最多保留 2560 像素。**点「图片直传」时，未框选就会发送整张图**，自定义服务地址同样会收到图片。若模型只接收文字，点「重新框选或切换方式」改用本机 OCR。选择 OCR 时不会自动切换为图片直传。Android OCR 支持拉丁文字、中文、日文和韩文，在设置中选择对应识别语言。
+
+Android 版使用单窗口触控界面，包含翻译和服务设置，暂未提供桌面仪表盘、用量图表和术语表管理页面。保存的 API 密钥使用 Android Keystore 中的密钥加密。ChatGPT 登录信息单独保存在应用私有目录中。
+
+### 桌面端
 
 1. 在设置中选翻译服务。使用[离线翻译](#离线翻译)时，选择方向并手动下载模型。使用在线服务时，选择目标语言和词典，按服务要求填写密钥或[使用 ChatGPT 登录](#使用-chatgpt-登录)。点击「保存设置」生效。默认使用 OpenAI Responses 和简体中文。翻译和词典都用 OpenAI Responses 时共用一份密钥、模型和地址。
 2. 保持程序运行，在目标应用中按热键，以仪表盘和「设置 → 快捷键」显示的实际按键为准。也可以点击仪表盘的划词方式，程序会先最小化主窗口。
@@ -105,7 +125,7 @@ Underlined 是一个用 Qt Quick / QML 和 C++17 编写的桌面划词翻译工�
 
 例如填入 `https://gateway.example/openai/v1` 后，请求发往 `https://gateway.example/openai/v1/responses`。请使用 HTTPS，本机 `localhost`、`127.0.0.1` 和 `[::1]` 也支持 HTTP。地址不能包含账号密码、查询参数或片段。地址会保存在本机，请勿在路径中填写密钥。
 
-**仅配置可信服务。** 自定义地址会收到所选文本和对应的 API 密钥，包括通过环境变量提供的密钥。DeepL Free 和 Pro 共用密钥，地址分别保存。修改地址后仍需支持原服务的认证方式和接口协议。
+**仅配置可信服务。** 自定义地址会收到提交的文本或图片和对应的 API 密钥，包括通过环境变量提供的密钥。DeepL Free 和 Pro 共用密钥，地址分别保存。修改地址后仍需支持原服务的认证方式和接口协议。
 
 ### 服务和数据范围
 
@@ -113,7 +133,7 @@ Underlined 是一个用 Qt Quick / QML 和 C++17 编写的桌面划词翻译工�
 - 词典可选 ChatGPT、OpenAI Responses 多语言释义或 [Free Dictionary](https://dictionaryapi.dev/) 英英释义。后者无需密钥，只接受单个英文单词。使用 DeepL 且没有 OpenAI 密钥时，可选择 ChatGPT 登录或英英词典。
 - OpenAI 模型需要支持 [Responses 函数调用](https://developers.openai.com/api/docs/guides/function-calling)。译文和词典都选同一推理服务时，首次查询会请求两份结果。模型通过 `write_translation` 写入译文，通过 `write_dictionary` 写入结构化释义。生成词典会增加输出量，可能增加耗时和费用。若只收到一份有效结果，程序会在需要另一份时单独请求。
 - 使用不同服务时，松开后只把选区文本发给翻译服务，首次切换词典时再发给所选词典服务。当前选区的成功结果在内存中复用，关闭或重新划词即清空。程序不保存完整的选区和结果历史，不模拟复制快捷键。启用术语表后保留的数据见[术语表](#术语表)。
-- 截图交由本地 Tesseract 识别，程序不上传图片。Wayland 通过桌面门户请求截图，门户可能产生本地文件或要求授权。使用前请确认选区不包含敏感内容。
+- 桌面端截图交由本地 Tesseract 识别，程序不上传图片。Wayland 通过桌面门户请求截图，门户可能产生本地文件或要求授权。使用前请确认选区不包含敏感内容。
 
 ### 排查问题
 
@@ -134,6 +154,23 @@ UNDERLINED_LOG_LEVEL=debug ./build/linux-x64/Underlined | tee build/underlined.j
 应用日志使用英文事件名和原因标识，只记录时间、服务标识、长度和用量等元数据。所有等级都不记录选区原文、译文、截图、密钥、登录令牌或请求地址。
 
 ## 构建
+
+### 构建 Android
+
+预设沿用 Linux 主机的 `~/develop/qt-cross/REPORT.zh-CN.txt` 配置。使用 Qt 6.11.2 的 Android 和同版本主机套件、JDK 21、NDK 27.2.12479018、SDK 36 / Build Tools 36.0.0、CMake、Ninja 和 Conan 2。最低支持 Android 9（API 28）。首次构建还会获取固定版本的 [Android OpenSSL](https://doc.qt.io/qt-6/android-openssl-support.html) 和 Gradle 依赖。OCR 模型随 APK 安装，离线翻译模型在应用中按需下载。
+
+```sh
+make android          # arm64-v8a 手机
+make android-x64      # x86_64 模拟器
+source ~/develop/qt-cross/env.sh
+adb devices
+adb install -r build/android-arm64/android-build/Underlined.apk
+# 使用模拟器时换成 build/android-x64/android-build/Underlined.apk
+```
+
+两个命令默认生成可安装的 Debug APK，发布前需要另行构建并签名。Make 仅在构建命令内加载 `~/develop/qt-cross/env.sh`。也可以先手动加载环境，再执行 `cmake --preset android-arm64` 和 `cmake --build --preset android-arm64`。预设默认读取 `~/develop/qt-cross/toolchains/<预设名>.cmake`，可用 `-DCMAKE_TOOLCHAIN_FILE=...` 覆盖。模拟器如出现圆角控件绘制异常，可尝试用 `emulator -avd <名称> -gpu swangle` 启动。
+
+### 构建桌面端
 
 需要 CMake 3.21+、Ninja、Conan 2、Qt 6.5+ 和 C++17 编译器。Qt 组件包括 Gui、Concurrent、Network、Sql、Quick、Quick Controls 2，术语表运行时需要 Qt SQLite 驱动（QSQLITE）和 Qt Quick Dialogs 模块，原生测试另需 Qt Test。Linux 还需要 Qt DBus、pkg-config、AT-SPI 2 和 GObject 开发包。Wayland 原生选区需安装 wayland-client 1.20+ 和 wayland-scanner（Fedora 的 `wayland-devel`），X11 建议安装 XCB 开发包。运行截图模式需要在 PATH 中提供 `tesseract` 和相应语言包，默认 `eng+chi_sim`，可用 `tesseract --list-langs` 检查。
 

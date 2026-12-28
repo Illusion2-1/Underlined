@@ -1,6 +1,6 @@
 # Underlined 的模块与扩展
 
-应用入口 [src/app/main.cpp](src/app/main.cpp) 负责创建网络管理器、注册服务、注入会话和加载 QML。核心层只依赖 Qt Core 和 Conan 提供的 tl::expected。Qt SQL 由存储层私有链接。
+应用入口 [src/app/main.cpp](src/app/main.cpp) 负责创建网络管理器、注册服务、注入会话和加载 QML。核心层只依赖 Qt Core 和 Conan 提供的 tl::expected。Qt SQL 由存储层私有链接。Android 入口也直接链接 Qt SQL，以便部署工具找到 SQLite 驱动。
 
 | 目录 | CMake 目标 | 职责 |
 | --- | --- | --- |
@@ -10,6 +10,7 @@
 | [src/services](src/services) | `underlined_services` | 请求工厂、翻译、推理和词典适配器、HTTP 传输 |
 | [Bergamot / Marian](cmake/bergamot/CMakeLists.txt) | `underlined_decoder` | 进程内 CPU 推理、模型加载和释放 |
 | [src/desktop](src/desktop) | `underlined_desktop` | 取词、OCR、全局热键和系统密钥管理器 |
+| [src/android](src/android) 与 [packaging/android](packaging/android) | `underlined_android` 和 Android Activity | 系统选区与分享、图片输入、本机 OCR、Android Keystore |
 | [src/ui](src/ui) | `underlined_ui` | 控制器、设置、浮窗定位与 [QML 组件](src/ui/qml) |
 | [src/app](src/app) | `Underlined` | 组装上述模块、启动程序与辅助取词进程 |
 
@@ -19,7 +20,7 @@
 - [ports](src/core/ports) 定义取词、请求器、服务目录、术语持久化等接口。
 - [application](src/core/application) 负责划词会话、术语管理与后台定译的生命周期。应用入口将同一个术语服务注入会话和控制器，控制器负责向 QML 暴露数据。
 
-桌面层实现取词接口。存储层实现 [GlossaryRepository](src/core/ports/glossaryrepository.h)，每次修改在一个事务中完成。推理计划和工具可以仅链接核心层运行。具体网络协议和认证实现在 `underlined_services` 中，界面层和服务适配器通过存储层访问本地配置。
+桌面端和 Android 端分别实现取词接口。存储层实现 [GlossaryRepository](src/core/ports/glossaryrepository.h)，每次修改在一个事务中完成。推理计划和工具可以仅链接核心层运行。具体网络协议和认证实现在 `underlined_services` 中，界面层和服务适配器通过存储层访问本地配置。
 
 ## 应用日志
 
@@ -46,6 +47,14 @@ Log::write(Log::Debug, "capture.reading", {{"session", sessionId}});
 [结果窗](src/ui/qml/Result.qml) 在标题区启动系统拖动。Wayland 下小窗位于全屏透明窗口中，[Controller::place](src/ui/controller.cpp) 同步移动卡片和可接收鼠标输入的区域。拖动后按当前位置适应内容高度，下一次划词再使用新锚点。启用点击外部关闭时，仅在首次显示小窗时请求激活，失去焦点后关闭。
 
 每轮操作使用递增序号，过期回调无法写回当前会话。会话独占请求器，销毁未完成的请求器会取消工作。等待双工具结果时右键只改变当前视图，其余情况下切换视图会取消原请求并优先读取缓存。
+
+## Android 输入
+
+[ReceiveActivity](packaging/android/src/io/underlined/app/ReceiveActivity.java) 接收 [PROCESS_TEXT](https://developer.android.com/reference/android/content/Intent#ACTION_PROCESS_TEXT) 和 [SEND](https://developer.android.com/training/sharing/receive)。系统文本控件可能要求返回结果，接收页只提取文字或单张图片的 `content://` URI，转发到应用自己的任务并结束，不回写选区。这样能复用已有 Qt 实例。[MainActivity](packaging/android/src/io/underlined/app/MainActivity.java) 在冷启动时保留最新输入，等 QML 和 JNI 就绪后交付，热启动由 `onNewIntent` 交付。
+
+[Mobile.qml](src/ui/qml/Mobile.qml) 等待密钥加载完成后提交文字。分享、系统选图和系统相机共用后台解码与 [框选预览](src/ui/qml/ImageSelection.qml)。框选坐标相对于实际绘制区域归一化，旋转时保留选区。Java 在裁剪前核对图片编号。[AndroidInput](src/android/androidinput.cpp) 把结果排队交给 Qt 线程，会话序号过滤迟到的识别结果。原始位图只留在 Java 侧，预览不进入服务请求。
+
+本机 OCR 走 `Capture::finished`，复用文本校验、词典和翻译。直传走 `Capture::imageReady`，仅接受显式声明 `ImageInput` 的翻译服务。会话保留裁剪后的 JPEG 供重试，结束会话时释放。请求工厂拒绝将图片交给词典、术语定译或纯文本适配器。[Responses 编码器](src/services/inference/openai/codec.cpp) 把 JPEG 转成 [input_image](https://developers.openai.com/api/docs/guides/images-vision)，只提供 `write_translation`。图片直传计入成功翻译次数，原文字符数记为零。
 
 ## 全局快捷键与原生划词
 
@@ -96,7 +105,7 @@ API 密钥通过 [CredentialStore](src/desktop/credentialstore.h) 在后台线�
 | `addInference` | 译文、词典或两者 | 原文、目标语言、模型、密钥、任务类型、基础地址、可选的推理强度和术语信息 | [OpenAI Responses](src/services/inference/openai/responses.cpp)、[ChatGPT](src/services/inference/chatgpt/responses.cpp) |
 | `addDictionary` | 词典 | 词条、密钥 | [Free Dictionary](src/services/dictionary/freedictionary.cpp) |
 
-`addInference` 的第三个参数声明服务能力。省略时沿用内置服务的完整能力。传入显式集合时，至少要有 `Translation` 或 `Dictionary`，工厂自动标记 `Inference`。例如，支持流式翻译和独立查词的适配器可传入 `Capability::Translation | Capability::Dictionary | Capability::Streaming`。
+`addInference` 的第三个参数声明服务能力。省略时使用 `defaultInference`，只支持文本输入。处理图像的翻译适配器需另行声明 `Capability::ImageInput`。传入显式集合时，至少要有 `Translation` 或 `Dictionary`，工厂自动标记 `Inference`。例如，支持流式翻译和独立查词的适配器可传入 `Capability::Translation | Capability::Dictionary | Capability::Streaming`。
 
 - `CombinedLookup` 要求同一适配器支持两种视图。仅当首次翻译的两个服务 ID 相同且已声明合并能力时，[Lookup::wantsBoth](src/core/domain/types.h) 才允许会话和工厂共用一次请求。两个独立适配器可以在不同视图使用同一个 ID。
 - `GlossaryDiscovery` 允许翻译时发送术语信息并记录语境，`GlossaryResolution` 允许后台定译，`ReasoningEffort` 允许传入翻译推理强度。三者均要求支持翻译，可分别启用。`Streaming` 控制会话是否接收译文预览。
@@ -168,7 +177,7 @@ API 密钥通过 [CredentialStore](src/desktop/credentialstore.h) 在后台线�
 
 1. 在 [src/services](src/services) 的对应目录新增适配器，在 [makeApiFactory](src/services/providers.h) 中注册并更新 [服务层构建文件](src/services/CMakeLists.txt)。同一视图的服务 ID 必须唯一。密钥字段留空表示无需密钥，使用同一环境变量名的服务共享凭据。设置页和仪表盘根据目录生成选项。
 2. 新推理服务按声明的能力处理对应的 `Translation`、`Dictionary`、`Both` 或 `Glossary` 任务，在适配器内部将目标协议转换为统一结果。可以复用现有 HTTP 请求器，也可以实现自定义 `Requester`，在销毁时终止未完成的操作。
-3. 更换取词技术时遵守 [Capture](src/core/ports/capture.h) 的 `reading → finished` 或 `cancelled` 信号约定。新增平台时在 [src/desktop](src/desktop) 实现平台接口，在该目录的 CMake 分支中选取源文件，并添加预设和 Conan 配置。
+3. 更换取词技术时遵守 [Capture](src/core/ports/capture.h) 的 `reading → finished`（文本）、`reading → imageReady`（图片）或 `cancelled` 信号约定。新增桌面平台时在 [src/desktop](src/desktop) 实现平台接口，在该目录的 CMake 分支中选取源文件，并添加预设和 Conan 配置。
 4. `make test` 运行启动、[会话](tests/core/test_session.cpp)、[日志](tests/core/test_logging.cpp)、[服务](tests/services/test_services.cpp)、[离线翻译](tests/services/test_offline.cpp)、[术语表](tests/services/test_glossary.cpp)、[推理计划与工具](tests/services/test_inference.cpp)、[Responses 协议](tests/services/test_responses.cpp)、[ChatGPT 授权和流式推理](tests/services/test_chatgpt.cpp)、[桌面](tests/desktop/test_desktop.cpp)、[界面组件逻辑](tests/ui/test_uimodels.cpp) 和 [界面](tests/ui/test_ui.cpp) 十二组检查。ChatGPT 测试使用临时签名密钥与真实本机回调，不使用个人账号。外部网络由 [FakeNetwork](tests/support/fakenetwork.h) 拦截。安装 Tesseract 和英文语言包后可测试合成截图识别。`UNDERLINED_PREVIEW=1 make test` 在原生构建目录输出仪表盘、设置、译文和词典预览。仪表盘预览使用合成数据，包含空状态、混合服务与小窗口布局。
 
 真实模型测试默认跳过。运行 `UNDERLINED_TEST_MODEL=en_zh-Hans make test` 会把指定模型下载到临时目录，重建请求工厂并拦截网络，验证本机翻译、取消和复用，结束后删除临时文件。如已有对应版本的模型，可同时指定 `UNDERLINED_TEST_MODEL_DIR` 为包含 `model` 和词表文件的目录，测试会复制这些文件并跳过下载。

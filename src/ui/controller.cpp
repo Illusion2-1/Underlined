@@ -9,10 +9,17 @@
 #include <QRegularExpression>
 #include <QStandardPaths>
 
-Controller::Controller(Session &session, GlossaryService &terms, ScreenCapture &capture, Shortcuts &keys,
+Controller::Controller(Session &session, GlossaryService &terms,
+#ifndef Q_OS_ANDROID
+                       ScreenCapture &capture, Shortcuts &keys,
+#endif
                        const ApiCatalog &catalog,
                        std::shared_ptr<CredentialStore> vault)
-    : session(session), terms(terms), capture(capture), hotkeys(keys), catalog(catalog),
+    : session(session), terms(terms),
+#ifndef Q_OS_ANDROID
+      capture(capture), hotkeys(keys),
+#endif
+      catalog(catalog),
       credentials(this->catalog, std::move(vault)), config(this->catalog, credentials.initialKeys()),
       tracker(this->catalog)
 {
@@ -47,6 +54,7 @@ Controller::Controller(Session &session, GlossaryService &terms, ScreenCapture &
     if (config.usesApiKey(config.current))
         prepareOnline();
 
+#ifndef Q_OS_ANDROID
     connect(&keys, &Shortcuts::activated, this, [this](CaptureMode mode) {
         Log::write(Log::Debug, "shortcuts.activated", {{"mode", mode == CaptureMode::Ocr ? "ocr" : "text"}});
         begin(mode == CaptureMode::Ocr);
@@ -64,6 +72,7 @@ Controller::Controller(Session &session, GlossaryService &terms, ScreenCapture &
     connect(&capture, &ScreenCapture::nativeHint, this, &Controller::nativeHint);
     connect(&capture, &ScreenCapture::selectionEnded, this, &Controller::selectionEnded);
     connect(&capture, &ScreenCapture::selecting, this, &Controller::selecting);
+#endif
     connect(&session, &Session::hidden, this, &Controller::hidden);
     connect(&tracker, &UsageTracker::usageChanged, this, &Controller::usageChanged);
     connect(&tracker, &UsageTracker::quotasChanged, this, &Controller::quotasChanged);
@@ -253,6 +262,12 @@ void Controller::removeModel(const QString &id)
     models->remove(id);
 }
 
+void Controller::copy(const QString &text)
+{
+    QGuiApplication::clipboard()->setText(text);
+}
+
+#ifndef Q_OS_ANDROID
 QStringList Controller::shortcuts() const
 {
     const auto unbound = qtTrId("shortcuts.unbound");
@@ -300,11 +315,6 @@ void Controller::showOverlay(QWindow *window)
     window->requestActivate();
 }
 
-void Controller::copy(const QString &text)
-{
-    QGuiApplication::clipboard()->setText(text);
-}
-
 QPoint Controller::place(QWindow *window, QSize size, bool moved, QPoint delta)
 {
     const bool wayland = QGuiApplication::platformName().startsWith("wayland");
@@ -348,3 +358,4 @@ QPoint Controller::place(QWindow *window, QSize size, bool moved, QPoint delta)
         window->requestActivate();
     return wayland ? pos : QPoint{};
 }
+#endif

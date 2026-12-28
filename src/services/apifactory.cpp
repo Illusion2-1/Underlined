@@ -35,7 +35,7 @@ bool ApiFactory::addInference(ApiInfo info, InferenceAdapter adapter, Capabiliti
     if ((!translates && !defines) || features.testFlag(Capability::Offline) || info.offline
         || (features.testFlag(Capability::CombinedLookup) && !(translates && defines))
         || (!translates && (features & (Capability::GlossaryDiscovery | Capability::GlossaryResolution
-                                       | Capability::ReasoningEffort)))) {
+                                       | Capability::ReasoningEffort | Capability::ImageInput)))) {
         Log::write(Log::Error, "service.registration_failed", {{"kind", "inference"}, {"reason", "invalid_capabilities"}});
         return false;
     }
@@ -57,7 +57,7 @@ bool ApiFactory::addInference(ApiInfo info, InferenceAdapter adapter, Capabiliti
             ? settings.reasoningEfforts.value(settings.translator) : QString{};
         const auto glossary = translating && features.testFlag(Capability::GlossaryDiscovery)
             ? q.glossary : Terminology{};
-        return adapter({q.text, settings.language, settings.model, key, task, baseUrl, effort, glossary});
+        return adapter({q.text, settings.language, settings.model, key, task, baseUrl, effort, glossary, {}, q.jpeg});
     };
     Entry entry{info.keyEnv, info.defaultBaseUrl, build};
     if (translates)
@@ -90,6 +90,9 @@ CreatedRequest ApiFactory::create(const Lookup &query) const
     }
     const auto &entries = translating ? translations : dictionaries;
     const auto &id = translating ? query.settings.translator : query.settings.dictionary;
+    if (!query.jpeg.isEmpty() && (!translating || query.resolution || query.glossary.enabled || !query.text.isEmpty()
+                                  || !translationCapabilities(id).testFlag(Capability::ImageInput)))
+        return tl::make_unexpected(qtTrId("error.service"));
     if (query.resolution && (!translating || query.resolution->contexts.isEmpty()
                              || !translationCapabilities(id).testFlag(Capability::GlossaryResolution)))
         return tl::make_unexpected(qtTrId("error.service"));

@@ -25,7 +25,7 @@ void logResult(QJsonObject fields, const RequestUsage &usage, qint64 elapsed, bo
             fields["reason"] = usage.failureReason;
         Log::write(Log::Warning, "lookup.failed", fields);
     } else {
-        fields["translation"] = usage.characters > 0;
+        fields["translation"] = usage.characters > 0 || usage.imageTranslated;
         fields["dictionary"] = usage.dictionary;
         Log::write(Log::Info, "lookup.finished", fields);
     }
@@ -64,6 +64,8 @@ Session::Session(Capture &capture, const RequestFactory &factory, GlossaryServic
             Log::write(Log::Warning, "capture.failed", {{"session", sessionId}, {"elapsed_ms", phaseTimer.elapsed()}});
             return show(result.error(), true);
         }
+        if (captureMode == CaptureMode::Image)
+            return show(qtTrId("error.image"), true);
         const QString text = result->trimmed();
         if (text.isEmpty() || text.size() > 8000) {
             Log::write(Log::Warning, "capture.rejected", {{"session", sessionId},
@@ -75,6 +77,14 @@ Session::Session(Capture &capture, const RequestFactory &factory, GlossaryServic
         query.text = text;
         lookup();
     });
+    connect(&capture, &Capture::imageReady, this, [this](quint64 id, QByteArray jpeg) {
+        if (id != generation || phase != Phase::Reading || captureMode != CaptureMode::Image)
+            return;
+        if (jpeg.isEmpty() || jpeg.size() > 8 * 1024 * 1024)
+            return show(qtTrId("error.image"), true);
+        query.jpeg = std::move(jpeg);
+        lookup();
+    });
 }
 
 void Session::begin(CaptureMode mode, const Settings &settings)
@@ -83,10 +93,13 @@ void Session::begin(CaptureMode mode, const Settings &settings)
     sessionId = generation;
     phaseTimer.start();
     Log::write(Log::Info, "session.started", {{"session", sessionId},
-               {"mode", mode == CaptureMode::Text ? "text" : "ocr"}});
+               {"mode", mode == CaptureMode::Text ? "text" : mode == CaptureMode::Image ? "image" : "ocr"}});
+    captureMode = mode;
     phase = Phase::Selecting;
     query = {View::Translation, {}, settings};
     capabilities = factory.translationCapabilities(settings.translator);
+    if (mode == CaptureMode::Image && !capabilities.testFlag(Capability::ImageInput))
+        return show(qtTrId("error.service"), true);
     emit status(mode == CaptureMode::Text ? qtTrId("status.text") : qtTrId("status.ocr"));
     capture.start(generation, mode, settings.ocrLanguages);
 }
@@ -156,7 +169,7 @@ void Session::lookup()
                         {"task", pendingBoth ? "both" : viewName(query.view)}};
     Log::write(Log::Debug, "lookup.preparing", context);
     phaseTimer.start();
-    query.glossary = translating && glossary ? glossary->lookup(query.text) : Terminology{};
+    query.glossary = translating && glossary && query.jpeg.isEmpty() ? glossary->lookup(query.text) : Terminology{};
     auto request = factory.create(query);
     query.initial = false;
     if (!request || !*request) {
@@ -196,8 +209,10 @@ void Session::lookup()
         usage.service = service;
         usage.view = view;
         usage.failed = !result;
-        if (result && !result->translation.isEmpty())
+        if (result && !result->translation.isEmpty()) {
+            usage.imageTranslated = !query.jpeg.isEmpty();
             usage.characters = query.text.toUcs4().size();
+        }
         usage.dictionary = result && !result->entries.isEmpty();
         logResult(context, usage, phaseTimer.elapsed(), retryable);
         draft.clear();

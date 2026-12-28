@@ -51,6 +51,7 @@ private:
     qint64 sessionId = 0; // Stays with the selection across retries and view changes.
     QElapsedTimer phaseTimer;
     Phase phase = Phase::Idle;
+    CaptureMode captureMode = CaptureMode::Text;
     Lookup query{};
     Capabilities capabilities;
     QPoint anchor;

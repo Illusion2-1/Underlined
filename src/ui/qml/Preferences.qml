@@ -6,6 +6,8 @@ import QtQuick.Layouts
 ColumnLayout {
     id: page
     required property Controller controller
+    property Component shortcutPanel
+    property bool mobile: false
     signal saved()
     signal collect(var options)
     enum Section { General, Shortcuts, System }
@@ -59,7 +61,7 @@ ColumnLayout {
         textRole: "label"; valueRole: "id"
         Layout.fillWidth: true
         Layout.preferredWidth: 1
-        implicitHeight: form.compact ? 32 : 40; leftPadding: 12; font.pixelSize: 14
+        implicitHeight: page.mobile ? 48 : form.compact ? 32 : 40; leftPadding: 12; font.pixelSize: 14
         palette.text: "#1e2841"; palette.buttonText: "#1e2841"
         palette.base: "#ffffff"; palette.window: "#ffffff"; palette.windowText: "#1e2841"
         palette.highlight: "#5149dd"; palette.highlightedText: "white"
@@ -141,6 +143,7 @@ ColumnLayout {
         onClicked: page.section = page.general ? destination : Preferences.General
     }
     RowLayout {
+        visible: !page.mobile
         spacing: 24
         Text {
             text: page.general ? qsTrId("settings.general")
@@ -168,21 +171,26 @@ ColumnLayout {
     Card {
         visible: page.section === Preferences.Shortcuts
         Layout.fillWidth: true
-        ShortcutSettings {
+        Loader {
             anchors { left: parent.left; right: parent.right; top: parent.top; margins: 22 }
-            controller: page.controller
+            sourceComponent: page.shortcutPanel
         }
     }
-    RowLayout {
+    GridLayout {
+        columns: page.mobile ? 1 : 2
         visible: page.general
         enabled: !page.controller.keyringBusy
-        spacing: 16
+        columnSpacing: 16
+        rowSpacing: 14
         Layout.fillHeight: true
         Layout.fillWidth: true
         Card {
-            Layout.preferredWidth: Math.max(264, page.width * 0.38)
+            Layout.preferredWidth: page.mobile ? 1 : Math.max(264, page.width * 0.38)
+            Layout.fillWidth: page.mobile
+            implicitHeight: page.mobile ? form.implicitHeight + 40 : 0
             Option {
                 id: closeOnClickOutside
+                visible: !page.mobile
                 objectName: "closeOnClickOutside"
                 anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: 20 }
                 checked: page.config.closeOnClickOutside
@@ -192,8 +200,9 @@ ColumnLayout {
                 id: choices
                 anchors {
                     left: parent.left; right: parent.right; top: parent.top
-                    bottom: closeOnClickOutside.top; margins: 20
+                    bottom: page.mobile ? parent.bottom : closeOnClickOutside.top; margins: 20
                 }
+                interactive: !page.mobile
                 contentHeight: form.implicitHeight
                 clip: true
                 boundsBehavior: Flickable.StopAtBounds
@@ -201,7 +210,7 @@ ColumnLayout {
                 ColumnLayout {
                     id: form
                     width: choices.width
-                    readonly property bool compact: choices.height < 410
+                    readonly property bool compact: !page.mobile && choices.height < 410
                     readonly property int sectionMargin: compact ? 2 : 9
                     spacing: compact ? 3 : 7
                     Caption { text: qsTrId("settings.translator") }
@@ -217,7 +226,7 @@ ColumnLayout {
                                 page.controller.prepareOnline()
                         }
                     }
-                    Caption { visible: !page.offline; text: qsTrId("settings.dictionary"); Layout.topMargin: form.sectionMargin }
+                    Caption { visible: !page.offline; text: page.mobile ? qsTrId("result.dictionary") : qsTrId("settings.dictionary"); Layout.topMargin: form.sectionMargin }
                     Choice {
                         id: dictionary
                         visible: !page.offline
@@ -268,8 +277,10 @@ ColumnLayout {
         }
         Card {
             Layout.fillWidth: true
+            implicitHeight: page.mobile ? services.implicitHeight + 40 : 0
             Flickable {
                 id: scroll
+                interactive: !page.mobile
                 anchors { fill: parent; margins: 20 }
                 contentHeight: services.implicitHeight
                 clip: true
@@ -422,7 +433,7 @@ ColumnLayout {
                         visible: page.usesKeys
                         Layout.fillWidth: true
                         wrapMode: Text.Wrap; color: "#68738a"; font.pixelSize: 12; lineHeight: 1.2
-                        text: qsTrId("settings.urlHint")
+                        text: page.mobile ? qsTrId("mobile.urlHint") : qsTrId("settings.urlHint")
                     }
                     Divider { visible: page.lexicon?.id === "free-dictionary" }
                     Text {
@@ -435,10 +446,12 @@ ColumnLayout {
             }
         }
     }
-    RowLayout {
+    GridLayout {
+        columns: page.mobile ? 1 : 3
         visible: page.general
         Layout.fillWidth: true
-        spacing: 12
+        columnSpacing: 12
+        rowSpacing: 10
         Option {
             id: remember
             objectName: "remember"
@@ -453,11 +466,12 @@ ColumnLayout {
                   : page.offline ? qsTrId("offline.saveHint")
                   : !page.usesKeys ? qsTrId("chatgpt.saveHint")
                   : !page.config.storeAvailable ? qsTrId("settings.unavailable")
-                  : remember.checked ? qsTrId("settings.privacy") : qsTrId("settings.session"))
+                  : remember.checked ? (page.mobile ? qsTrId("mobile.keys") : qsTrId("settings.privacy")) : qsTrId("settings.session"))
             color: page.error ? "#bd4f30" : "#68738a"; font.pixelSize: 13
         }
         Button {
             id: save
+            Layout.fillWidth: page.mobile
             text: qsTrId("settings.save"); implicitWidth: 120; implicitHeight: 42
             objectName: "save"
             enabled: !page.controller.keyringBusy && provider.currentIndex >= 0 &&

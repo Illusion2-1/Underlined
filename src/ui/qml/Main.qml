@@ -106,6 +106,7 @@ ApplicationWindow {
         }
         Preferences {
             objectName: "preferences"
+            shortcutPanel: ShortcutSettings { controller: root.controller }
             x: 36 + pages.width * (1 - root.slide)
             width: pages.width - 72
             height: pages.height

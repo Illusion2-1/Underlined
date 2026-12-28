@@ -13,6 +13,7 @@ struct InferencePlan {
     QString content;
     PreviewMode preview = PreviewMode::None;
     QString toolOutput;
+    QByteArray jpeg;
 };
 
 struct Continue {};

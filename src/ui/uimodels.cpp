@@ -99,6 +99,7 @@ QVariantMap preferences(const Settings &settings, const ApiCatalog &catalog, con
                                  {"offline", service.capabilities.testFlag(Capability::Offline)},
                                  {"chatgpt", bool(service.chatgpt)},
                                  {"inference", service.capabilities.testFlag(Capability::Inference)},
+                                 {"imageInput", service.capabilities.testFlag(Capability::ImageInput)},
                                  {"supportsEffort", service.capabilities.testFlag(Capability::ReasoningEffort)},
                                  {"reasoningEffort", settings.reasoningEfforts.value(service.id, "default")},
                                  {"defaultBaseUrl", service.defaultBaseUrl},

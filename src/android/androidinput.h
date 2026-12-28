@@ -1,0 +1,32 @@
+#pragma once
+
+#include "core/ports/capture.h"
+#include <QRectF>
+
+// Java owns the decoded bitmap. A preview token binds a crop to that exact image.
+class AndroidInput final : public Capture
+{
+    Q_OBJECT
+public:
+    void attach();
+    void start(quint64 id, CaptureMode mode, const QString &languages) override;
+    void cancel() override { active = 0; }
+
+    Q_INVOKABLE void pick(bool camera);
+    Q_INVOKABLE void clearImage();
+    Q_INVOKABLE void returnToSource();
+    Q_INVOKABLE void translate(const QString &text);
+    Q_INVOKABLE void crop(int token, QRectF area, bool direct);
+
+signals:
+    void requested(CaptureMode mode);
+    void received(QString text, int token, QString preview, bool external);
+    void problem(QString message);
+
+private:
+    QString selection;
+    QRectF region;
+    int image = 0;
+    quint64 active = 0;
+    bool sendingImage = false;
+};

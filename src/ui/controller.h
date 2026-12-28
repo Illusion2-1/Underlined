@@ -3,8 +3,10 @@
 #include "credentials.h"
 #include "settings.h"
 #include "usagetracker.h"
+#ifndef Q_OS_ANDROID
 #include "desktop/screencapture.h"
 #include "desktop/desktop.h"
+#endif
 #include "core/application/session.h"
 #include "core/application/glossaryservice.h"
 #include <QUrl>
@@ -29,11 +31,16 @@ class Controller final : public QObject
     Q_PROPERTY(bool keyringBusy READ keyringBusy NOTIFY keyringBusyChanged)
     Q_PROPERTY(QString status READ status NOTIFY statusChanged)
     Q_PROPERTY(int count READ count NOTIFY countChanged)
+#ifndef Q_OS_ANDROID
     Q_PROPERTY(QStringList shortcuts READ shortcuts NOTIFY shortcutsChanged)
     Q_PROPERTY(QString shortcutEditor READ shortcutEditor CONSTANT)
     Q_PROPERTY(bool hasOcr READ hasOcr CONSTANT)
+#endif
 public:
-    Controller(Session &session, GlossaryService &terms, ScreenCapture &capture, Shortcuts &shortcuts,
+    Controller(Session &session, GlossaryService &terms,
+#ifndef Q_OS_ANDROID
+               ScreenCapture &capture, Shortcuts &shortcuts,
+#endif
                const ApiCatalog &catalog,
                std::shared_ptr<CredentialStore> vault = {});
     QVariantList usage() const;
@@ -74,22 +81,26 @@ public:
     Q_INVOKABLE void removeModel(const QString &id);
     QString status() const { return message; }
     int count() const { return completed; }
+    Q_INVOKABLE void apply(const QVariantMap &values);
+    Q_INVOKABLE void prepareOnline();
+#ifdef Q_OS_ANDROID
+    void begin(CaptureMode mode) { session.begin(mode, config.current); }
+#else
     QStringList shortcuts() const;
     bool hasOcr() const;
     QString shortcutEditor() const { return hotkeys.editor(); }
     Q_INVOKABLE void configureShortcuts();
     Q_INVOKABLE void showHint(QWindow *window);
 
-    Q_INVOKABLE void apply(const QVariantMap &values);
-    Q_INVOKABLE void prepareOnline();
     Q_INVOKABLE void begin(bool ocr);
     Q_INVOKABLE void showOverlay(QWindow *window);
     Q_INVOKABLE void select(QPoint from, QPoint to) { capture.select(from, to); }
+    Q_INVOKABLE QPoint place(QWindow *window, QSize size, bool moved, QPoint delta);
+#endif
     Q_INVOKABLE void toggle() { session.toggle(); }
     Q_INVOKABLE void retry() { session.retry(); }
     Q_INVOKABLE void dismiss() { session.dismiss(); }
     Q_INVOKABLE void copy(const QString &text);
-    Q_INVOKABLE QPoint place(QWindow *window, QSize size, bool moved, QPoint delta);
 signals:
     void glossaryChanged();
     void settingsChanged();
@@ -118,8 +129,10 @@ private:
     Session &session;
     GlossaryService &terms;
     std::optional<QList<SharedTerm>> pendingImport;
+#ifndef Q_OS_ANDROID
     ScreenCapture &capture;
     Shortcuts &hotkeys;
+#endif
     const ApiCatalog catalog;
     Credentials credentials;
     UserSettings config;

@@ -9,7 +9,7 @@
 #include <optional>
 #include <tl/expected.hpp>
 
-enum class CaptureMode { Text, Ocr };
+enum class CaptureMode { Text, Ocr, Image };
 enum class View { Translation, Dictionary };
 
 enum class Capability {
@@ -22,6 +22,7 @@ enum class Capability {
     ReasoningEffort = 1 << 6,
     Streaming = 1 << 7,
     Offline = 1 << 8,
+    ImageInput = 1 << 9,
 };
 Q_DECLARE_FLAGS(Capabilities, Capability)
 Q_DECLARE_OPERATORS_FOR_FLAGS(Capabilities)
@@ -49,10 +50,11 @@ struct Lookup {
     bool initial = true;
     Terminology glossary;
     std::optional<TermResolutionInput> resolution;
+    QByteArray jpeg;
 
     bool wantsBoth(Capabilities capabilities) const
     {
-        return !resolution && initial && view == View::Translation
+        return jpeg.isEmpty() && !resolution && initial && view == View::Translation
             && capabilities.testFlag(Capability::CombinedLookup) && !settings.translator.isEmpty()
             && settings.translator == settings.dictionary;
     }

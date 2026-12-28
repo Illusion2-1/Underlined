@@ -12,5 +12,6 @@ public:
 signals:
     void reading(quint64 id, QPoint anchor);
     void finished(quint64 id, TextResult result);
+    void imageReady(quint64 id, QByteArray jpeg);
     void cancelled(quint64 id);
 };

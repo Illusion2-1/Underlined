@@ -31,7 +31,7 @@ void Usage::record(const RequestUsage &usage, QDate date)
     };
     add("requests", usage.requests);
     add("failed", usage.failed);
-    add("translations", usage.characters > 0);
+    add("translations", usage.characters > 0 || usage.imageTranslated);
     add("dictionaries", usage.dictionary);
     add("characters", usage.characters);
     add("sent", usage.sent);

@@ -42,7 +42,7 @@ target_include_directories(ssplit PUBLIC "${split}")
 target_link_libraries(ssplit PUBLIC pcre2-8-static)
 
 set(EXT_LIBS sentencepiece-static sentencepiece_train-static)
-if(APPLE)
+if(APPLE OR ANDROID_ABI STREQUAL "arm64-v8a")
     bergamot_source(bergamot_ruy google/ruy 2d950b3bfa7ebfbe7a97ecb44b1cc4da5ac1d6f0
         6593ec4323ae69e542bde97711d5680069cb802301512063289b1103c5374244 "${third}/ruy")
     bergamot_source(bergamot_cpuinfo pytorch/cpuinfo 5916273f79a21551890fd3d56fc5375a78d1598d
@@ -129,3 +129,8 @@ add_library(underlined_decoder STATIC
     ../../src/services/translation/bergamot/engine.h
     ../../src/services/translation/bergamot/engine.cpp)
 target_link_libraries(underlined_decoder PRIVATE bergamot-translator-source)
+
+if(ANDROID)
+    # The pinned SentencePiece trainer uses -1 as its ScriptType sentinel.
+    target_compile_options(sentencepiece_train-static PRIVATE -Wno-enum-constexpr-conversion)
+endif()

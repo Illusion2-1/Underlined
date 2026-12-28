@@ -55,6 +55,84 @@ class ResponsesTests : public QObject
 {
     Q_OBJECT
 private slots:
+    void imageTranslation()
+    {
+        FakeNetwork network;
+        auto factory = makeApiFactory(network);
+        FakeCapture capture;
+        Session session(capture, factory);
+        Presentation latest{};
+        RequestUsage usage;
+        connect(&session, &Session::present, this, [&](Presentation data) { latest = data; });
+        connect(&session, &Session::measured, this, [&](RequestUsage data) { usage = data; });
+
+        const QByteArray jpeg = QByteArray::fromHex("ffd8ff00f1ffd9");
+        session.begin(CaptureMode::Image, settings());
+        emit capture.reading(capture.current, {});
+        emit capture.imageReady(capture.current, jpeg);
+        const auto request = QJsonDocument::fromJson(network.body);
+        const auto parts = request["input"][0]["content"].toArray();
+        QCOMPARE(parts.size(), 2);
+        QCOMPARE(parts[0]["type"].toString(), "input_text");
+        QCOMPARE(parts[1]["type"].toString(), "input_image");
+        QCOMPARE(parts[1]["image_url"].toString().toLatin1(), "data:image/jpeg;base64," + jpeg.toBase64());
+        QCOMPARE(request["tools"].toArray().size(), 1);
+        QCOMPARE(request["tools"][0]["name"].toString(), "write_translation");
+        QVERIFY(!request["store"].toBool() && !latest.switchable);
+        auto *first = network.reply;
+        session.toggle();
+        QCOMPARE(network.reply, first);
+        first->respond("{}", 503);
+        QVERIFY(latest.retryable);
+        session.retry();
+        QVERIFY(first != network.reply);
+        QCOMPARE(QJsonDocument::fromJson(network.body), request);
+        network.reply->respond(response({translation()}).toJson());
+        QCOMPARE(latest.content, "石头");
+        QVERIFY(!latest.switchable && usage.imageTranslated);
+        QCOMPARE(usage.characters, 0);
+
+        InferenceInput input;
+        input.jpeg = jpeg;
+        const auto chat = OpenAI::Codec(input, OpenAI::Route::ChatGpt).requestBody();
+        QCOMPARE(chat["input"][0]["content"].toArray(), parts);
+        QCOMPARE(chat["tools"][0]["name"].toString(), "underlined");
+
+        session.begin(CaptureMode::Ocr, settings());
+        capture.select("stone");
+        QCOMPARE(QJsonDocument::fromJson(network.body)["input"].toString(), "stone");
+        QVERIFY(latest.switchable);
+    }
+
+    void imageInputRequiresExplicitSupport()
+    {
+        FakeNetwork network;
+        auto factory = makeApiFactory(network);
+        FakeCapture capture;
+        Session session(capture, factory);
+        const QByteArray image("image");
+        auto config = settings();
+        session.begin(CaptureMode::Image, config);
+        const auto stale = capture.current;
+        emit capture.reading(stale, {});
+        session.begin(CaptureMode::Ocr, config);
+        emit capture.reading(capture.current, {});
+        emit capture.imageReady(stale, image);
+        emit capture.imageReady(capture.current, image);
+        QVERIFY(!network.reply);
+        config.translator = "deepl-free";
+        config.apiKeys["DEEPL_AUTH_KEY"] = "test";
+        session.begin(CaptureMode::Image, config);
+        QCOMPARE(capture.current, stale + 1);
+        Lookup query{View::Translation, {}, config};
+        query.jpeg = image;
+        QVERIFY(!factory.create(query));
+        query.settings = settings();
+        query.view = View::Dictionary;
+        QVERIFY(!factory.create(query));
+        QVERIFY(!network.reply);
+    }
+
     void requestUsage()
     {
         FakeNetwork network;

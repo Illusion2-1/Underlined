@@ -32,4 +32,5 @@ struct RequestUsage {
     int httpStatus = -1;
     int networkError = 0;
     const char *failureReason = nullptr; // Static diagnostic code, never a provider message.
+    bool imageTranslated = false; // No source character count without OCR.
 };

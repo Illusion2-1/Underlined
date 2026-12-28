@@ -11,6 +11,9 @@
 #include <QStandardPaths>
 #include <QTimer>
 
+#ifdef Q_OS_ANDROID
+#include "android/androidinput.h"
+#else
 namespace {
 int readRange(int &argc, char **argv)
 {
@@ -24,11 +27,14 @@ int readRange(int &argc, char **argv)
     return output.write(text.toUtf8()) < 0 ? 1 : 0;
 }
 }
+#endif
 
 int main(int argc, char *argv[])
 {
+#ifndef Q_OS_ANDROID
     if (argc == 6 && QByteArray(argv[1]) == "--read-range")
         return readRange(argc, argv);
+#endif
 
     QElapsedTimer lifetime;
     lifetime.start();
@@ -55,7 +61,11 @@ int main(int argc, char *argv[])
                    {"screens", app.screens().size()}, {"log_override", !overrideLevel.isEmpty()}});
     }
 
+#ifdef Q_OS_ANDROID
+    AndroidInput capture;
+#else
     ScreenCapture capture;
+#endif
     QNetworkAccessManager network;
     auto factory = makeApiFactory(network);
     Log::write(Log::Debug, "services.initialized", {{"translators", factory.catalog().count(View::Translation)},
@@ -63,20 +73,34 @@ int main(int argc, char *argv[])
     SqliteGlossary repository;
     GlossaryService glossary(factory, repository);
     Session session(capture, factory, &glossary);
+#ifdef Q_OS_ANDROID
+    Controller controller(session, glossary, factory.catalog(), CredentialStore::system());
+    QObject::connect(&capture, &AndroidInput::requested, &controller, &Controller::begin);
+#else
     auto *keys = Shortcuts::create(&app);
     Controller controller(session, glossary, capture, *keys, factory.catalog(),
                           smokeTest ? nullptr : CredentialStore::system());
     Log::write(Log::Debug, "desktop.initialized", {{"ocr_available", controller.hasOcr()},
                {"shortcut_backend", keys->editor().isEmpty() ? QStringLiteral("native") : keys->editor()},
                {"elapsed_ms", lifetime.elapsed()}});
+#endif
     QQmlApplicationEngine engine;
-    engine.setInitialProperties({{"controller", QVariant::fromValue(&controller)}});
     Log::write(Log::Debug, "app.qml_loading", {{"elapsed_ms", lifetime.elapsed()}});
+#ifdef Q_OS_ANDROID
+    engine.setInitialProperties({{"controller", QVariant::fromValue(&controller)},
+                                 {"mobile", QVariant::fromValue(&capture)}});
+    engine.loadFromModule("Underlined", "Mobile");
+#else
+    engine.setInitialProperties({{"controller", QVariant::fromValue(&controller)}});
     engine.loadFromModule("Underlined", "Main");
+#endif
     if (engine.rootObjects().isEmpty()) {
         Log::write(Log::Error, "app.qml_load_failed", {{"elapsed_ms", lifetime.elapsed()}});
         return 1;
     }
+#ifdef Q_OS_ANDROID
+    capture.attach();
+#else
     if (smokeTest) {
         QTimer::singleShot(150, &app, [&] {
             const auto *window = qobject_cast<QWindow *>(engine.rootObjects().first());
@@ -86,6 +110,7 @@ int main(int argc, char *argv[])
         Log::write(Log::Debug, "shortcuts.binding", {{"elapsed_ms", lifetime.elapsed()}});
         keys->bind();
     }
+#endif
     Log::write(Log::Info, "app.ready", {{"elapsed_ms", lifetime.elapsed()}});
     const int code = app.exec();
     Log::write(code ? Log::Error : Log::Info, "app.exiting", {{"code", code}, {"uptime_ms", lifetime.elapsed()}});

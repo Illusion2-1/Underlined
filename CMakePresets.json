@@ -2,7 +2,7 @@
   "version": 3,
   "configurePresets": [
     {
-      "name": "desktop",
+      "name": "common",
       "hidden": true,
       "generator": "Ninja",
       "binaryDir": "${sourceDir}/build/${presetName}",
@@ -12,13 +12,24 @@
       }
     },
     {
+      "name": "android",
+      "hidden": true,
+      "inherits": "common",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "CMAKE_TOOLCHAIN_FILE": "$penv{HOME}/develop/qt-cross/toolchains/${presetName}.cmake"
+      }
+    },
+    { "name": "android-arm64", "inherits": "android" },
+    { "name": "android-x64", "inherits": "android" },
+    {
       "name": "linux-x64",
-      "inherits": "desktop",
+      "inherits": "common",
       "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Linux" }
     },
     {
       "name": "windows-x64",
-      "inherits": "desktop",
+      "inherits": "common",
       "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Linux" },
       "cacheVariables": {
         "CMAKE_TOOLCHAIN_FILE": "$penv{HOME}/develop/qt-cross/toolchains/windows-x64.cmake"
@@ -26,17 +37,19 @@
     },
     {
       "name": "windows-x64-native",
-      "inherits": "desktop",
+      "inherits": "common",
       "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Windows" }
     },
     {
       "name": "macos-arm64",
-      "inherits": "desktop",
+      "inherits": "common",
       "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Darwin" },
       "cacheVariables": { "CMAKE_OSX_ARCHITECTURES": "arm64" }
     }
   ],
   "buildPresets": [
+    { "name": "android-arm64", "configurePreset": "android-arm64", "targets": ["apk"], "jobs": 6 },
+    { "name": "android-x64", "configurePreset": "android-x64", "targets": ["apk"], "jobs": 6 },
     { "name": "linux-x64", "configurePreset": "linux-x64" },
     { "name": "windows-x64", "configurePreset": "windows-x64" },
     { "name": "windows-x64-native", "configurePreset": "windows-x64-native" },

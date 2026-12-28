@@ -31,5 +31,5 @@ void registerOpenAI(ApiFactory &factory, QNetworkAccessManager &network)
         if (!HttpRequester::validKey(input.apiKey))
             return tl::make_unexpected(qtTrId("error.key"));
         return std::unique_ptr<Requester>(new ApiStream(network, input));
-    });
+    }, ApiFactory::defaultInference | Capability::ImageInput);
 }

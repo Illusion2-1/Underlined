@@ -35,6 +35,12 @@ QJsonObject Codec::requestBody() const
         replay.append(QJsonObject{{"type", "function_call_output"}, {"call_id", callId},
                                   {"output", plan.toolOutput}});
         content = replay;
+    } else if (!plan.jpeg.isEmpty()) {
+        const QJsonArray parts{
+            QJsonObject{{"type", "input_text"}, {"text", plan.content}},
+            QJsonObject{{"type", "input_image"}, {"image_url", QStringLiteral("data:image/jpeg;base64,")
+                        + QString::fromLatin1(plan.jpeg.toBase64())}, {"detail", "high"}}};
+        content = QJsonArray{QJsonObject{{"role", "user"}, {"content", parts}}};
     } else if (route == Route::ChatGpt) {
         content = QJsonArray{QJsonObject{{"role", "user"}, {"content", plan.content}}};
     }
