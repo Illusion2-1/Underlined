@@ -55,7 +55,7 @@ Log::write(Log::Debug, "capture.reading", {{"session", sessionId}});
 
 [Controller](src/ui/controller.cpp) 每次接收展示数据时构造一份只读 [ResultModel](src/ui/resultmodel.h)，关闭时将其重置为 `Hidden`。[桌面浮窗](src/ui/qml/Result.qml) 和[移动结果页](src/ui/qml/MobileResult.qml) 读取同一个 `controller.result` 属性。只有 `complete` 为真时才显示复制按钮。[ResultBody](src/ui/qml/ResultBody.qml) 直接读取完整译文或将词典条目排成纯文本，状态文案和动画进度均不参与判断。
 
-[结果窗](src/ui/qml/Result.qml) 在标题区启动系统拖动。Wayland 下小窗位于全屏透明窗口中，[DesktopActions::place](src/app/desktopactions.cpp) 同步移动卡片和可接收鼠标输入的区域。拖动后按当前位置适应内容高度，下一次划词再使用新锚点。启用点击外部关闭时，仅在首次显示小窗时请求激活，失去焦点后关闭。
+[结果窗](src/ui/qml/Result.qml) 在标题区启动系统拖动，默认高度随内容变化。拖动边缘或角落时，[DesktopActions::place](src/app/desktopactions.cpp) 固定对边，将卡片限制在屏幕可用区域内。Wayland 下小窗位于全屏透明窗口中，输入区域与卡片同步更新。手动尺寸保留到双击边缘复位或退出程序，下一次划词仍使用新锚点。启用点击外部关闭时，仅在首次显示小窗时请求激活，失去焦点后关闭。
 
 每轮操作使用递增序号，过期回调无法写回当前会话。会话独占请求器，销毁未完成的请求器会取消工作。等待双工具结果时右键只改变当前视图，其余情况下切换视图会取消原请求并优先读取缓存。
 
@@ -176,7 +176,7 @@ QML 加载后，`Controller::startSetup` 调用 `UserSettings::setupNeeded`，�
 
 `Requester::preview(text, progress)` 同时替换当前草稿和进度。普通纠正清空被拒绝的草稿。循环检查的首稿按 `write_translation` 增量预览，后续轮次保留 `InferencePlan::reviewDraft`。只有写入或编辑成功创建版本后才替换草稿，回看、无效版本和被拒绝的确认不改变显示内容。会话只在翻译视图展示这两个临时字段，结束或取消后清空，均不写入结果缓存。
 
-桌面与移动端共用 [ResultBody](src/ui/qml/ResultBody.qml)。[TextReveal](src/ui/textreveal.cpp) 按字素簇安排出字时间，追加时沿用已出现字符的时间戳，修订时用 Myers 差异算法保留未改动的片段。编辑距离超过 256 时保留公共前后缀，重新呈现中间区域。待显示队列约束在 620 毫秒内。[TranslationText](src/ui/translationtext.cpp) 用同一份 `QTextLayout` 绘制浅灰字和延迟上浮的深色字，绘制范围限于可见区域。动画由帧时钟驱动，复制和确认直接使用完整文本，不等待动画结束。
+桌面与移动端共用 [ResultBody](src/ui/qml/ResultBody.qml)。[TextReveal](src/ui/textreveal.cpp) 按字素簇安排出字时间，追加时沿用已出现字符的时间戳，修订时用 Myers 差异算法保留未改动的片段。编辑距离超过 256 时保留公共前后缀，重新呈现中间区域。待显示队列约束在 620 毫秒内。[TranslationText](src/ui/translationtext.cpp) 用同一份 `QTextLayout` 绘制浅灰字和延迟上浮的深色字，绘制范围限于可见区域。桌面端将正文起点对齐到物理像素，按窗口的实际设备像素比绘制字形，关闭纹理的二次平滑。动画由帧时钟驱动，复制和确认直接使用完整文本，不等待动画结束。
 
 [Codec](src/services/inference/openai/codec.cpp) 负责请求体、命名空间、工具调用及历史回放，遵循 [Responses 函数调用协议](https://developers.openai.com/api/docs/guides/function-calling)。程序仅接受完成的响应，从 `function_call.arguments` 解码 JSON。两条认证路径都使用 `store: false`。收到 `ToolReply` 时，保留原始用户消息（含图片），依次追加服务返回的推理项、工具调用及对应 `call_id` 的 `function_call_output`。普通纠正复用上一次有效历史。普通消息、推理内容和 Markdown 都不作为译文来源。
 
@@ -226,7 +226,7 @@ QML 加载后，`Controller::startSetup` 调用 `UserSettings::setupNeeded`，�
 1. 在 [src/services](src/services) 的对应目录新增适配器，在 [makeApiFactory](src/services/providers.h) 中注册并更新 [服务层构建文件](src/services/CMakeLists.txt)。同一视图的服务 ID 必须唯一。密钥字段留空表示无需密钥，使用同一环境变量名的服务共享凭据。设置页和仪表盘根据目录生成选项。
 2. 新推理服务按声明的能力处理对应的 `Translation`、`Dictionary`、`Both` 或 `Glossary` 任务，在适配器内部将目标协议转换为统一结果。可以复用现有 HTTP 请求器，也可以实现自定义 `Requester`，在销毁时终止未完成的操作。
 3. 更换取词技术时遵守 [Capture](src/core/ports/capture.h) 的 `reading → finished`（文本）、`reading → imageReady`（图片）或 `cancelled` 信号约定。新增桌面平台时在 [src/desktop](src/desktop) 实现平台接口，在该目录的 CMake 分支中选取源文件，并添加预设和 Conan 配置。
-4. `make test` 运行启动、[会话](tests/core/test_session.cpp)、[术语匹配](tests/core/test_terminology.cpp)、[日志](tests/core/test_logging.cpp)、[服务](tests/services/test_services.cpp)、[离线翻译](tests/services/test_offline.cpp)、[术语表](tests/services/test_glossary.cpp)、[推理计划与工具](tests/services/test_inference.cpp)、[Responses 协议](tests/services/test_responses.cpp)、[ChatGPT 授权和流式推理](tests/services/test_chatgpt.cpp)、[桌面](tests/desktop/test_desktop.cpp)、[界面组件逻辑](tests/ui/test_uimodels.cpp)、[设置](tests/ui/test_settings.cpp) 和[界面](tests/ui/test_ui.cpp) 十四组检查。Qt 6.6 及以上版本还在桌面测试中加载移动页面，向两端回放相同的进度、草稿、切换、失败、重试和完成事件，检查复制内容与请求次数。ChatGPT 测试使用临时签名密钥与真实本机回调，不使用个人账号。外部网络由 [FakeNetwork](tests/support/fakenetwork.h) 拦截。安装 Tesseract 和英文语言包后可测试合成截图识别。`UNDERLINED_PREVIEW=1 make test` 在原生构建目录输出仪表盘、设置、译文和词典预览。仪表盘预览使用合成数据，包含空状态、混合服务与小窗口布局。
+4. `make test` 运行启动、[会话](tests/core/test_session.cpp)、[术语匹配](tests/core/test_terminology.cpp)、[日志](tests/core/test_logging.cpp)、[服务](tests/services/test_services.cpp)、[离线翻译](tests/services/test_offline.cpp)、[术语表](tests/services/test_glossary.cpp)、[推理计划与工具](tests/services/test_inference.cpp)、[Responses 协议](tests/services/test_responses.cpp)、[ChatGPT 授权和流式推理](tests/services/test_chatgpt.cpp)、[桌面](tests/desktop/test_desktop.cpp)、[界面组件逻辑](tests/ui/test_uimodels.cpp)、[设置](tests/ui/test_settings.cpp) 和[界面](tests/ui/test_ui.cpp)等十五组检查。其中 `popup_fractional_scale` 在 170% 缩放下拖动结果窗边角，检查文字起点对齐物理像素，并逐像素比较调整大小前后的同一行译文。Qt 6.6 及以上版本还在桌面测试中加载移动页面，向两端回放相同的进度、草稿、切换、失败、重试和完成事件，检查复制内容与请求次数。ChatGPT 测试使用临时签名密钥与真实本机回调，不使用个人账号。外部网络由 [FakeNetwork](tests/support/fakenetwork.h) 拦截。安装 Tesseract 和英文语言包后可测试合成截图识别。`UNDERLINED_PREVIEW=1 make test` 在原生构建目录输出仪表盘、设置、译文和词典预览。仪表盘预览使用合成数据，包含空状态、混合服务与小窗口布局。
 
 [术语表性能基准](tests/core/bench_glossary.cpp) 仅链接核心层，按需构建，不参与常规测试。Linux Release 构建下可运行以下命令，参数为词条数，默认 10,000。首次建索引单独计时，其余各项预热一次后取九次中位数。重建计时不含 SQLite 读取和界面更新。
 

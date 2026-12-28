@@ -8,6 +8,7 @@ Item {
     property bool mobile: false
     property string fallback: ""
     property bool hadDraft: false
+    readonly property real deviceScale: body.deviceScale
     readonly property int progressHeight: activity.height + (activity.height && body.text ? 8 : 0)
     implicitHeight: scroll.contentHeight + progressHeight
 
@@ -45,6 +46,8 @@ Item {
             id: body
             objectName: "resultText"
             mobile: result.mobile
+            // Desktop glyphs are already antialiased at device resolution.
+            smooth: result.mobile
             visible: !words.visible && !message.visible
             width: scroll.width - (result.mobile ? 0 : 10)
             height: scroll.height

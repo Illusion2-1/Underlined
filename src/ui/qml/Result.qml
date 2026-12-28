@@ -1,3 +1,4 @@
+pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
@@ -17,9 +18,17 @@ Window {
     readonly property bool retryable: answer.retryable
     readonly property bool preview: answer.preview
     property bool moved: false
-    property point offset
-    function place(dx = 0, dy = 0) {
-        offset = desktop.place(popup, Qt.size(card.width, card.height), moved, Qt.point(dx, dy))
+    property size manualSize: Qt.size(0, 0)
+    readonly property size minimum: Qt.size(280, Math.max(128, 96 + result.progressHeight + (preview ? 32 : 0)))
+    readonly property size preferred: Qt.size(manualSize.width || 374,
+        Math.max(minimum.height, manualSize.height || 96 + Math.min(310, Math.ceil(result.implicitHeight))))
+    property rect frame: Qt.rect(0, 0, 374, 128)
+    function place(dx = 0, dy = 0, edges = 0) {
+        frame = desktop.place(popup, preferred, minimum, moved, Qt.point(dx, dy), edges)
+    }
+    onPreferredChanged: {
+        if (visible && (frame.width !== preferred.width || frame.height !== preferred.height))
+            place()
     }
     onClosing: controller.dismiss()
     onActiveChanged: {
@@ -41,12 +50,8 @@ Window {
     }
     Rectangle {
         id: card
-        onHeightChanged: {
-            if (popup.visible)
-                popup.place()
-        }
-        x: popup.offset.x; y: popup.offset.y
-        width: 374; height: Math.ceil(result.height) + 96
+        x: popup.frame.x; y: popup.frame.y
+        width: popup.frame.width; height: popup.frame.height
         color: "#ffffff"; radius: 15; border.color: "#c7cce0"
         MouseArea {
             width: actions.x; height: 46
@@ -66,7 +71,8 @@ Window {
                 }
             }
             Text {
-                x: 16; y: 16; height: 22
+                x: 16; y: 16; width: parent.width - 24; height: 22
+                elide: Text.ElideRight
                 verticalAlignment: Text.AlignVCenter
                 text: popup.error ? qsTrId("result.error") : popup.preview ? qsTrId("result.preview")
                       : popup.dictionary ? qsTrId("result.dictionary") : qsTrId("result.translation")
@@ -123,17 +129,57 @@ Window {
         ResultBody {
             id: result
             answer: popup.answer
-            x: 17; y: 48; width: parent.width - 34
-            height: Math.min(310, Math.max(32, implicitHeight))
+            // Align the painted viewport, including the Wayland card offset.
+            x: Math.round((card.x + 17) * deviceScale) / deviceScale - card.x
+            y: Math.round((card.y + 48) * deviceScale) / deviceScale - card.y
+            width: parent.width - 34
+            height: parent.height - 96
         }
         Text {
             x: 17; y: parent.height - 32; color: "#6b758e"; font.pixelSize: 12
+            width: parent.width - 48; elide: Text.ElideRight
             text: popup.switchable ? (popup.dictionary ? qsTrId("result.back") : qsTrId("result.more")) : qsTrId("result.close")
         }
         TapHandler {
             acceptedButtons: Qt.RightButton
             enabled: popup.switchable
             onTapped: popup.controller.toggle()
+        }
+        component ResizeHandle: MouseArea {
+            required property int edges
+            readonly property bool horizontal: !!(edges & (Qt.LeftEdge | Qt.RightEdge))
+            readonly property bool vertical: !!(edges & (Qt.TopEdge | Qt.BottomEdge))
+            property point grabPoint
+            width: horizontal ? (vertical ? 18 : 6) : card.width
+            height: vertical ? (horizontal ? 18 : 6) : card.height
+            x: edges & Qt.RightEdge ? card.width - width : 0
+            y: edges & Qt.BottomEdge ? card.height - height : 0
+            cursorShape: !horizontal ? Qt.SizeVerCursor : !vertical ? Qt.SizeHorCursor
+                         : edges === (Qt.TopEdge | Qt.LeftEdge) || edges === (Qt.BottomEdge | Qt.RightEdge)
+                           ? Qt.SizeFDiagCursor : Qt.SizeBDiagCursor
+            onPressed: mouse => grabPoint = Qt.point(mouse.x, mouse.y)
+            onPositionChanged: mouse => {
+                if (!pressed)
+                    return
+                popup.moved = true
+                if (!popup.manualSize.width)
+                    popup.manualSize = Qt.size(card.width, card.height)
+                popup.place(mouse.x - grabPoint.x, mouse.y - grabPoint.y, edges)
+                popup.manualSize = Qt.size(card.width, card.height)
+            }
+            onDoubleClicked: popup.manualSize = Qt.size(0, 0)
+        }
+        ResizeHandle { edges: Qt.LeftEdge }
+        ResizeHandle { edges: Qt.RightEdge }
+        ResizeHandle { edges: Qt.TopEdge }
+        ResizeHandle { edges: Qt.BottomEdge }
+        ResizeHandle { edges: Qt.TopEdge | Qt.LeftEdge }
+        ResizeHandle { edges: Qt.TopEdge | Qt.RightEdge }
+        ResizeHandle { edges: Qt.BottomEdge | Qt.LeftEdge }
+        ResizeHandle {
+            edges: Qt.BottomEdge | Qt.RightEdge
+            Rectangle { x: 0; y: 4; width: 12; height: 2; radius: 1; rotation: -45; color: "#abb3cb" }
+            Rectangle { x: 6; y: 8; width: 7; height: 2; radius: 1; rotation: -45; color: "#abb3cb" }
         }
     }
 }

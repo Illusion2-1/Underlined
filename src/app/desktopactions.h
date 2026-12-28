@@ -23,7 +23,7 @@ public:
     Q_INVOKABLE void showHint(QWindow *window);
     Q_INVOKABLE void showOverlay(QWindow *window);
     Q_INVOKABLE void select(QPoint from, QPoint to) { capture.select(from, to); }
-    Q_INVOKABLE QPoint place(QWindow *window, QSize size, bool moved, QPoint delta);
+    Q_INVOKABLE QRect place(QWindow *window, QSize size, QSize minimum, bool moved, QPoint delta, Qt::Edges edges);
 
 signals:
     void shortcutsChanged();

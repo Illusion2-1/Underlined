@@ -1231,6 +1231,102 @@ private slots:
         QVERIFY(!disconnected.reply);
     }
 
+    void popupResize()
+    {
+        ScreenCapture screen;
+        FakeCapture capture;
+        FakeFactory factory;
+        factory.features = Capability::Streaming | Capability::CombinedLookup;
+        SqliteGlossary repository;
+        GlossaryService glossary(factory, repository);
+        Session session(capture, factory, &glossary);
+        TestShortcuts keys;
+        Controller controller(session, glossary, {});
+        DesktopActions desktop(controller, screen, keys);
+        QQmlApplicationEngine engine;
+        engine.setInitialProperties({{"controller", QVariant::fromValue(&controller)},
+                                     {"desktop", QVariant::fromValue(&desktop)}});
+        engine.loadFromModule("Underlined", "Result");
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *popup = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(popup);
+        auto *body = findItem(popup->contentItem(), "resultText");
+        auto *scroll = findItem(popup->contentItem(), "resultScroll");
+        auto *progress = findItem(popup->contentItem(), "resultProgress");
+        QVERIFY(body && scroll && progress);
+        controller.begin(CaptureMode::Text);
+        capture.select("morning");
+        QVERIFY(QTest::qWaitForWindowExposed(popup));
+        const auto card = [popup] {
+            return popup->mask().isEmpty() ? popup->geometry() : popup->mask().boundingRect();
+        };
+        const auto original = card();
+        const auto drag = [popup](QPoint point, QPoint delta) {
+            point += popup->mask().boundingRect().topLeft();
+            const auto start = popup->position();
+            QTest::mousePress(popup, Qt::LeftButton, {}, point);
+            QTest::mouseMove(popup, point + delta);
+            QTest::mouseRelease(popup, Qt::LeftButton, {}, point + delta + start - popup->position());
+        };
+        const auto corner = [&] { return QRect({}, card().size()).bottomRight() - QPoint(8, 8); };
+        const QString draft = "湖畔的清晨 Morning";
+        const auto text = draft.repeated(60);
+        emit factory.current->preview(text, {});
+        QTRY_VERIFY(card().height() > 300);
+        const auto adjusted = card().adjusted(0, 0, -13, -113);
+        drag(corner(), {-13, -113});
+        QCOMPARE(card(), adjusted);
+        emit factory.current->preview(draft, {"Refining"});
+        QTRY_VERIFY(!body->property("animating").toBool());
+        QCOMPARE(card(), adjusted);
+        QVERIFY(!body->smooth());
+        const auto scale = popup->effectiveDevicePixelRatio();
+        const auto origin = [&] { return body->mapToScene({0, 0}) * scale; };
+        QCOMPARE(origin(), QPointF(origin().toPoint()));
+        // The same line should rasterize identically at different viewport sizes,
+        // even with QT_SCALE_FACTOR=1.7 where both texture dimensions round.
+        const auto firstLine = [&] {
+            return popup->grabWindow().copy(QRect(origin().toPoint(), QSize(180, 28) * scale));
+        };
+        const auto line = firstLine();
+        QVERIFY(!line.isNull() && !line.allGray());
+        drag({8, 8}, {47, 29});
+        const auto resized = adjusted.adjusted(47, 29, 0, 0);
+        QCOMPARE(card(), resized);
+        QCOMPARE(origin(), QPointF(origin().toPoint()));
+        QCOMPARE(firstLine(), line);
+        emit factory.current->preview(text, {"Refining", "Writing"});
+        QTRY_VERIFY(scroll->property("contentHeight").toReal() > scroll->height());
+        const auto narrowHeight = body->implicitHeight();
+        drag({2, 80}, {-73, 0});
+        QTRY_VERIFY(body->implicitHeight() < narrowHeight);
+        const auto wide = card();
+        QCOMPARE(wide.bottomRight(), resized.bottomRight());
+        emit factory.current->preview(text, {});
+        QTRY_COMPARE(progress->height(), 0);
+        drag(corner(), {-300, -200});
+        QCOMPARE(card().size(), QSize(280, 128));
+        emit factory.current->preview(text, {"Refining", "Writing"});
+        QTRY_VERIFY(card().height() > 128 && scroll->height() >= 32);
+        emit factory.current->finished(LookupOutput{text, {sampleEntry()}});
+        QTRY_COMPARE(card().size(), QSize(280, 128));
+        controller.toggle();
+        QCOMPARE(card().size(), QSize(280, 128));
+        QTest::mouseDClick(popup, Qt::LeftButton, {}, corner() + popup->mask().boundingRect().topLeft());
+        QTRY_COMPARE(card().width(), original.width());
+        QTRY_VERIFY(card().height() > original.height());
+        drag(corner(), {-24, -16});
+        const auto saved = card().size();
+        QCOMPARE(saved.width(), original.width() - 24);
+        controller.dismiss();
+
+        controller.begin(CaptureMode::Text);
+        capture.select("again");
+        QVERIFY(QTest::qWaitForWindowExposed(popup));
+        QCOMPARE(card().size(), saved);
+        controller.dismiss();
+    }
+
     void popupActions()
     {
         ScreenCapture screen;

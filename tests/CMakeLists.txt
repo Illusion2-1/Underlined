@@ -33,6 +33,10 @@ underlined_test(settings ui/test_settings.cpp underlined_services underlined_sto
 target_compile_definitions(test_settings PRIVATE TEST_CMAKE="${CMAKE_COMMAND}"
     TEST_PRESET_VALIDATOR="${PROJECT_SOURCE_DIR}/cmake/ValidatePresets.cmake")
 underlined_test(ui ui/test_ui.cpp underlined_services underlined_storage underlined_desktop_ui underlined_uiplugin)
+add_test(NAME popup_fractional_scale COMMAND test_ui popupResize)
+set_tests_properties(popup_fractional_scale PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_SCALE_FACTOR=1.7"
+    TIMEOUT 15)
 
 # Exercise the touch UI with a fake Activity without adding it to desktop packages.
 if(Qt6_VERSION VERSION_GREATER_EQUAL 6.6)

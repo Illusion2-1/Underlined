@@ -1,6 +1,7 @@
 #include "translationtext.h"
 #include <QGuiApplication>
 #include <QPainter>
+#include <QQuickWindow>
 #include <algorithm>
 
 namespace {
@@ -17,6 +18,19 @@ TranslationText::TranslationText(QQuickItem *parent) : QQuickPaintedItem(parent)
     layout.setTextOption(option);
     connect(this, &QQuickItem::widthChanged, this, &TranslationText::layoutText);
     connect(this, &QQuickItem::yChanged, this, [this] { update(); });
+}
+
+qreal TranslationText::deviceScale() const
+{
+    // On Wayland a screen can report 2 while the window renders at e.g. 1.7.
+    return window() ? window()->effectiveDevicePixelRatio() : 1;
+}
+
+void TranslationText::itemChange(ItemChange change, const ItemChangeData &data)
+{
+    QQuickPaintedItem::itemChange(change, data);
+    if (change == ItemSceneChange || change == ItemDevicePixelRatioHasChanged)
+        emit deviceScaleChanged();
 }
 
 void TranslationText::setMobile(bool value)
@@ -83,6 +97,13 @@ void TranslationText::layoutText()
 
 void TranslationText::paint(QPainter *painter)
 {
+    // Qt rounds the backing texture to whole pixels. Keep glyphs at the window's
+    // scale instead of stretching them differently as the viewport changes size.
+    if (!touch && window()) {
+        const auto scale = deviceScale();
+        const auto transform = painter->deviceTransform();
+        painter->scale(scale / transform.m11(), scale / transform.m22());
+    }
     // The texture covers the viewport, even for very long translations.
     painter->translate(0, -y());
     painter->setPen(ink);

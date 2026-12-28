@@ -74,7 +74,7 @@ void DesktopActions::showOverlay(QWindow *window)
     window->requestActivate();
 }
 
-QPoint DesktopActions::place(QWindow *window, QSize size, bool moved, QPoint delta)
+QRect DesktopActions::place(QWindow *window, QSize size, QSize minimum, bool moved, QPoint delta, Qt::Edges edges)
 {
     const auto anchor = controller.result().anchor();
     const bool wayland = QGuiApplication::platformName().startsWith("wayland");
@@ -83,11 +83,14 @@ QPoint DesktopActions::place(QWindow *window, QSize size, bool moved, QPoint del
     if (!screen)
         screen = QGuiApplication::primaryScreen();
     const auto area = screen->availableGeometry();
+    minimum = minimum.boundedTo(area.size());
+    size = size.expandedTo(minimum).boundedTo(area.size());
     QPoint pos;
     if (moved) {
         pos = wayland ? screen->geometry().topLeft() + window->mask().boundingRect().topLeft()
                       : window->position();
-        pos += delta;
+        if (!edges)
+            pos += delta;
     } else {
         const auto offset = [](int x, int end, int extent) {
             return x + 14 + extent <= end ? x + 14 : x - extent - 14;
@@ -98,16 +101,28 @@ QPoint DesktopActions::place(QWindow *window, QSize size, bool moved, QPoint del
     pos.setX(qMax(area.left(), qMin(pos.x(), area.right() + 1 - size.width())));
     pos.setY(qMax(area.top(), qMin(pos.y(), area.bottom() + 1 - size.height())));
 
+    // Keep the opposite edge fixed, including when the pointer leaves the screen.
+    QRect card(pos, size);
+    if (edges & Qt::LeftEdge)
+        card.setLeft(qBound(area.left(), card.left() + delta.x(), card.right() + 1 - minimum.width()));
+    if (edges & Qt::RightEdge)
+        card.setRight(qBound(card.left() + minimum.width() - 1, card.right() + delta.x(), area.right()));
+    if (edges & Qt::TopEdge)
+        card.setTop(qBound(area.top(), card.top() + delta.y(), card.bottom() + 1 - minimum.height()));
+    if (edges & Qt::BottomEdge)
+        card.setBottom(qBound(card.top() + minimum.height() - 1, card.bottom() + delta.y(), area.bottom()));
+
     if (opening)
         window->setScreen(screen);
     // Wayland does not allow absolute positioning of top-level windows.
     if (wayland) {
-        pos -= screen->geometry().topLeft();
-        window->setMask(QRegion(QRect(pos, size)));
+        card.translate(-screen->geometry().topLeft());
+        window->setMask(QRegion(card));
         if (opening)
             window->showFullScreen();
     } else {
-        window->setGeometry(QRect(pos, size));
+        window->setGeometry(card);
+        card.moveTopLeft({});
         if (opening) {
             window->show();
             if (QGuiApplication::platformName() != "offscreen")
@@ -116,5 +131,5 @@ QPoint DesktopActions::place(QWindow *window, QSize size, bool moved, QPoint del
     }
     if (opening && controller.settings().current().closeOnClickOutside)
         window->requestActivate();
-    return wayland ? pos : QPoint{};
+    return card;
 }
