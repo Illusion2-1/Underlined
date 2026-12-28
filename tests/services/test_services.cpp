@@ -1,0 +1,180 @@
+#include "support/fakes.h"
+#include "support/fakenetwork.h"
+#include "services/providers.h"
+#include <QtTest>
+
+class Tests : public QObject
+{
+    Q_OBJECT
+private slots:
+    void customAdapters()
+    {
+        ApiFactory factory;
+        QList<InferenceInput> prompts;
+        const auto infer = [&](const InferenceInput &input) {
+            prompts << input;
+            return std::unique_ptr<Requester>(new FakeRequester);
+        };
+        ApiInfo info{"other-model", "Other", "OTHER_KEY", "Other"};
+        QVERIFY(factory.addInference(info, infer));
+        QVERIFY(!factory.addInference(info, infer));
+        QVERIFY(!factory.addTranslation(info, [](const TranslationInput &) {
+            return std::unique_ptr<Requester>(new FakeRequester);
+        }));
+        QCOMPARE(factory.catalog().translations.size(), 1);
+        QCOMPARE(factory.catalog().dictionaries.size(), 1);
+
+        Lookup query{View::Translation, "stone", {}};
+        query.settings.translator = query.settings.dictionary = info.id;
+        query.settings.apiKeys = {{"OTHER_KEY", "selected"}, {"OPENAI_API_KEY", "unrelated"}};
+        query.settings.model = "another-model";
+        query.settings.language = "JA";
+        QVERIFY(factory.create(query));
+        query.view = View::Dictionary;
+        QVERIFY(factory.create(query));
+        QCOMPARE(prompts.size(), 2);
+        QCOMPARE(prompts.first().input, "stone");
+        QCOMPARE(prompts.first().apiKey, "selected");
+        QCOMPARE(prompts.first().model, "another-model");
+        QCOMPARE(prompts.first().language, "JA");
+        QCOMPARE(prompts.first().task, InferenceTask::Both);
+        QCOMPARE(prompts.last().task, InferenceTask::Dictionary);
+        query.settings.dictionary = "unknown";
+        QVERIFY(!factory.create(query));
+        QCOMPARE(prompts.size(), 2);
+    }
+
+    void configurableBaseUrls()
+    {
+        FakeNetwork network;
+        auto factory = makeApiFactory(network);
+        Settings settings;
+        settings.translator = "deepl-free";
+        settings.dictionary = "openai-responses";
+        settings.apiKeys = {{"DEEPL_AUTH_KEY", "test"}, {"OPENAI_API_KEY", "other"}};
+        settings.baseUrls = {{"deepl-free", " https://gateway.example/translate/v2/ "},
+                             {"deepl-pro", "https://pro.example///"},
+                             {"openai-responses", "http://127.0.0.1:8080/proxy/v1"}};
+        const auto check = [&](View view, const QString &url, const QByteArray &auth) {
+            auto request = factory.create({view, "stone", settings});
+            QVERIFY(request);
+            (*request)->start();
+            QCOMPARE(network.request.url(), QUrl(url));
+            QCOMPARE(network.request.rawHeader("Authorization"), auth);
+            QCOMPARE(network.request.attribute(QNetworkRequest::RedirectPolicyAttribute).toInt(),
+                     int(QNetworkRequest::ManualRedirectPolicy));
+        };
+        check(View::Translation, "https://gateway.example/translate/v2/translate", "DeepL-Auth-Key test");
+        check(View::Dictionary, "http://127.0.0.1:8080/proxy/v1/responses", "Bearer other");
+        settings.translator = "deepl-pro";
+        check(View::Translation, "https://pro.example/translate", "DeepL-Auth-Key test");
+        settings.translator = "openai-responses";
+        check(View::Translation, "http://127.0.0.1:8080/proxy/v1/responses", "Bearer other");
+        settings.baseUrls[settings.translator] = "  ";
+        check(View::Translation, "https://api.openai.com/v1/responses", "Bearer other");
+        for (const auto *url : {"http://remote.example/v1", "ftp://example.com", "localhost:8000",
+                                "https://user:pass@example.com", "https:///v1", "https://example.com?a=b",
+                                "https://example.com/#frag", "https://example.com:0"}) {
+            settings.baseUrls[settings.translator] = url;
+            QVERIFY2(!factory.create({View::Translation, "stone", settings}), url);
+        }
+    }
+
+    void retryNetworkFailures()
+    {
+        FakeNetwork network;
+        auto factory = makeApiFactory(network);
+        FakeCapture capture;
+        Session session(capture, factory);
+        Presentation latest{};
+        connect(&session, &Session::present, this, [&](Presentation data) { latest = data; });
+        RequestUsage usage;
+        connect(&session, &Session::measured, this, [&](RequestUsage value) { usage = value; });
+        Settings settings;
+        settings.translator = "deepl-free";
+        settings.dictionary = "free-dictionary";
+        settings.apiKeys = {{"DEEPL_AUTH_KEY", "test"}};
+        session.begin(CaptureMode::Text, settings);
+        capture.select("stone");
+        const auto body = network.body;
+        network.reply->fail(QNetworkReply::HostNotFoundError);
+        QVERIFY(latest.error && latest.retryable);
+        QCOMPARE(usage.failureReason, "network_error");
+        session.retry();
+        QVERIFY(!latest.error && !latest.retryable);
+        QCOMPARE(network.body, body);
+        auto *retry = network.reply;
+        session.retry();
+        QCOMPARE(network.reply, retry);
+        retry->respond(R"({"translations":[{"text":"石头"}]})");
+        QCOMPARE(latest.content, "石头");
+        QVERIFY(!usage.failureReason);
+        session.toggle();
+        const auto url = network.request.url();
+        network.reply->fail(QNetworkReply::OperationCanceledError);
+        QVERIFY(latest.retryable);
+        QCOMPARE(usage.failureReason, "timeout");
+        session.retry();
+        QCOMPARE(network.request.url(), url);
+        QCOMPARE(latest.view, View::Dictionary);
+        network.reply->respond({}, 408);
+        QVERIFY(latest.retryable);
+        QCOMPARE(usage.failureReason, "timeout");
+        session.retry();
+        auto *last = network.reply;
+        last->respond({}, 404);
+        QVERIFY(latest.error && !latest.retryable);
+        QCOMPARE(usage.failureReason, "not_found");
+        session.retry();
+        session.toggle();
+        QCOMPARE(latest.content, "石头");
+        QCOMPARE(network.reply, last);
+    }
+
+    void deepLAndDictionary()
+    {
+        FakeNetwork network;
+        auto factory = makeApiFactory(network);
+        FakeCapture capture;
+        Session session(capture, factory);
+        Presentation latest{};
+        connect(&session, &Session::present, this, [&](Presentation data) { latest = data; });
+        Settings settings;
+        settings.translator = "deepl-free";
+        settings.dictionary = "free-dictionary";
+        settings.apiKeys = {{"DEEPL_AUTH_KEY", "test"}, {"OPENAI_API_KEY", "other"}};
+        session.begin(CaptureMode::Text, settings);
+        capture.select("stone");
+        QVERIFY(network.reply);
+        QCOMPARE(network.request.url().host(), "api-free.deepl.com");
+        QCOMPARE(network.request.rawHeader("Authorization"), "DeepL-Auth-Key test");
+        auto *cancelled = network.reply;
+        settings.translator = "deepl-pro";
+        session.begin(CaptureMode::Text, settings);
+        QVERIFY(cancelled->aborted);
+        capture.select("stone");
+        QCOMPARE(network.request.url().host(), "api.deepl.com");
+        cancelled->respond(R"({"translations":[{"text":"late"}]})");
+        network.reply->respond(R"({"translations":[{"text":"石头"}]})");
+        QCOMPARE(latest.content, "石头");
+        session.toggle();
+        QCOMPARE(network.operation, QNetworkAccessManager::GetOperation);
+        QVERIFY(!network.request.hasRawHeader("Authorization"));
+        network.reply->respond(R"([{"word":"stone","meanings":[
+            {"partOfSpeech":"noun","definitions":[{"definition":"rock"},{"definition":"weight"}]}]}])");
+        QCOMPARE(latest.entries.size(), 1);
+        QCOMPARE(latest.entries.first().senses.size(), 2);
+        QCOMPARE(latest.entries.first().senses.first().definition, "rock");
+        QCOMPARE(latest.entries.first().senses.last().definition, "weight");
+        session.toggle();
+        QCOMPARE(latest.content, "石头");
+        QVERIFY(!factory.create({View::Dictionary, "two words", settings}));
+        settings.dictionary = "deepl-free";
+        QVERIFY(!factory.create({View::Dictionary, "stone", settings}));
+        settings.translator = "free-dictionary";
+        QVERIFY(!factory.create({View::Translation, "stone", settings}));
+    }
+};
+
+QTEST_GUILESS_MAIN(Tests)
+#include "test_services.moc"

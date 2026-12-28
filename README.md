@@ -1,0 +1,160 @@
+# Underlined
+
+Underlined 是一个用 Qt Quick / QML 和 C++17 编写的桌面划词翻译工具。主窗口有仪表盘、设置和术语表三个页面。直接划词优先使用原应用的文本选区，截图和翻译结果各使用独立的覆盖窗口。
+
+## 使用
+
+1. 在设置中选翻译服务。使用[离线翻译](#离线翻译)时，选择方向并手动下载模型。使用在线服务时，选择目标语言和词典，按服务要求填写密钥或[使用 ChatGPT 登录](#使用-chatgpt-登录)。点击「保存设置」生效。默认使用 OpenAI Responses 和简体中文。翻译和词典都用 OpenAI Responses 时共用一份密钥、模型和地址。
+2. 保持程序运行，在目标应用中按热键，以仪表盘和「设置 → 快捷键」显示的实际按键为准。也可以点击仪表盘的划词方式，程序会先最小化主窗口。
+3. 直接划词时，在原应用中按住左键选中文字，以原应用高亮为准。原生划词等待下一次选区，15 秒后自动取消，再按一次划词热键也可取消。截图模式下框选区域，Esc 或右键取消。松开后在终点右下方显示结果，靠近屏幕边缘时会向左或上方避让。
+4. 按住结果窗顶部的标题或空白处即可拖动。在线模式下，右键查看完整释义，再右键返回译文。长内容可以滚动，点击「复制」复制当前内容。遇到网络错误、超时或服务暂时不可用时，点击右上角的 ↻ 即可用原文重试。
+5. 按 Esc 或点击 × 关闭结果。默认点击窗外会保留结果。要让小窗在失去焦点时自动关闭，请在「设置」左下方勾选「点击小窗外部时自动关闭」并保存。关闭小窗或再次划词会取消未完成的请求。
+
+| 模式 | Windows / Linux | macOS | 选取方式 |
+| --- | --- | --- | --- |
+| 直接划词 | Ctrl + Alt + Z | Control + Option + Z | 像平常复制前一样选中文字，支持反向和跨行拖动 |
+| 截图 OCR | Ctrl + Alt + X | Control + Option + X | 用矩形框住一段文字，适合图片、视频、扫描件 |
+
+### 翻译推理强度与流式预览
+
+将翻译服务设为「OpenAI Responses」（自带 API 密钥）或「ChatGPT」后，可在模型下方选择「翻译推理强度」，再点击「保存设置」。两项服务分别保存档位。「模型默认」让服务自行决定，其他[推理强度](https://developers.openai.com/api/docs/guides/reasoning)的支持情况因模型而异。强度越高，翻译可能越慢，用量也可能越高。翻译与词典合并请求时共用这个档位，单独查词时不指定强度。
+
+翻译框会临时显示服务返回的文本或摘要，译文开始生成后会优先显示译文片段。工具调用完成并通过校验后，正式译文会替换全部预览，此时可以复制。取消、失败或重新划词会清空预览。若自定义的 OpenAI 兼容服务只返回完整 JSON，翻译框直接显示最终结果。
+
+### 术语表
+
+在「术语表」里点击「新建术语表」，填写名称和全局描述，点击「创建并启用」。描述可以写作品背景、专业领域、人物关系和命名偏好。每次只启用一本，可用下拉框切换或停用。默认停用。词条按翻译目标语言分开，离线模式按所选模型的目标语言显示。
+
+- **人工编辑**。点击「添加词条」，或点击已有词条查看语境并修改译法。译法留空表示待定，填入原词可以指定永久保留原文。改名或把已定词改回待定会清空该词旧语境。删除词条会同时删除摘要，删除整本术语表会移除其中所有语言的数据。
+- **自动收词**。使用 OpenAI Responses 或 ChatGPT 时，翻译模型先识别专用词，再根据查询结果翻译。已定词直接使用固定译法，待定词保留原文。只有翻译成功后才会新增语境。对同一个词，重复划选相同文本只算一条语境。
+- **自动定译**。默认每个词收集到 3 条语境后，在后台结合该词的摘要和全局描述确定译法，下次翻译生效。可在「编辑术语表」中设置 1–20 条的阈值，并单独指定当前服务下的定译模型，留空时沿用翻译模型。人工填写的译法优先。定译失败时保留待定词和语境，可以点击「定译达标词条」重试。
+- **其他翻译服务**。DeepL Free / Pro 用 XML 标记保护命中词，返回后在本机填入译法。Bergamot 在本机分段翻译术语前后的文字，跨术语的语序可能受影响。这些服务只使用已有词条。匹配区分大小写，同一位置优先使用最长词。单独查词典不参与收词。
+
+例如，给科幻小说建表后，首次遇到 `Eos`，译文可显示「Eos 驶入港口」。当多条语境表明它是一艘船，描述要求船名意译，定译模型可以给出「曙光号」。你也可以直接将它改为「黎明号」，后续翻译沿用该译法。
+
+**数据与用量**。启用后，词条、描述、语境摘要及用于去重的原文指纹保存在配置目录的 `glossaries.sqlite`。摘要可能包含原文片段。模型翻译会把描述与本次命中词一起交给当前翻译服务，定译时会发送待定词、描述和关联摘要。自定义地址同样会收到这些数据。每次模型翻译多一次术语查询，遗漏指定译法时会再纠正一次，每个达标词另有一次定译请求。停用后不会再发送术语表信息。
+
+### 使用 ChatGPT 登录
+
+1. 在「设置」中将翻译服务或右键词典设为「ChatGPT」。如希望两项都走 ChatGPT，请分别选择。原有的「OpenAI Responses」仍使用 API 密钥。
+2. 点击「使用 ChatGPT 继续」，在系统浏览器里选择账号和工作区，授权 Underlined 使用 ChatGPT 套餐。登录期间程序只在本机 `127.0.0.1` 的临时端口接收回调。完成后回到设置页。
+3. 选择账号可用的推理模型，点击「保存设置」切换服务。登录、退出、切换账号及选择 ChatGPT 模型会立即生效。每个账号和工作区独立保存模型选择。首次默认使用列表第一项。
+
+此功能按 OpenAI 的 [Sign in with ChatGPT 本地应用指南](https://developers.openai.com/siwc/token-sharing-open-source) 接入。符合条件的请求会消耗 ChatGPT 套餐额度或点数，能否使用取决于账号、工作区与授权。仅登录但未授权套餐时，可点击「授权使用 ChatGPT 套餐」。不会自动改用 API 密钥。服务地址固定为 OpenAI 官方地址，忽略自定义基础地址。混用服务时，密钥和地址输入框只属于相应的其他服务。
+
+- 在账号下拉框选择已有注册可重新登录，使用「添加账号或工作区」连接另一个账号。切换前会验证返回的账号。退出登录会尝试撤销远程会话并清除该账号在本机的令牌，保留账号注册信息以便下次登录。
+- 通过「管理用量」打开 [ChatGPT 用量设置](https://chatgpt.com/settings/usage)。达到套餐或应用上限后，程序暂停该账号的推理。额度恢复后，在设置页刷新模型列表。
+- OAuth 登录信息单独保存在配置目录的 `chatgpt.json`。Linux 和 macOS 使用仅文件所有者可读写的权限，Windows 通过当前用户的 DPAPI 加密。请勿分享此文件。API 密钥管理器的开关只控制 API 密钥。
+
+### 离线翻译
+
+1. 打开「设置」，将翻译服务选为「Bergamot / Marian · 离线」。
+2. 选择翻译方向，例如「英语 → 简体中文」，检查模型大小后点击「下载模型」。只有这一步会从 Mozilla 下载模型，可随时取消。反向翻译需要单独下载。
+3. 显示「已安装」后点击「保存设置」。现在可以断网划词，重启应用后仍能使用。下载和移除立即生效，服务和方向在保存后切换。
+
+支持英语与简体中文、繁体中文、日语、韩语、法语、德语之间的双向翻译，每个方向约 37–55 MB。请按原文语言选择方向。模型由应用进程内的 CPU 引擎按需加载，退出时释放。无需 API 密钥或另行启动翻译服务。离线模式下不调用联网词典，模型缺失或损坏时会提示处理，不会转发原文到在线服务。
+
+### 本机文件
+
+设置页的离线模型面板会显示实际目录。普通偏好和每日用量保存在系统用户配置目录下的 `.Underlined/settings.ini`，模型放在同级的 `models/bergamot/` 中。Linux 默认目录为 `~/.config/.Underlined/`，遵循 `XDG_CONFIG_HOME`。首次创建配置时会导入旧版的已知偏好和用量，保留旧配置。API 密钥不写入该目录。
+
+### 用量和配额
+
+- 「本机用量」按本地日期汇总最近 30 天的数据。选择近 7 天或近 30 天，点击任一指标切换趋势图，悬停查看当天的数值。只在本地保留每日合计，不记录原文、译文、截图和词典内容。
+- 离线翻译计入请求次数和成功翻译的原文字符数，网络流量为零。手动下载模型的流量不计入查询统计。
+- 流量按查询的请求体和响应体字节数计算，包含失败请求，不含 HTTP 头、加密传输开销和手动配额查询。请求次数不含取消和缓存命中。一次请求同时产生两份结果时，翻译和词典各计一次。原文字符按成功翻译的 Unicode 码点统计，Token 只累计服务报告的用量，未报告时显示「—」。
+- 「服务配额」中，[OpenAI 速率限额](https://developers.openai.com/api/docs/guides/rate-limits)来自最近一次响应头，显示当时请求和 Token 的已用量与上限，无法据此查询账户余额。使用 DeepL 时，点击「刷新」可通过 [DeepL 用量接口](https://developers.deepl.com/api-reference/usage-and-quota/check-usage-and-limits)查询当前账期的账户字符用量、上限和服务返回的密钥配额。翻译和词典分别用 DeepL、OpenAI 时，可点击服务名切换。配额快照仅在本次运行中保留。
+
+### API 密钥
+
+默认勾选「使用系统密钥管理器」，保存时将新填入的密钥写入 Windows 凭据管理器、macOS 钥匙串或 Linux Secret Service。Linux 需要已启用 Secret Service 的桌面密钥环（如 GNOME Keyring 或支持该接口的 KWallet）以及 [`secret-tool`](https://manpages.debian.org/testing/libsecret-tools/secret-tool.1.en.html)（Fedora 的 `libsecret`，Debian / Ubuntu 的 `libsecret-tools`）。
+
+- 密钥留空会保留现有值。点击「移除密钥」再保存即可清除应用保管的密钥。DeepL Free 和 Pro 共用一份密钥。
+- 取消勾选后，新输入的密钥只在本次运行生效，已保存的密钥保持原样。在线服务优先使用系统保存的值，缺失时读取 `OPENAI_API_KEY` 或 `DEEPL_AUTH_KEY`。程序不会自动保存环境变量中的密钥。以离线模式启动时跳过系统密钥管理器，直到在设置中选用在线服务。
+- 启动时无法读取密钥管理器，设置页会提示新密钥仅本次有效。解锁或安装相关组件后请重启。保存过程中写入失败会保留输入并提示重试。语言、模型、地址等普通偏好仍保存在本机设置中。
+
+### 快捷键与选区
+
+- **KDE Plasma** 下，打开「设置 → 快捷键 → 打开 KDE 快捷键设置」，或在系统设置的「快捷键」里搜索 `Underlined`。修改「直接划词」和「截图识别」后在 KDE 点击「应用」，程序同步新绑定。已配置或手动清空的快捷键会保留。若有冲突，直接在此处重新分配。
+- **其他 Linux 桌面及沙盒安装** 使用桌面门户，首次可能需要授权。配置按钮需要门户支持 `ConfigureShortcuts`。**Windows 和 macOS** 当前使用表中的固定组合键。
+- **Linux 原生选区** 只在本次划词等待期间响应新的 PRIMARY 文本选区，不读取原有选区和普通剪贴板。请在按下热键后再选中要翻译的文字。原应用如果不提供 PRIMARY，可能只看到高亮而没有翻译，请改用截图识别。
+- **兼容模式** 在 Linux 缺少原生选区支持时使用辅助功能接口，蓝色区域仅提示拖动的两个端点。请在同一可访问控件内从首字拖至末字，按 Esc 或右键取消。
+
+### 界面语言与服务地址
+
+在「设置 → 界面语言」中选择简体中文（默认）或 English，保存后立即切换。界面语言、目标语言和 OCR 语言包分别保存。切换界面语言不会改变翻译和识别使用的语言。
+
+在设置页选中 OpenAI Responses 或 DeepL 后，在右侧「基础地址」中填写兼容服务的 API 根地址，可包含代理路径和版本号。程序自动追加最后一段接口名。清空对应输入框并保存即可恢复默认地址。
+
+| 服务 | 默认基础地址 | 自动追加 |
+| --- | --- | --- |
+| OpenAI Responses（翻译和词典共用） | `https://api.openai.com/v1` | `/responses` |
+| DeepL Free | `https://api-free.deepl.com/v2` | `/translate`，手动刷新配额时用 `/usage` |
+| DeepL Pro | `https://api.deepl.com/v2` | `/translate`，手动刷新配额时用 `/usage` |
+
+例如填入 `https://gateway.example/openai/v1` 后，请求发往 `https://gateway.example/openai/v1/responses`。请使用 HTTPS，本机 `localhost`、`127.0.0.1` 和 `[::1]` 也支持 HTTP。地址不能包含账号密码、查询参数或片段。地址会保存在本机，请勿在路径中填写密钥。
+
+**仅配置可信服务。** 自定义地址会收到所选文本和对应的 API 密钥，包括通过环境变量提供的密钥。DeepL Free 和 Pro 共用密钥，地址分别保存。修改地址后仍需支持原服务的认证方式和接口协议。
+
+### 服务和数据范围
+
+- 在线翻译支持 [ChatGPT 登录](#使用-chatgpt-登录)、[OpenAI Responses](https://developers.openai.com/api/docs/guides/migrate-to-responses) 和 [DeepL Free / Pro](https://developers.deepl.com/api-reference/translate/request-translation)。OpenAI 请求设置 `store: false`，请求不会自动跟随重定向。
+- 词典可选 ChatGPT、OpenAI Responses 多语言释义或 [Free Dictionary](https://dictionaryapi.dev/) 英英释义。后者无需密钥，只接受单个英文单词。使用 DeepL 且没有 OpenAI 密钥时，可选择 ChatGPT 登录或英英词典。
+- OpenAI 模型需要支持 [Responses 函数调用](https://developers.openai.com/api/docs/guides/function-calling)。译文和词典都选同一推理服务时，首次查询会请求两份结果。模型通过 `write_translation` 写入译文，通过 `write_dictionary` 写入结构化释义。生成词典会增加输出量，可能增加耗时和费用。若只收到一份有效结果，程序会在需要另一份时单独请求。
+- 使用不同服务时，松开后只把选区文本发给翻译服务，首次切换词典时再发给所选词典服务。当前选区的成功结果在内存中复用，关闭或重新划词即清空。程序不保存完整的选区和结果历史，不模拟复制快捷键。启用术语表后保留的数据见[术语表](#术语表)。
+- 截图交由本地 Tesseract 识别，程序不上传图片。Wayland 通过桌面门户请求截图，门户可能产生本地文件或要求授权。使用前请确认选区不包含敏感内容。
+
+### 排查问题
+
+在「设置 → 系统设置 → 日志等级」选择 `debug`、`info`（默认）、`warn` 或 `error`。程序输出所选等级及以上的日志。点击选项会自动保存并立即生效，不会提交「服务与语言」里尚未保存的修改。
+
+从终端启动时，Underlined 将应用日志写入标准输出（stdout），每行一个 UTF-8 JSON 对象。也可以用环境变量临时开启 `debug`。以下示例使用 Linux 构建产物。
+
+```sh
+UNDERLINED_LOG_LEVEL=debug ./build/linux-x64/Underlined | tee build/underlined.jsonl
+```
+
+`UNDERLINED_LOG_LEVEL` 支持上述四档，还可以用 `off` 临时关闭日志。有效的环境变量优先于已保存的设置，面板会提示本次运行实际使用的等级。未设置或值无效时使用保存的等级。程序本身不创建日志文件，示例中的 `tee` 会把输出保存到 `build/underlined.jsonl`。Qt 和系统组件的诊断仍使用各自的输出通道。
+
+排查启动慢时，先看 `app.ready` 的 `elapsed_ms`。用 `debug` 启动后，可以比较 `app.initialized`、`services.initialized`、`desktop.initialized`、`app.qml_loading` 和 `app.ready` 的累计耗时。热键实际绑定结果见 `shortcuts.bindings`。
+
+排查翻译失败时，查找 `lookup.failed`，按相同的 `pid` 和 `session` 追踪这次划词。每次请求都有独立的 `request` 编号，可以比较重试前后的 `reason`、`http_status`、`network_error` 和 `elapsed_ms`。即使 HTTP 状态为 200，也可能返回无法解析的 JSON（`invalid_json`）或缺少预期内容（`invalid_response`）。开到 `debug` 还能看到取词路径、缓存命中和视图切换。
+
+应用日志使用英文事件名和原因标识，只记录时间、服务标识、长度和用量等元数据。所有等级都不记录选区原文、译文、截图、密钥、登录令牌或请求地址。
+
+## 构建
+
+需要 CMake 3.21+、Ninja、Conan 2、Qt 6.5+ 和 C++17 编译器。Qt 组件包括 Gui、Concurrent、Network、Sql、Quick、Quick Controls 2，术语表运行时需要 Qt SQLite 驱动（QSQLITE），原生测试另需 Qt Test。Linux 还需要 Qt DBus、pkg-config、AT-SPI 2 和 GObject 开发包。Wayland 原生选区需安装 wayland-client 1.20+ 和 wayland-scanner（Fedora 的 `wayland-devel`），X11 建议安装 XCB 开发包。运行截图模式需要在 PATH 中提供 `tesseract` 和相应语言包，默认 `eng+chi_sim`，可用 `tesseract --list-langs` 检查。
+
+```sh
+make                  # 编译本机 Release
+make run              # 构建并启动
+make test             # 无界面运行工作流与启动测试
+make lint             # qmllint 静态检查
+make linux windows    # 在 Linux 构建两个目标
+make linux BUILD_TYPE=Debug
+make clean            # 删除下表各预设的构建目录和其中的依赖缓存
+```
+
+| 构建主机 | 命令 | CMake 预设 | 产物 |
+| --- | --- | --- | --- |
+| Linux x86_64 | `make linux` | `linux-x64` | `build/linux-x64/Underlined` |
+| Linux x86_64 | `make windows` | `windows-x64` | `build/windows-x64/Underlined.exe` |
+| Windows x86_64 | `make windows` | `windows-x64-native` | `build/windows-x64-native/Underlined.exe` |
+| macOS Apple Silicon | `make macos` | `macos-arm64` | `build/macos-arm64/Underlined.app` |
+
+可在 Qt Creator 打开 `CMakeLists.txt`。没有 GNU Make 时，使用 `cmake --preset linux-x64` 和 `cmake --build --preset linux-x64`，替换成目标预设即可。
+
+CMake 配置阶段自动执行 Conan 2 的 profile detect、install 和 CMakeDeps。首构需要访问 Conan Center 以获取 `tl-expected/1.2.0`。各目标使用独立的 `conan-home` 和 `deps`，GCC 16 的兼容设置不会改动用户的 Conan 配置。Qt 沿用已有 SDK，Tesseract 使用本机程序。
+
+首次配置会从 GitHub 获取并校验 [Mbed TLS 3.6.8](https://github.com/Mbed-TLS/mbedtls/releases/tag/mbedtls-3.6.8)，静态链接其中的 mbedcrypto 以验证 OpenAI 身份令牌。首次配置还会从 GitHub 获取[固定版本的 Bergamot / Marian](https://github.com/mozilla/translations/tree/1de4a085d3a7afb625c51a60aabb5ad298e4059f/inference) 和 CPU 推理依赖的源码，校验后用 C 和 C++ 编译并静态链接到程序中。x86_64 目标需要 SSE4.1。构建和常规测试都不下载翻译模型。
+
+## 平台说明
+
+- **Linux** 在 KDE 下通过 [KGlobalAccel](https://api.kde.org/kglobalaccel.html) 注册全局快捷键。Wayland 下原生划词依赖 [ext-data-control-v1](https://wayland.app/protocols/ext-data-control-v1) 和 layer-shell。其他桌面使用 [GlobalShortcuts](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.GlobalShortcuts.html) 门户。Wayland 截图使用 [Screenshot](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.Screenshot.html) 门户。若桌面要求已安装的应用标识，可执行 `cmake --install build/linux-x64 --prefix "$HOME/.local"` 安装程序和桌面入口，确保 `~/.local/bin` 位于 PATH 中。桌面未实现全局热键门户时可使用仪表盘按钮。
+- **Windows** 本机交叉工具链为 `$HOME/develop/qt-cross/toolchains/windows-x64.cmake`。首次配置可用 `make windows CMAKE_ARGS="-DCMAKE_TOOLCHAIN_FILE=/path/to/windows-x64.cmake"` 覆盖，并核对 `conan/windows-x64` 中的 MinGW 版本。原生构建需在 x64 编译器环境中使用 ABI 匹配的 Qt。跨机器运行需另行部署 Qt DLL、QML 模块、插件、TLS 后端与编译器运行库。
+- **macOS** 使用 Xcode 命令行工具和包含 arm64 的 Qt，可运行 `CMAKE_PREFIX_PATH="$HOME/Qt/6.11.2/macos" make macos`。直接取词与截图需要在系统设置中授予辅助功能、屏幕录制权限。应用包未签名或公证。
+
+Windows 和 macOS 直接取词依赖目标应用公开的辅助功能选区接口。请在触发时的同一屏幕内操作，跨屏选取及混合缩放可能受限。读不到文字时可改用 OCR。单次选择限 8000 个 UTF-16 代码单元。
+
+架构、扩展方式和测试范围见 [ARCHITECTURE.md](ARCHITECTURE.md)。

@@ -1,0 +1,31 @@
+set(views
+    qml/Main.qml
+    qml/Dashboard.qml
+    qml/GlossaryPanel.qml
+    qml/UsagePanel.qml
+    qml/QuotaPanel.qml
+    qml/Preferences.qml
+    qml/ChatGptPanel.qml
+    qml/OfflinePanel.qml
+    qml/ShortcutSettings.qml
+    qml/SystemSettings.qml
+    qml/Selection.qml
+    qml/Result.qml
+    qml/DictionaryView.qml
+)
+foreach(view IN LISTS views)
+    get_filename_component(name "${view}" NAME)
+    set_source_files_properties("${view}" PROPERTIES QT_RESOURCE_ALIAS "${name}")
+endforeach()
+qt_add_qml_module(underlined_ui STATIC
+    URI Underlined
+    VERSION 1.0
+    QML_FILES ${views}
+    SOURCES controller.h controller.cpp settings.cpp languages.h languages.cpp
+)
+qt_add_resources(underlined_ui languages
+    PREFIX "/"
+    FILES i18n/languages.json i18n/zh-CN.json i18n/en.json
+)
+target_include_directories(underlined_ui PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(underlined_ui PUBLIC underlined_desktop Qt6::Quick Qt6::QuickControls2 PRIVATE Qt6::Concurrent)

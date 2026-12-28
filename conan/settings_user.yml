@@ -1,0 +1,4 @@
+# Fedora 44 ships GCC 16 ahead of Conan 2.25's settings.yml.
+compiler:
+  gcc:
+    version: ["16"]

@@ -1,0 +1,1062 @@
+#include "support/fakes.h"
+#include "support/fakenetwork.h"
+#include "core/appsettings.h"
+#include "services/providers.h"
+#include "services/inference/chatgpt/profiles.h"
+#include "ui/controller.h"
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QQmlApplicationEngine>
+#include <QQuickWindow>
+#include <QQuickItem>
+#include <QStandardPaths>
+#include <QtTest>
+
+// Repeater delegates belong to the visual tree, not necessarily QObject's child list.
+static QQuickItem *findItem(QQuickItem *root, const QString &name)
+{
+    if (root->objectName() == name)
+        return root;
+    for (auto *child : root->childItems())
+        if (auto *item = findItem(child, name))
+            return item;
+    return nullptr;
+}
+
+class TestVault final : public CredentialStore
+{
+public:
+    mutable std::optional<QByteArray> data = QByteArray{};
+    mutable int reads = 0;
+    mutable int writes = 0;
+    bool locked = false;
+
+    std::optional<QByteArray> read() const override { ++reads; return data; }
+    bool write(const QByteArray &bytes) const override
+    {
+        ++writes;
+        if (locked)
+            return false;
+        data = bytes;
+        return true;
+    }
+};
+
+class TestShortcuts final : public Shortcuts
+{
+public:
+    TestShortcuts() : Shortcuts(nullptr) {}
+    QString editor() const override { return "kde"; }
+    bool configure() override { opened = true; return true; }
+    void bind() override { emit bindings("Ctrl+Alt+Z", "Ctrl+Alt+X", "shortcuts.enabled"); }
+    bool opened = false;
+};
+
+class Tests : public QObject
+{
+    Q_OBJECT
+    QTemporaryDir directory;
+private slots:
+    void initTestCase()
+    {
+        QStandardPaths::setTestModeEnabled(true);
+        QVERIFY(directory.isValid());
+        QSettings::setDefaultFormat(QSettings::IniFormat);
+        QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, directory.path());
+        qunsetenv("OPENAI_API_KEY");
+        qunsetenv("DEEPL_AUTH_KEY");
+        QCoreApplication::setOrganizationName("UnderlinedTests");
+        QCoreApplication::setApplicationName("UnderlinedTests");
+    }
+
+    void cleanup()
+    {
+        AppSettings().clear();
+        QFile::remove(AppSettings::directory() + "/chatgpt.json");
+        QFile::remove(AppSettings::directory() + "/glossaries.sqlite");
+        QSettings().clear();
+        qunsetenv("OPENAI_API_KEY");
+    }
+
+    void migratePreferencesOnce()
+    {
+        QSettings previous;
+        previous.setValue("translator", 1);
+        previous.setValue("language", "KO");
+        previous.setValue("english", true);
+        previous.setValue("baseUrls/deepl-free", "https://gateway.example/v2");
+        previous.setValue("baseUrls/openai-responses", "https://proxy.example/?token=secret");
+        previous.setValue("OPENAI_API_KEY", "secret");
+        previous.setValue("usage/2026-01-02", QVariantMap{{"requests", 3}, {"text", "secret"}});
+        previous.sync();
+        AppSettings saved;
+        QVERIFY(saved.fileName().endsWith("/.Underlined/settings.ini"));
+        QCOMPARE(saved.value("language").toString(), "KO");
+        QCOMPARE(saved.value("translator").toInt(), 1);
+        QVERIFY(saved.value("english").toBool());
+        QCOMPARE(saved.value("baseUrls/deepl-free").toString(), "https://gateway.example/v2");
+        QVERIFY(!saved.contains("baseUrls/openai-responses"));
+        QVERIFY(!saved.contains("OPENAI_API_KEY"));
+        const auto usage = saved.value("usage/2026-01-02").toMap();
+        QCOMPARE(usage["requests"].toInt(), 3);
+        QVERIFY(!usage.contains("text"));
+        saved.remove("baseUrls/deepl-free");
+        saved.sync();
+        QVERIFY(!AppSettings().contains("baseUrls/deepl-free"));
+        QVERIFY(previous.contains("baseUrls/deepl-free"));
+    }
+
+    void keyringLifecycle()
+    {
+        qputenv("OPENAI_API_KEY", "env-secret");
+        ScreenCapture screen;
+        FakeCapture capture;
+        FakeFactory factory;
+        Session session(capture, factory);
+        TestShortcuts keys;
+        FakeNetwork network;
+        const auto catalog = makeApiFactory(network).catalog();
+        auto vault = std::make_shared<TestVault>();
+        {
+            Controller controller(session, screen, keys, catalog, vault);
+            QTRY_VERIFY(!controller.keyringBusy());
+            controller.apply({{"keys", QVariantMap{{"DEEPL_AUTH_KEY", "stored-secret"}, {"BAD", "unused"}}}});
+            QTRY_VERIFY(!controller.keyringBusy());
+            QCOMPARE(vault->writes, 1);
+            const auto stored = QJsonDocument::fromJson(*vault->data).object();
+            QCOMPARE(stored.size(), 1);
+            QCOMPARE(stored.value("DEEPL_AUTH_KEY").toString(), "stored-secret");
+        }
+        Controller controller(session, screen, keys, catalog, vault);
+        QTRY_VERIFY(!controller.keyringBusy());
+        QVERIFY(!QJsonDocument::fromVariant(controller.preferences()).toJson().contains("secret"));
+        controller.apply({{"keys", QVariantMap{{"DEEPL_AUTH_KEY", " "}}}});
+        QCOMPARE(vault->writes, 1);
+        controller.begin(false);
+        capture.select("word");
+        QCOMPARE(factory.calls.last().settings.apiKeys.value("DEEPL_AUTH_KEY"), "stored-secret");
+        QCOMPARE(factory.calls.last().settings.apiKeys.value("OPENAI_API_KEY"), "env-secret");
+        QSignalSpy saved(&controller, &Controller::saveFinished);
+        vault->locked = true;
+        controller.apply({{"keys", QVariantMap{{"DEEPL_AUTH_KEY", "new-secret"}}}, {"language", "JA"}});
+        QTRY_COMPARE(saved.size(), 1);
+        QVERIFY(!saved.takeFirst().first().toString().isEmpty());
+        QCOMPARE(controller.preferences()["language"].toString(), "ZH-HANS");
+        QVERIFY(vault->data->contains("stored-secret"));
+        controller.apply({{"keys", QVariantMap{{"OPENAI_API_KEY", "session-secret"}}}, {"remember", false}});
+        controller.begin(false);
+        capture.select("word");
+        QCOMPARE(factory.calls.last().settings.apiKeys.value("OPENAI_API_KEY"), "session-secret");
+        QCOMPARE(vault->writes, 2);
+        vault->locked = false;
+        controller.apply({{"removeKeys", QStringList{"DEEPL_AUTH_KEY"}}});
+        QTRY_VERIFY(!controller.keyringBusy());
+        QVERIFY(vault->data->isEmpty());
+        QCOMPARE(vault->writes, 3);
+        for (const auto &key : AppSettings().allKeys())
+            QVERIFY(!AppSettings().value(key).toString().contains("secret"));
+        vault->data = std::nullopt;
+        Controller unavailable(session, screen, keys, catalog, vault);
+        QTRY_VERIFY(!unavailable.keyringBusy());
+        QVERIFY(!unavailable.preferences().value("storeAvailable").toBool());
+        unavailable.apply({{"keys", QVariantMap{{"OPENAI_API_KEY", "temporary"}}}});
+        QCOMPARE(vault->writes, 3);
+    }
+
+    void quotaRefresh()
+    {
+        ScreenCapture screen;
+        FakeNetwork network;
+        auto factory = makeApiFactory(network);
+        Session session(screen, factory);
+        TestShortcuts keys;
+        Controller controller(session, screen, keys, factory.catalog());
+        controller.apply({{"translationId", "deepl-free"}, {"keys", QVariantMap{{"DEEPL_AUTH_KEY", "test"}}},
+                          {"baseUrls", QVariantMap{{"deepl-free", "https://proxy.example/deepl/v2"}}}});
+        QVERIFY(!network.reply);
+        const auto quota = [&] { return controller.quotas()["deepl-free"].toMap(); };
+        controller.refreshQuota();
+        QVERIFY(quota()["loading"].toBool());
+        QCOMPARE(network.operation, QNetworkAccessManager::GetOperation);
+        QCOMPARE(network.request.url(), QUrl("https://proxy.example/deepl/v2/usage"));
+        QCOMPARE(network.request.rawHeader("Authorization"), "DeepL-Auth-Key test");
+        QCOMPARE(network.request.attribute(QNetworkRequest::RedirectPolicyAttribute).toInt(),
+                 int(QNetworkRequest::ManualRedirectPolicy));
+        network.reply->respond(R"({"character_count":412,"character_limit":1000000000000,
+                                  "api_key_character_count":350,"api_key_character_limit":1000})");
+        const auto rows = quota()["rows"].toList();
+        QCOMPARE(rows.size(), 2);
+        QCOMPARE(rows.first().toMap().value("used").toInt(), 412);
+        QCOMPARE(rows.first().toMap().value("limit").toInt(), -1);
+        QCOMPARE(rows.last().toMap().value("limit").toInt(), 1000);
+        controller.refreshQuota();
+        network.reply->respond("{}", 403);
+        QCOMPARE(quota()["error"].toString(), qtTrId("error.auth"));
+        controller.refreshQuota();
+        network.reply->respond("{}");
+        QCOMPARE(quota()["error"].toString(), qtTrId("quota.invalid"));
+        controller.refreshQuota();
+        auto *old = network.reply;
+        controller.apply({{"translationId", "deepl-pro"}});
+        QVERIFY(old->aborted);
+        old->respond(R"({"character_count":20,"character_limit":50})");
+        QVERIFY(controller.quotas().isEmpty());
+        QCOMPARE(controller.usage().last().toMap().value("requests").toInt(), 0);
+    }
+
+    void usageHistory()
+    {
+        const QDate today(2026, 1, 2);
+        RequestUsage sample;
+        sample.characters = 4;
+        sample.sent = 120;
+        sample.received = 260;
+        sample.dictionary = true;
+        sample.tokens = 33;
+        Usage::record(sample, today.addDays(-30));
+        Usage::record(sample, today.addDays(-29));
+        Usage::record(sample, today);
+        RequestUsage failure;
+        failure.failed = true;
+        failure.sent = 45;
+        Usage::record(failure, today);
+        const auto days = Usage::history(today);
+        QCOMPARE(days.size(), 30);
+        QCOMPARE(days.first().toMap()["date"].toString(), "12/04");
+        QCOMPARE(days[1].toMap()["traffic"].toInt(), 0);
+        const auto last = days.last().toMap();
+        QCOMPARE(last["requests"].toInt(), 2);
+        QCOMPARE(last["failed"].toInt(), 1);
+        QCOMPARE(last["tokens"].toInt(), 33);
+        QCOMPARE(last["tokenReports"].toInt(), 1);
+        QCOMPARE(last["traffic"].toInt(), 425);
+        QCOMPARE(last["characters"].toInt(), 4);
+        QCOMPARE(last["dictionaries"].toInt(), 1);
+        QCOMPARE(last["translations"].toInt(), 1);
+        QVERIFY(!AppSettings().contains("usage/2025-12-03"));
+    }
+
+    void settingsDoNotPersistSecrets()
+    {
+        AppSettings saved;
+        saved.setValue("translator", 2);
+        saved.setValue("english", true);
+        ScreenCapture capture;
+        FakeFactory factory;
+        Session session(capture, factory);
+        std::unique_ptr<Shortcuts> keys(Shortcuts::create(nullptr));
+        FakeNetwork network;
+        Controller controller(session, capture, *keys, makeApiFactory(network).catalog());
+        auto values = controller.preferences();
+        QCOMPARE(values["credentials"].toList().size(), 2);
+        values.insert("keys", QVariantMap{{"OPENAI_API_KEY", "demo-secret"}, {"DEEPL_AUTH_KEY", "demo-secret"}});
+        values.insert("language", "JA");
+        controller.apply(values);
+        QCOMPARE(saved.value("translationId").toString(), "deepl-pro");
+        QCOMPARE(saved.value("dictionaryId").toString(), "free-dictionary");
+        QCOMPARE(saved.value("language").toString(), "JA");
+        for (const auto &key : saved.allKeys())
+            QVERIFY(!saved.value(key).toString().contains("demo-secret"));
+        QVERIFY(controller.preferences()["credentials"].toList().first().toMap()["ready"].toBool());
+        QVERIFY(!QJsonDocument::fromVariant(controller.preferences()).toJson().contains("demo-secret"));
+        saved.clear();
+    }
+
+    void languageResources()
+    {
+        const auto load = [](const QString &name) {
+            QFile file(":/i18n/" + name + ".json");
+            if (!file.open(QIODevice::ReadOnly))
+                return QJsonObject{};
+            return QJsonDocument::fromJson(file.readAll()).object();
+        };
+        const auto catalog = load("languages");
+        const auto locales = catalog["ui"].toArray();
+        QVERIFY(locales.size() >= 2);
+        const auto base = load(locales.first()["id"].toString());
+        QVERIFY(!base.isEmpty());
+        for (const QJsonValue locale : locales) {
+            const auto messages = load(locale["id"].toString());
+            QCOMPARE(messages.keys(), base.keys());
+            for (const auto &key : base.keys()) {
+                const auto value = messages[key].toString();
+                QVERIFY2(!value.isEmpty(), qPrintable(key));
+                QCOMPARE(value.count("%1"), base[key].toString().count("%1"));
+            }
+        }
+        for (const auto *group : {"targets", "ocr"}) {
+            const auto options = catalog[group].toArray();
+            QVERIFY(!options.isEmpty());
+            for (const QJsonValue option : options)
+                QVERIFY(base.contains(option["labelId"].toString()));
+        }
+    }
+
+    void languageAndUrlSettings()
+    {
+        ScreenCapture capture;
+        FakeNetwork network;
+        auto factory = makeApiFactory(network);
+        Session session(capture, factory);
+        std::unique_ptr<Shortcuts> keys(Shortcuts::create(nullptr));
+        AppSettings store;
+        store.setValue("uiLanguage", "unknown");
+        store.setValue("language", "JA");
+        store.setValue("ocr", "jpn");
+        const QString baseUrl = "https://gateway.example/v1";
+        {
+            Controller controller(session, capture, *keys, factory.catalog());
+            QCOMPARE(controller.preferences()["uiLanguage"].toString(), "zh-CN");
+            emit keys->bindings({}, {}, "shortcuts.failed");
+            QCOMPARE(controller.shortcuts().first(), "未绑定");
+            const QVariantMap urls{{"openai-responses", baseUrl}};
+            controller.apply({{"uiLanguage", "en"}, {"baseUrls", urls}});
+            QCOMPARE(controller.shortcuts().first(), "Unassigned");
+            QCOMPARE(controller.shortcuts().last(), "Couldn’t register shortcuts");
+            QCOMPARE(controller.preferences()["language"].toString(), "JA");
+            QCOMPARE(controller.preferences()["ocr"].toString(), "jpn");
+            QCOMPARE(store.value("baseUrls/openai-responses").toString(), baseUrl);
+        }
+        Controller restored(session, capture, *keys, factory.catalog());
+        const auto prefs = restored.preferences();
+        QCOMPARE(prefs["uiLanguage"].toString(), "en");
+        QCOMPARE(prefs["baseUrls"].toMap()["openai-responses"].toString(), baseUrl);
+        QCOMPARE(prefs["dictionaries"].toList().last().toMap()["label"].toString(), "Free Dictionary · English");
+        auto missing = factory.create({View::Translation, "word", {}});
+        QVERIFY(!missing);
+        QCOMPARE(missing.error(), "Service unavailable. Choose another service in settings.");
+        const QVariantMap reset{{"openai-responses", ""}};
+        restored.apply({{"uiLanguage", "zh-CN"}, {"baseUrls", reset}});
+        QVERIFY(!store.contains("baseUrls/openai-responses"));
+        QCOMPARE(qtTrId("nav.settings"), "设置");
+        store.clear();
+    }
+
+    void systemSettings()
+    {
+        AppSettings store;
+        store.setValue("logLevel", "off");
+        ScreenCapture capture;
+        FakeNetwork network;
+        auto factory = makeApiFactory(network);
+        Session session(capture, factory);
+        TestShortcuts keys;
+        {
+            Controller controller(session, capture, keys, factory.catalog());
+            QCOMPARE(controller.logLevels(), QStringList({"debug", "info", "warn", "error"}));
+            QCOMPARE(controller.logLevel(), "info");
+            QVERIFY(!controller.setLogLevel("off"));
+            QVERIFY(!controller.setLogLevel("unknown"));
+            QQmlApplicationEngine engine;
+            engine.setInitialProperties({{"controller", QVariant::fromValue(&controller)}});
+            engine.loadFromModule("Underlined", "Main");
+            QVERIFY(!engine.rootObjects().isEmpty());
+            auto *root = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+            QVERIFY(root && QTest::qWaitForWindowExposed(root));
+            root->setProperty("editing", true);
+            QTRY_COMPARE(root->property("slide").toDouble(), 1.0);
+            const auto item = [root](const QString &id) { return findItem(root->contentItem(), id); };
+            const auto click = [root](QQuickItem *button) {
+                QTest::mouseClick(root, Qt::LeftButton, {}, button->mapToScene(button->boundingRect().center()).toPoint());
+            };
+            auto *link = item("toggleSystem");
+            auto *secret = item("OPENAI_API_KEY");
+            auto *info = item("logLevel-info");
+            auto *save = item("save");
+            QVERIFY(link && secret && info && save);
+            QVERIFY(link->isVisible() && !info->isVisible());
+            secret->setProperty("text", "unsaved-key");
+            QSignalSpy generalChanges(&controller, &Controller::settingsChanged);
+            click(link);
+            QTRY_VERIFY(info->isVisible() && info->property("checked").toBool());
+            QVERIFY(!save->isVisible() && !secret->isVisible() && !item("logLevel-off"));
+            if (qEnvironmentVariableIsSet("UNDERLINED_PREVIEW")) {
+                QTest::qWait(100);
+                root->grabWindow().save("settings-system.png");
+            }
+            root->resize(root->minimumSize());
+            QTest::qWait(80);
+            for (const auto &level : controller.logLevels()) {
+                auto *option = item("logLevel-" + level);
+                QVERIFY(option && option->isVisible());
+                click(option);
+                QCOMPARE(controller.logLevel(), level);
+                QCOMPARE(store.value("logLevel").toString(), level);
+                for (const auto &other : controller.logLevels())
+                    QCOMPARE(item("logLevel-" + other)->property("checked").toBool(), other == level);
+            }
+            QCOMPARE(generalChanges.count(), 0);
+            QVERIFY(!store.contains("translationId"));
+            click(link);
+            QTRY_VERIFY(save->isVisible());
+            QCOMPARE(item("OPENAI_API_KEY")->property("text").toString(), "unsaved-key");
+            controller.apply({{"uiLanguage", "en"}});
+            QTRY_COMPARE(link->property("text").toString(), "System settings");
+            if (qEnvironmentVariableIsSet("UNDERLINED_PREVIEW")) {
+                root->setProperty("editing", true);
+                QTRY_COMPARE(root->property("slide").toDouble(), 1.0);
+                click(link);
+                QTest::qWait(100);
+                root->grabWindow().save("settings-system-en-small.png");
+            }
+        }
+        Controller restored(session, capture, keys, factory.catalog());
+        QCOMPARE(restored.logLevel(), "error");
+    }
+
+    void translationPreview()
+    {
+        ScreenCapture screen;
+        FakeCapture capture;
+        FakeNetwork network;
+        auto factory = makeApiFactory(network);
+        Session session(capture, factory);
+        TestShortcuts keys;
+        AppSettings store;
+        store.setValue("reasoningEffort/openai-responses", "invalid");
+        store.setValue("reasoningEffort/chatgpt", "low");
+        Controller controller(session, screen, keys, factory.catalog());
+        QQmlApplicationEngine engine;
+        engine.setInitialProperties({{"controller", QVariant::fromValue(&controller)}});
+        engine.loadFromModule("Underlined", "Main");
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *root = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(root);
+        root->setProperty("editing", true);
+        QTRY_COMPARE(root->property("slide").toDouble(), 1.0);
+        const auto item = [root](const QString &id) { return findItem(root->contentItem(), id); };
+        auto *effort = item("reasoningEffort");
+        QVERIFY(effort && effort->isVisible());
+        QCOMPARE(effort->property("currentValue").toString(), "default");
+        effort->setProperty("currentIndex", 5);
+        QCOMPARE(effort->property("currentValue").toString(), "high");
+        item("modelName-OPENAI_API_KEY")->setProperty("text", "example-reasoning-model");
+        item("OPENAI_API_KEY")->setProperty("text", "test");
+        if (qEnvironmentVariableIsSet("UNDERLINED_PREVIEW")) {
+            QTest::qWait(100);
+            root->grabWindow().save("settings-reasoning.png");
+        }
+        QVERIFY(QMetaObject::invokeMethod(item("save"), "clicked"));
+        QCOMPARE(store.value("reasoningEffort/openai-responses").toString(), "high");
+        QCOMPARE(store.value("reasoningEffort/chatgpt").toString(), "low");
+
+        auto *popup = root->findChild<QQuickWindow *>("popup");
+        QVERIFY(popup);
+        auto *body = findItem(popup->contentItem(), "resultText");
+        auto *copy = findItem(popup->contentItem(), "copyResult");
+        QVERIFY(body && copy);
+        controller.begin(false);
+        capture.select("A quiet morning by the lake.");
+        QCOMPARE(QJsonDocument::fromJson(network.body)["reasoning"]["effort"].toString(), "high");
+        const auto send = [&](QJsonObject event) {
+            network.reply->chunk("data: " + QJsonDocument(event).toJson(QJsonDocument::Compact) + "\n\n");
+        };
+        send({{"type", "response.output_text.delta"}, {"delta", "湖畔的清晨"}});
+        QVERIFY(QTest::qWaitForWindowExposed(popup));
+        QVERIFY(popup->property("preview").toBool() && !copy->isVisible());
+        QCOMPARE(body->property("text").toString(), "湖畔的清晨");
+        if (qEnvironmentVariableIsSet("UNDERLINED_PREVIEW"))
+            popup->grabWindow().save("popup-preview.png");
+        send({{"type", "response.output_text.delta"}, {"delta", QString("长句\n").repeated(40)}});
+        QTRY_VERIFY(popup->height() >= 400);
+        auto *scroll = findItem(popup->contentItem(), "resultScroll");
+        QVERIFY(scroll);
+        QTRY_VERIFY(scroll->property("atYEnd").toBool());
+        scroll->setProperty("contentY", 10);
+        send({{"type", "response.output_text.delta"}, {"delta", "尾句"}});
+        QCOMPARE(scroll->property("contentY").toInt(), 10);
+        const QJsonObject call{{"type", "function_call"}, {"name", "write_translation"},
+                               {"arguments", R"({"translation":"湖畔的清晨，静谧安宁。"})"}};
+        const QJsonObject response{{"status", "completed"}, {"output", QJsonArray{call}}};
+        send({{"type", "response.completed"}, {"response", response}});
+        QVERIFY(!popup->property("preview").toBool() && copy->isVisible());
+        QCOMPARE(body->property("text").toString(), "湖畔的清晨，静谧安宁。");
+        QCOMPARE(controller.count(), 1);
+        QTRY_VERIFY(popup->height() < 200);
+        QCOMPARE(scroll->property("contentY").toInt(), 0);
+        if (qEnvironmentVariableIsSet("UNDERLINED_PREVIEW")) {
+            QTest::qWait(100);
+            popup->grabWindow().save("popup-complete.png");
+        }
+        controller.dismiss();
+        QVERIFY(body->property("text").toString().isEmpty());
+        controller.apply({{"reasoningEffort", "default"}});
+        QVERIFY(!store.contains("reasoningEffort/openai-responses"));
+        QCOMPARE(store.value("reasoningEffort/chatgpt").toString(), "low");
+    }
+
+    void chatGptPreferences()
+    {
+        ChatGpt::Profiles profiles(AppSettings::directory());
+        QVERIFY(profiles.begin());
+        profiles.data["active"] = "oaiapp_12345678";
+        const QJsonObject tokens{{"access_token", "only-oauth"}, {"saved_at", QDateTime::currentSecsSinceEpoch()},
+                                 {"expires_in", 3600}, {"scope", "resource.invoke chatgpt.tokens.use.direct"}};
+        profiles.put("oaiapp_12345678", {{"sub", "account"}, {"email", "user@example.com"}, {"tokens", tokens}});
+        QVERIFY(profiles.save());
+        profiles.end();
+        AppSettings store;
+        store.setValue("translationId", "chatgpt");
+        store.setValue("dictionaryId", "chatgpt");
+        store.setValue("baseUrls/chatgpt", "https://proxy.example");
+        store.setValue("model", "api-model");
+        store.setValue("reasoningEffort/openai-responses", "high");
+        ScreenCapture screen;
+        FakeNetwork network;
+        auto factory = makeApiFactory(network);
+        Session session(screen, factory);
+        TestShortcuts keys;
+        auto vault = std::make_shared<TestVault>();
+        Controller controller(session, screen, keys, factory.catalog(), vault);
+        QCOMPARE(vault->reads, 0);
+        QCOMPARE(network.request.url(), QUrl("https://api.openai.com/v1/models"));
+        QCOMPARE(network.request.rawHeader("Authorization"), "Bearer only-oauth");
+        QQmlApplicationEngine engine;
+        engine.setInitialProperties({{"controller", QVariant::fromValue(&controller)}});
+        engine.loadFromModule("Underlined", "Main");
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *root = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(root);
+        const auto item = [&](const char *name) { return findItem(root->contentItem(), name); };
+        root->setProperty("editing", true);
+        QTRY_COMPARE(root->property("slide").toDouble(), 1.0);
+        network.reply->respond(R"({"models":[{"slug":"one","display_name":"Model One","visibility":"list"},
+                                             {"slug":"two","display_name":"Model Two","visibility":"list"}]})");
+        auto *picker = item("chatGptModels");
+        QVERIFY(picker && picker->isVisible());
+        QCOMPARE(picker->property("currentText").toString(), "Model One");
+        picker->setProperty("currentIndex", 1);
+        QVERIFY(QMetaObject::invokeMethod(picker, "activated", Q_ARG(int, 1)));
+        QCOMPARE(controller.chatgpt()["model"].toString(), "two");
+        auto *effort = item("reasoningEffort");
+        QVERIFY(effort && effort->isVisible());
+        effort->setProperty("currentIndex", 3);
+        QVERIFY(QMetaObject::invokeMethod(effort, "activated", Q_ARG(int, 3)));
+        QCOMPARE(effort->property("currentValue").toString(), "low");
+        auto *provider = item("provider");
+        const auto chatGptIndex = provider->property("currentIndex");
+        provider->setProperty("currentIndex", 0);
+        auto *apiEffort = item("reasoningEffort");
+        QVERIFY(apiEffort && apiEffort != effort);
+        QCOMPARE(apiEffort->property("currentValue").toString(), "high");
+        apiEffort->setProperty("currentIndex", 1);
+        QVERIFY(QMetaObject::invokeMethod(apiEffort, "activated", Q_ARG(int, 1)));
+        provider->setProperty("currentIndex", chatGptIndex);
+        QCOMPARE(item("reasoningEffort")->property("currentValue").toString(), "low");
+        provider->setProperty("currentIndex", 0);
+        QCOMPARE(item("reasoningEffort")->property("currentValue").toString(), "none");
+        provider->setProperty("currentIndex", chatGptIndex);
+        QVERIFY(!QJsonDocument::fromVariant(controller.chatgpt()).toJson().contains("only-oauth"));
+        QVERIFY(!controller.preferences()["baseUrls"].toMap().contains("chatgpt"));
+        QVERIFY(item("chatGptAccounts")->isVisible() && !item("chatGptSignIn")->isVisible());
+        QVERIFY(!item("remember")->isVisible() && !item("baseUrl-openai-responses")->isVisible());
+        if (qEnvironmentVariableIsSet("UNDERLINED_PREVIEW")) {
+            QTest::qWait(120);
+            root->grabWindow().save("settings-chatgpt-connected.png");
+        }
+        auto *save = item("save");
+        QVERIFY(save->isEnabled());
+        QVERIFY(QMetaObject::invokeMethod(save, "clicked"));
+        QCOMPARE(store.value("model").toString(), "api-model");
+        QCOMPARE(store.value("reasoningEffort/chatgpt").toString(), "low");
+        QCOMPARE(store.value("reasoningEffort/openai-responses").toString(), "high");
+        QCOMPARE(vault->reads, 0);
+        QVERIFY(item("dashboard")->property("ready").toBool());
+        controller.signOutChatGpt();
+        QVERIFY(!item("dashboard")->property("ready").toBool());
+        QVERIFY(!save->isEnabled());
+    }
+
+    void offlinePreferences()
+    {
+        ScreenCapture screen;
+        FakeNetwork network;
+        auto factory = makeApiFactory(network);
+        Session session(screen, factory);
+        TestShortcuts keys;
+        {
+            Controller controller(session, screen, keys, factory.catalog());
+            QQmlApplicationEngine engine;
+            engine.setInitialProperties({{"controller", QVariant::fromValue(&controller)}});
+            engine.loadFromModule("Underlined", "Main");
+            QVERIFY(!engine.rootObjects().isEmpty());
+            auto *root = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+            QVERIFY(root);
+            root->setProperty("editing", true);
+            QTRY_COMPARE(root->property("slide").toDouble(), 1.0);
+            const auto item = [&](const char *name) { return findItem(root->contentItem(), name); };
+            auto *provider = item("provider");
+            auto *pair = item("offlinePair");
+            auto *action = item("modelAction");
+            auto *save = item("save");
+            auto *closeOutside = item("closeOnClickOutside");
+            QVERIFY(provider && pair && action && save && closeOutside);
+            QVERIFY(!closeOutside->property("checked").toBool());
+            QVERIFY(!pair->isVisible() && !action->isVisible());
+            provider->setProperty("currentIndex", 4);
+            QCOMPARE(provider->property("currentValue").toString(), "bergamot");
+            QVERIFY(pair->isVisible() && action->isVisible() && save->isEnabled());
+            QVERIFY(!item("OPENAI_API_KEY")->isVisible() && !item("dictionary")->isVisible());
+            QCOMPARE(pair->property("currentValue").toString(), "en_zh-Hans");
+            QCOMPARE(action->property("text").toString(), "下载模型");
+            QTRY_VERIFY(closeOutside->isVisible());
+            QTest::mouseClick(root, Qt::LeftButton, {}, closeOutside->mapToScene({10, 10}).toPoint());
+            QVERIFY(closeOutside->property("checked").toBool());
+            if (qEnvironmentVariableIsSet("UNDERLINED_PREVIEW")) {
+                QTest::qWait(120);
+                root->grabWindow().save("settings-offline.png");
+                root->resize(root->minimumSize());
+                QTest::qWait(120);
+                root->grabWindow().save("settings-offline-small.png");
+            }
+            pair->setProperty("currentIndex", 1);
+            QVERIFY(!network.reply);
+            QVERIFY(QMetaObject::invokeMethod(action, "clicked"));
+            QVERIFY(network.reply);
+            QCOMPARE(controller.offline()["active"].toString(), "zh-Hans_en");
+            QCOMPARE(action->property("text").toString(), "取消下载");
+            QVERIFY(QMetaObject::invokeMethod(action, "clicked"));
+            QVERIFY(network.reply->aborted);
+            QCOMPARE(pair->property("currentValue").toString(), "zh-Hans_en");
+            QVERIFY(QMetaObject::invokeMethod(save, "clicked"));
+            QVERIFY(!root->property("editing").toBool());
+            QVERIFY(!item("dashboard")->property("ready").toBool());
+            if (qEnvironmentVariableIsSet("UNDERLINED_PREVIEW")) {
+                QTest::qWait(320);
+                root->grabWindow().save("dashboard-offline.png");
+            }
+        }
+        FakeNetwork disconnected;
+        auto vault = std::make_shared<TestVault>();
+        vault->data = R"({"OPENAI_API_KEY":"stored"})";
+        Controller restored(session, screen, keys, makeApiFactory(disconnected).catalog(), vault);
+        QVERIFY(!restored.keyringBusy());
+        QCOMPARE(restored.preferences()["translationId"].toString(), "bergamot");
+        QCOMPARE(restored.preferences()["offlineModel"].toString(), "zh-Hans_en");
+        QVERIFY(restored.preferences()["closeOnClickOutside"].toBool());
+        restored.refreshQuota();
+        QVERIFY(!disconnected.reply);
+        restored.apply({{"keys", QVariantMap{{"OPENAI_API_KEY", "unused"}}}});
+        QCOMPARE(vault->reads, 0);
+        QCOMPARE(vault->writes, 0);
+
+        QQmlApplicationEngine engine;
+        engine.setInitialProperties({{"controller", QVariant::fromValue(&restored)}});
+        engine.loadFromModule("Underlined", "Main");
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *root = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(root);
+        root->setProperty("editing", true);
+        auto *provider = findItem(root->contentItem(), "provider");
+        QVERIFY(provider);
+        QCOMPARE(provider->property("currentValue").toString(), "bergamot");
+        provider->setProperty("currentIndex", 0);
+        QVERIFY(QMetaObject::invokeMethod(provider, "activated", Q_ARG(int, 0)));
+        QTRY_VERIFY(!restored.keyringBusy());
+        QCOMPARE(vault->reads, 1);
+        QCOMPARE(provider->property("currentValue").toString(), "openai-responses");
+        QVERIFY(restored.preferences()["translators"].toList().first().toMap()["ready"].toBool());
+        QVERIFY(!disconnected.reply);
+    }
+
+    void popupActions()
+    {
+        ScreenCapture screen;
+        FakeCapture capture;
+        FakeNetwork network;
+        auto factory = makeApiFactory(network);
+        Session session(capture, factory);
+        TestShortcuts keys;
+        Controller controller(session, screen, keys, factory.catalog());
+        controller.apply({{"translationId", "deepl-free"}, {"keys", QVariantMap{{"DEEPL_AUTH_KEY", "test"}}}});
+        QQmlApplicationEngine engine;
+        engine.setInitialProperties({{"controller", QVariant::fromValue(&controller)}});
+        engine.loadFromModule("Underlined", "Main");
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *root = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(root && QTest::qWaitForWindowExposed(root));
+        auto *popup = root->findChild<QQuickWindow *>("popup");
+        QVERIFY(popup);
+        auto *retry = findItem(popup->contentItem(), "retry");
+        QVERIFY(retry);
+        controller.begin(false);
+        capture.select("stone");
+        QVERIFY(QTest::qWaitForWindowActive(popup));
+        const QPoint start = popup->position();
+        QTest::mousePress(popup, Qt::LeftButton, {}, {90, 22});
+        QTest::mouseMove(popup, {150, 52});
+        QTest::mouseRelease(popup, Qt::LeftButton, {}, {90, 22});
+        const QPoint dragged = start + QPoint(60, 30);
+        QTRY_COMPARE(popup->position(), dragged);
+        QVERIFY(!retry->isVisible());
+        network.reply->fail(QNetworkReply::HostNotFoundError);
+        QTRY_VERIFY(retry->isVisible() && retry->width() > 0);
+        if (qEnvironmentVariableIsSet("UNDERLINED_PREVIEW"))
+            popup->grabWindow().save("popup-retry.png");
+        QTest::mouseClick(popup, Qt::LeftButton, {}, retry->mapToScene({14, 14}).toPoint());
+        QVERIFY(!retry->isVisible() && !network.reply->isFinished());
+        network.reply->respond({}, 503);
+        QTRY_VERIFY(retry->isVisible());
+        QTest::mouseClick(popup, Qt::LeftButton, {}, retry->mapToScene({14, 14}).toPoint());
+        QVERIFY(!retry->isVisible() && !network.reply->isFinished());
+        network.reply->respond(R"({"translations":[{"text":"石头\n石块\n岩石"}]})");
+        QTRY_VERIFY(popup->height() > 140);
+        QCOMPARE(popup->position(), dragged);
+        root->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(root));
+        QVERIFY(popup->isVisible());
+
+        controller.apply({{"closeOnClickOutside", true}});
+        controller.begin(false);
+        capture.select("another");
+        QVERIFY(QTest::qWaitForWindowActive(popup));
+        QCOMPARE(popup->position(), start);
+        QPointer<FakeReply> pending = network.reply;
+        root->requestActivate();
+        QTRY_VERIFY(!popup->isVisible());
+        QVERIFY(!pending || pending->aborted);
+    }
+
+    void glossaries()
+    {
+        ScreenCapture screen;
+        FakeCapture capture;
+        TestShortcuts keys;
+        FakeNetwork network;
+        auto factory = makeApiFactory(network);
+        Session session(capture, factory);
+        Controller controller(session, screen, keys, factory.catalog());
+        QQmlApplicationEngine engine;
+        engine.setInitialProperties({{"controller", QVariant::fromValue(&controller)}});
+        engine.loadFromModule("Underlined", "Main");
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *root = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(root && QTest::qWaitForWindowExposed(root));
+        auto item = [root](const QString &name) { return findItem(root->contentItem(), name); };
+        auto click = [&](const QString &name) {
+            auto *button = item(name);
+            QVERIFY2(button && button->isVisible() && button->isEnabled(), qPrintable(name));
+            QTest::mouseClick(root, Qt::LeftButton, {}, button->mapToScene(button->boundingRect().center()).toPoint());
+        };
+        auto preview = [root](const QString &path) {
+            if (qEnvironmentVariableIsSet("UNDERLINED_PREVIEW")) {
+                QTest::qWait(120);
+                root->grabWindow().save(path);
+            }
+        };
+        click("tab-2");
+        QTRY_COMPARE(root->property("slide").toDouble(), 2.0);
+        QVERIFY(item("glossaryPanel")->isVisible());
+        preview("glossary-empty.png");
+        click("newGlossary");
+        QTRY_VERIFY(item("glossaryName"));
+        item("glossaryName")->setProperty("text", "星海航行");
+        item("glossaryDescription")->setProperty("text", "科幻小说。船名意译，人物名用音译。");
+        preview("glossary-create.png");
+        click("saveGlossary");
+        QTRY_VERIFY(controller.glossary()["active"].toInt());
+        QCOMPARE(controller.glossary()["book"].toMap()["threshold"].toInt(), 3);
+        QCOMPARE(controller.glossary()["book"].toMap()["description"].toString(), "科幻小说。船名意译，人物名用音译。");
+        QTRY_VERIFY(item("newTerm")->isVisible());
+        click("newTerm");
+        QTRY_VERIFY(item("termSource"));
+        item("termSource")->setProperty("text", "Nova");
+        item("termTranslation")->setProperty("text", "新星号");
+        click("saveTerm");
+        QTRY_COMPARE(item("termList")->property("count").toInt(), 1);
+        QVERIFY(controller.saveTerm(0, "Helios", "赫利俄斯"));
+        session.glossary.record("Eos sails", {{"Eos", "领航员，与赫利俄斯同船。"}});
+        QTRY_COMPARE(item("termList")->property("count").toInt(), 3);
+        preview("glossary.png");
+        QTRY_VERIFY(item("term-3"));
+        click("term-3");
+        QTRY_VERIFY(item("termContexts"));
+        QCOMPARE(item("termContexts")->property("count").toInt(), 1);
+        preview("glossary-term.png");
+        item("termTranslation")->setProperty("text", "厄俄斯");
+        click("saveTerm");
+        QTRY_COMPARE(session.glossary.lookup("Eos").matches.first().translation, "厄俄斯");
+        item("termSearch")->setProperty("text", "新星");
+        QTRY_COMPARE(item("termList")->property("count").toInt(), 1);
+        item("termSearch")->setProperty("text", "");
+        QVERIFY(controller.saveGlossary(0, "New project", {}, 5, "editor"));
+        QCOMPARE(item("termList")->property("count").toInt(), 0);
+        QVERIFY(controller.activateGlossary(1));
+        QTRY_COMPARE(item("termList")->property("count").toInt(), 3);
+        controller.apply({{"uiLanguage", "en"}});
+        root->resize(730, 580);
+        preview("glossary-small-en.png");
+        click("editGlossary");
+        QTRY_VERIFY(item("glossaryName"));
+        preview("glossary-edit-en.png");
+        QTest::keyClick(root, Qt::Key_Escape);
+        click("tab-1");
+        QTRY_COMPARE(root->property("slide").toDouble(), 1.0);
+        QVERIFY(!item("glossaryPanel")->isVisible());
+    }
+
+    void gui()
+    {
+        ScreenCapture capture;
+        FakeFactory factory;
+        Session session(capture, factory);
+        auto keys = std::make_unique<TestShortcuts>();
+        FakeNetwork network;
+        auto vault = std::make_shared<TestVault>();
+        Controller controller(session, capture, *keys, makeApiFactory(network).catalog(), vault);
+        QTRY_VERIFY(!controller.keyringBusy());
+        keys->bind();
+        QQmlApplicationEngine engine;
+        engine.setInitialProperties({{"controller", QVariant::fromValue(&controller)}});
+        engine.loadFromModule("Underlined", "Main");
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *root = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(root);
+        auto *overlay = root->findChild<QQuickWindow *>("overlay");
+        auto *popup = root->findChild<QQuickWindow *>("popup");
+        QVERIFY(overlay && popup);
+        QVERIFY(QTest::qWaitForWindowExposed(root));
+        const bool preview = qEnvironmentVariableIsSet("UNDERLINED_PREVIEW");
+        auto *panel = findItem(root->contentItem(), "usagePanel");
+        auto *dashboard = findItem(root->contentItem(), "dashboard");
+        auto *preferences = findItem(root->contentItem(), "preferences");
+        auto *indicator = findItem(root->contentItem(), "navIndicator");
+        QVERIFY(panel && dashboard && preferences && indicator);
+        auto *chart = findItem(root->contentItem(), "usageChart");
+        auto *month = findItem(root->contentItem(), "days-30");
+        auto *week = findItem(root->contentItem(), "days-7");
+        auto *traffic = findItem(root->contentItem(), "metric-traffic");
+        auto *requests = findItem(root->contentItem(), "metric-requests");
+        QVERIFY(chart && month && week && traffic && requests);
+        if (preview) {
+            QTest::qWait(100);
+            root->grabWindow().save("dashboard-empty.png");
+            controller.apply({{"keys", QVariantMap{{"OPENAI_API_KEY", "test-key"}}}});
+            QTRY_VERIFY(!controller.keyringBusy());
+            int offset = -6;
+            for (const int count : {6, 13, 8, 16, 11, 18, 12}) {
+                RequestUsage sample;
+                sample.service = "openai-responses";
+                sample.sent = 2433;
+                sample.received = 1805;
+                sample.characters = 27;
+                sample.tokens = 620;
+                sample.quotas.requests = {24, 100};
+                sample.quotas.tokens = {7300, 12000};
+                for (int n = 0; n < count; ++n) {
+                    sample.dictionary = n % 2 == 0;
+                    if (offset == 0 && n == count - 1)
+                        emit session.measured(sample);
+                    else
+                        Usage::record(sample, QDate::currentDate().addDays(offset));
+                }
+                ++offset;
+            }
+            QTest::qWait(260);
+            root->grabWindow().save("dashboard.png");
+        }
+        QVERIFY(QMetaObject::invokeMethod(month, "clicked"));
+        QVERIFY(QMetaObject::invokeMethod(requests, "clicked"));
+        QCOMPARE(panel->property("period").toInt(), 30);
+        QCOMPARE(panel->property("field").toString(), "requests");
+        QTest::mouseMove(root, chart->mapToScene({5, 20}).toPoint());
+        QTRY_COMPARE(panel->property("cursor").toInt(), 0);
+        QTest::mouseMove(root, {5, 5});
+        QTRY_COMPARE(panel->property("cursor").toInt(), -1);
+        QVERIFY(QMetaObject::invokeMethod(week, "clicked"));
+        QVERIFY(QMetaObject::invokeMethod(traffic, "clicked"));
+        QCOMPARE(panel->property("period").toInt(), 7);
+        QCOMPARE(panel->property("field").toString(), "traffic");
+        root->setProperty("editing", true);
+        QTRY_VERIFY_WITH_TIMEOUT(root->property("slide").toDouble() > 0, 500);
+        const double progress = root->property("slide").toDouble();
+        QCOMPARE(indicator->x(), 4 + 87 * progress);
+        QCOMPARE(dashboard->x(), 36 - root->width() * progress);
+        QCOMPARE(preferences->x(), 36 + root->width() * (1 - progress));
+        QTRY_COMPARE(root->property("slide").toDouble(), 1.0);
+        QVERIFY(!dashboard->isVisible() && preferences->isVisible());
+        if (preview)
+            root->grabWindow().save("settings.png");
+        auto *shortcuts = findItem(root->contentItem(), "toggleShortcuts");
+        auto *open = findItem(root->contentItem(), "configureShortcuts");
+        auto *textKey = findItem(root->contentItem(), "binding-0");
+        auto *ocrKey = findItem(root->contentItem(), "binding-1");
+        QVERIFY(shortcuts && open && textKey && ocrKey);
+        QVERIFY(QMetaObject::invokeMethod(shortcuts, "clicked"));
+        QTRY_VERIFY(open->isVisible());
+        QCOMPARE(textKey->property("text").toString(), "Ctrl+Alt+Z");
+        QCOMPARE(ocrKey->property("text").toString(), "Ctrl+Alt+X");
+        if (preview) {
+            QTest::qWait(140);
+            root->grabWindow().save("shortcuts.png");
+        }
+        QVERIFY(QMetaObject::invokeMethod(open, "clicked"));
+        QVERIFY(keys->opened);
+        emit keys->bindings("Meta+Z", "", "shortcuts.check");
+        QCOMPARE(textKey->property("text").toString(), "Meta+Z");
+        QCOMPARE(ocrKey->property("text").toString(), "未绑定");
+        keys->bind();
+        QVERIFY(QMetaObject::invokeMethod(shortcuts, "clicked"));
+        auto *provider = findItem(root->contentItem(), "provider");
+        auto *dictionary = findItem(root->contentItem(), "dictionary");
+        auto *save = findItem(root->contentItem(), "save");
+        auto *secret = findItem(root->contentItem(), "DEEPL_AUTH_KEY");
+        QVERIFY(provider);
+        QVERIFY(dictionary);
+        QVERIFY(save);
+        QVERIFY(secret);
+        QCOMPARE(provider->property("count").toInt(), 5);
+        QCOMPARE(dictionary->property("count").toInt(), 3);
+        auto *openAI = findItem(root->contentItem(), "OPENAI_API_KEY");
+        auto *url = findItem(root->contentItem(), "baseUrl-openai-responses");
+        auto *model = findItem(root->contentItem(), "modelName-OPENAI_API_KEY");
+        QVERIFY(openAI && model && url);
+        QVERIFY(!secret->isVisible() && openAI->isVisible() && model->isVisible());
+        model->setProperty("text", "");
+        QVERIFY(!save->isEnabled());
+        model->setProperty("text", "gpt-4.1-mini");
+        QVERIFY(save->isEnabled());
+        url->setProperty("text", "invalid-hidden-draft");
+        provider->setProperty("currentIndex", 1);
+        QVERIFY(secret->isVisible() && openAI->isVisible() && model->isVisible());
+        QVERIFY(!findItem(root->contentItem(), "reasoningEffort"));
+        QCOMPARE(url->property("text").toString(), "invalid-hidden-draft");
+        url->setProperty("text", "");
+        if (preview) {
+            QTest::qWait(120);
+            root->grabWindow().save("settings-mixed.png");
+        }
+        url->setProperty("text", "invalid-hidden-draft");
+        dictionary->setProperty("currentIndex", 1);
+        provider->setProperty("currentIndex", 3);
+        QCOMPARE(provider->property("currentValue").toString(), "chatgpt");
+        QCOMPARE(dictionary->property("currentValue").toString(), "chatgpt");
+        auto *login = findItem(root->contentItem(), "chatGptSignIn");
+        QVERIFY(login && login->isVisible() && login->isEnabled());
+        QVERIFY(!findItem(root->contentItem(), "baseUrl-chatgpt"));
+        QVERIFY(!secret->isVisible() && !openAI->isVisible() && !model->isVisible() && !url->isVisible());
+        QVERIFY(!save->isEnabled());
+        QVERIFY(!controller.preferences()["baseUrls"].toMap().contains("chatgpt"));
+        if (preview) {
+            QTest::qWait(120);
+            root->grabWindow().save("settings-chatgpt.png");
+        }
+        provider->setProperty("currentIndex", 1);
+        QVERIFY(secret->isVisible() && login->isVisible() && !url->isVisible());
+        dictionary->setProperty("currentIndex", 2);
+        QVERIFY(!login->isVisible());
+        QVERIFY(secret->isVisible() && !openAI->isVisible() && !model->isVisible() && !url->isVisible());
+        auto *pro = findItem(root->contentItem(), "baseUrl-deepl-pro");
+        QVERIFY(pro && !pro->isVisible());
+        provider->setProperty("currentIndex", 2);
+        QVERIFY(pro->isVisible());
+        provider->setProperty("currentIndex", 1);
+        secret->setProperty("text", "temporary");
+        auto *uiLanguage = findItem(root->contentItem(), "uiLanguage");
+        auto *address = findItem(root->contentItem(), "baseUrl-deepl-free");
+        QVERIFY(uiLanguage && address);
+        QCOMPARE(save->property("text").toString(), "保存设置");
+        uiLanguage->setProperty("currentIndex", 1);
+        QCOMPARE(address->property("placeholderText").toString(), "https://api-free.deepl.com/v2");
+        address->setProperty("text", "https://user:pass@example.com/v2");
+        QVERIFY(QMetaObject::invokeMethod(save, "clicked"));
+        QVERIFY(root->property("editing").toBool());
+        QCOMPARE(controller.preferences()["uiLanguage"].toString(), "zh-CN");
+        QCOMPARE(secret->property("text").toString(), "temporary");
+        QVERIFY(!AppSettings().contains("baseUrls/deepl-free"));
+        address->setProperty("text", "https://proxy.example/v2");
+        QVERIFY(QMetaObject::invokeMethod(save, "clicked"));
+        QTRY_VERIFY(!root->property("editing").toBool());
+        QVERIFY(vault->data->contains("temporary"));
+        QVERIFY(!AppSettings().contains("baseUrls/openai-responses"));
+        QTRY_COMPARE_WITH_TIMEOUT(save->property("text").toString(), "Save settings", 1000);
+        QVERIFY(findItem(root->contentItem(), "DEEPL_AUTH_KEY")->property("text").toString().isEmpty());
+        QCOMPARE(provider->property("currentValue").toString(), "deepl-free");
+        QCOMPARE(dictionary->property("currentValue").toString(), "free-dictionary");
+        QCOMPARE(uiLanguage->property("currentValue").toString(), "en");
+        QCOMPARE(findItem(root->contentItem(), "language")->property("currentText").toString(), "Simplified Chinese");
+        QCOMPARE(findItem(root->contentItem(), "ocr")->property("currentText").toString(), "English + Simplified Chinese");
+        if (preview) {
+            QTest::qWait(320);
+            controller.refreshQuota();
+            network.reply->respond(R"({"character_count":218532,"character_limit":500000})");
+            QTest::qWait(250);
+            root->grabWindow().save("dashboard-en.png");
+            const auto full = root->size();
+            root->resize(root->minimumSize());
+            QTest::qWait(120);
+            root->grabWindow().save("dashboard-small.png");
+            root->resize(full);
+            root->setProperty("editing", true);
+            QTest::qWait(320);
+            root->grabWindow().save("settings-en.png");
+            root->resize(root->minimumSize());
+            QTest::qWait(120);
+            root->grabWindow().save("settings-en-small.png");
+            root->resize(full);
+            root->setProperty("editing", false);
+        }
+        root->setProperty("editing", true);
+        QVERIFY(QMetaObject::invokeMethod(save, "clicked"));
+        QCOMPARE(controller.preferences().value("uiLanguage").toString(), "en");
+        QCOMPARE(controller.preferences().value("translationId").toString(), "deepl-free");
+        QCOMPARE(controller.preferences().value("dictionaryId").toString(), "free-dictionary");
+        QSignalSpy reading(&capture, &Capture::reading);
+        controller.begin(false);
+        QVERIFY(QTest::qWaitForWindowExposed(overlay));
+        QTest::keyClick(overlay, Qt::Key_Escape);
+        QTRY_VERIFY(!overlay->isVisible());
+        emit keys->activated(CaptureMode::Text);
+        QVERIFY(QTest::qWaitForWindowExposed(overlay));
+        QTest::mousePress(overlay, Qt::LeftButton, {}, {50, 80});
+        QTest::mouseMove(overlay, {155, 80});
+        QTest::mouseRelease(overlay, Qt::LeftButton, {}, {155, 80});
+        QCOMPARE(reading.count(), 1);
+        QVERIFY(!overlay->isVisible());
+        capture.cancel(); // Supply a synthetic selection instead of reading the desktop.
+        emit capture.finished(reading.first().first().toULongLong(), QString("underlined"));
+        QCOMPARE(factory.calls.size(), 1);
+        QCOMPARE(factory.calls.first().settings.apiKeys.value("DEEPL_AUTH_KEY"), "temporary");
+        QCOMPARE(factory.calls.first().settings.baseUrls.value("deepl-free"), "https://proxy.example/v2");
+        QCOMPARE(controller.status(), "Translating…");
+        QVERIFY(factory.current->started);
+        emit factory.current->finished(LookupOutput{"加下划线的", {}});
+        QVERIFY(QTest::qWaitForWindowExposed(popup));
+        QVERIFY(popup->x() > 155 && popup->y() > 80);
+        if (preview)
+            popup->grabWindow().save("popup.png");
+        QTest::mouseClick(popup, Qt::RightButton, {}, {100, 65});
+        QCOMPARE(factory.calls.size(), 2);
+        QCOMPARE(factory.calls.last().view, View::Dictionary);
+        emit factory.current->finished(LookupOutput{{}, {sampleEntry()}});
+        auto *view = findItem(popup->contentItem(), "dictionaryView");
+        QVERIFY(view && view->isVisible());
+        QTRY_VERIFY(popup->height() > 220);
+        QVariant copied;
+        QVERIFY(QMetaObject::invokeMethod(view, "plainText", Q_RETURN_ARG(QVariant, copied)));
+        QVERIFY(copied.toString().contains("阅读带下划线的文字。"));
+        QVERIFY(copied.toString().contains("underlined words"));
+        if (preview)
+            popup->grabWindow().save("dictionary.png");
+        QTest::mouseClick(popup, Qt::RightButton, {}, {100, 65});
+        QCOMPARE(popup->property("dictionary").toBool(), false);
+        QCOMPARE(factory.calls.size(), 2);
+        QTest::keyClick(popup, Qt::Key_Escape);
+        QTRY_VERIFY(!popup->isVisible());
+        controller.begin(true);
+        QVERIFY(QTest::qWaitForWindowExposed(overlay));
+        QTest::mouseClick(overlay, Qt::RightButton, {}, {42, 20});
+        QVERIFY(!overlay->isVisible());
+        auto *remove = findItem(root->contentItem(), "remove-DEEPL_AUTH_KEY");
+        root->setProperty("editing", true);
+        QVERIFY(remove && remove->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(remove, "clicked"));
+        QVERIFY(QMetaObject::invokeMethod(save, "clicked"));
+        QTRY_VERIFY(!controller.keyringBusy());
+        QVERIFY(!vault->data->contains("temporary"));
+    }
+};
+
+QTEST_MAIN(Tests)
+#include "test_ui.moc"

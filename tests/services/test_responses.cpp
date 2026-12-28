@@ -1,0 +1,434 @@
+#include "services/providers.h"
+#include "services/inference/openai/tools.h"
+#include "support/fakes.h"
+#include "support/fakenetwork.h"
+#include <QJsonArray>
+#include <QtTest>
+
+namespace {
+Settings settings()
+{
+    Settings config;
+    config.translator = config.dictionary = "openai-responses";
+    config.apiKeys["OPENAI_API_KEY"] = "test";
+    return config;
+}
+
+QJsonObject call(const QString &name, const QJsonObject &arguments)
+{
+    return {{"type", "function_call"}, {"name", name}, {"status", "completed"},
+            {"arguments", QString::fromUtf8(QJsonDocument(arguments).toJson(QJsonDocument::Compact))}};
+}
+
+QJsonObject translation()
+{
+    return call("write_translation", {{"translation", "石头"}});
+}
+
+QJsonObject dictionary()
+{
+    const QJsonObject sense{{"part_of_speech", "名词"}, {"definition", "石块"},
+                            {"example", "a smooth stone"}, {"example_translation", "一块光滑的石头"}};
+    return call("write_dictionary", {{"term", "stone"}, {"pronunciation", "/stəʊn/"},
+                                     {"senses", QJsonArray{sense}},
+                                     {"collocations", QJsonArray{"precious stone"}}});
+}
+
+QJsonDocument response(const QJsonArray &output)
+{
+    return QJsonDocument(QJsonObject{{"status", "completed"}, {"output", output}});
+}
+
+QByteArray frame(const QJsonObject &event)
+{
+    return "data: " + QJsonDocument(event).toJson(QJsonDocument::Compact) + "\r\n\r\n";
+}
+
+QJsonObject message()
+{
+    const QJsonObject part{{"type", "output_text"}, {"text", "ignore this"}};
+    return {{"type", "message"}, {"content", QJsonArray{part}}};
+}
+}
+
+class ResponsesTests : public QObject
+{
+    Q_OBJECT
+private slots:
+    void requestUsage()
+    {
+        FakeNetwork network;
+        auto factory = makeApiFactory(network);
+        FakeCapture capture;
+        Session session(capture, factory);
+        QList<RequestUsage> records;
+        connect(&session, &Session::measured, this, [&](RequestUsage usage) { records << usage; });
+        session.begin(CaptureMode::Text, settings());
+        capture.select("stone🌱");
+        const auto sent = network.body.size();
+        auto data = response({translation(), dictionary()}).object();
+        data.insert("usage", QJsonObject{{"input_tokens", 21}, {"output_tokens", 19}, {"total_tokens", 40}});
+        const auto bytes = QJsonDocument(data).toJson();
+        network.reply->header("x-ratelimit-limit-requests", "100");
+        network.reply->header("x-ratelimit-remaining-requests", "75");
+        network.reply->header("x-ratelimit-limit-tokens", "12000");
+        network.reply->header("x-ratelimit-remaining-tokens", "9500");
+        network.reply->respond(bytes);
+        session.toggle();
+        session.toggle();
+        QCOMPARE(records.size(), 1);
+        const auto entry = records.first();
+        QCOMPARE(entry.service, "openai-responses");
+        QCOMPARE(entry.characters, 6);
+        QVERIFY(entry.dictionary && !entry.failed);
+        QCOMPARE(entry.sent, sent);
+        QCOMPARE(entry.received, bytes.size());
+        QCOMPARE(entry.tokens, 40);
+        QCOMPARE(entry.quotas.requests.used, 25);
+        QCOMPARE(entry.quotas.tokens.limit, 12000);
+        QCOMPARE(entry.quotas.tokens.used, 2500);
+
+        session.begin(CaptureMode::Text, settings());
+        capture.select("cancelled");
+        session.dismiss();
+        QCOMPARE(records.size(), 1);
+        session.begin(CaptureMode::Ocr, settings());
+        capture.select("another");
+        network.reply->header("x-ratelimit-limit-requests", "10");
+        network.reply->header("x-ratelimit-remaining-requests", "0");
+        network.reply->header("x-ratelimit-limit-tokens", "invalid");
+        network.reply->respond("{}", 429);
+        QCOMPARE(records.size(), 2);
+        const auto failure = records.last();
+        QVERIFY(failure.failed && !failure.dictionary);
+        QCOMPARE(failure.characters, 0);
+        QCOMPARE(failure.received, 2);
+        QCOMPARE(failure.tokens, -1);
+        QCOMPARE(failure.quotas.requests.used, 10);
+        QCOMPARE(failure.quotas.tokens.used, -1);
+    }
+
+    void twoToolsOneRequest()
+    {
+        FakeNetwork network;
+        auto factory = makeApiFactory(network);
+        FakeCapture capture;
+        Session session(capture, factory);
+        QSignalSpy count(&session, &Session::translated);
+        Presentation latest{};
+        connect(&session, &Session::present, this, [&](Presentation value) { latest = value; });
+        session.begin(CaptureMode::Text, settings());
+        capture.select("stone");
+        QVERIFY(network.reply);
+        QCOMPARE(network.operation, QNetworkAccessManager::PostOperation);
+        QCOMPARE(network.request.url().path(), "/v1/responses");
+        QCOMPARE(network.request.rawHeader("Authorization"), "Bearer test");
+        const auto body = QJsonDocument::fromJson(network.body).object();
+        QCOMPARE(body["input"].toString(), "stone");
+        QCOMPARE(body["store"], QJsonValue(false));
+        QVERIFY(body["stream"].toBool());
+        QVERIFY(!body.contains("reasoning"));
+        QCOMPARE(body["tool_choice"].toString(), "required");
+        QVERIFY(body["parallel_tool_calls"].toBool());
+        const auto tools = body["tools"].toArray();
+        QCOMPARE(tools.size(), 2);
+        QCOMPARE(tools.at(0)["name"].toString(), "write_translation");
+        QCOMPARE(tools.at(1)["name"].toString(), "write_dictionary");
+        for (const QJsonValue tool : tools) {
+            QCOMPARE(tool["type"].toString(), "function");
+            QVERIFY(tool["strict"].toBool());
+            const auto schema = tool["parameters"].toObject();
+            QCOMPARE(schema["additionalProperties"], QJsonValue(false));
+            QCOMPARE(schema["required"].toArray().size(), schema["properties"].toObject().size());
+        }
+        const auto sense = tools.at(1)["parameters"]["properties"]["senses"]["items"];
+        QCOMPARE(sense["additionalProperties"], QJsonValue(false));
+        QCOMPARE(sense["required"].toArray().size(), 4);
+
+        auto *first = network.reply;
+        first->respond(response({QJsonObject{{"type", "reasoning"}}, dictionary(), message(), translation()}).toJson());
+        QCOMPARE(latest.content, "石头");
+        QVERIFY(latest.entries.isEmpty());
+        session.toggle();
+        QCOMPARE(latest.view, View::Dictionary);
+        QCOMPARE(latest.entries.size(), 1);
+        const auto entry = latest.entries.first();
+        QCOMPARE(entry.term, "stone");
+        QCOMPARE(entry.pronunciation, "/stəʊn/");
+        QCOMPARE(entry.collocations, QStringList{"precious stone"});
+        QCOMPARE(entry.senses.first().partOfSpeech, "名词");
+        QCOMPARE(entry.senses.first().definition, "石块");
+        QCOMPARE(entry.senses.first().exampleTranslation, "一块光滑的石头");
+        session.toggle();
+        QCOMPARE(latest.content, "石头");
+        QCOMPARE(count.count(), 1);
+        QCOMPARE(network.reply, first);
+    }
+
+    void retryCombinedRequest()
+    {
+        FakeNetwork network;
+        auto factory = makeApiFactory(network);
+        FakeCapture capture;
+        Session session(capture, factory);
+        session.begin(CaptureMode::Text, settings());
+        capture.select("stone");
+        const auto body = network.body;
+        auto *first = network.reply;
+        first->fail(QNetworkReply::RemoteHostClosedError);
+        session.retry();
+        QVERIFY(network.reply != first);
+        QCOMPARE(network.body, body);
+        auto *retry = network.reply;
+        retry->respond({}, 401);
+        session.retry();
+        QCOMPARE(network.reply, retry);
+    }
+
+    void missingToolIsRequestedOnDemand()
+    {
+        FakeNetwork network;
+        auto factory = makeApiFactory(network);
+        FakeCapture capture;
+        Session session(capture, factory);
+        Presentation latest{};
+        connect(&session, &Session::present, this, [&](Presentation value) { latest = value; });
+        session.begin(CaptureMode::Text, settings());
+        capture.select("stone");
+        network.reply->respond(response({translation()}).toJson());
+        QCOMPARE(latest.content, "石头");
+        session.toggle();
+        const auto body = QJsonDocument::fromJson(network.body).object();
+        QCOMPARE(body["tools"].toArray().size(), 1);
+        QCOMPARE(body["tool_choice"]["name"].toString(), "write_dictionary");
+        QCOMPARE(body["parallel_tool_calls"], QJsonValue(false));
+        network.reply->respond(response({dictionary()}).toJson());
+        QCOMPARE(latest.entries.first().term, "stone");
+        session.toggle();
+        QCOMPARE(latest.content, "石头");
+    }
+
+    void switchWhileWaiting()
+    {
+        FakeNetwork network;
+        auto factory = makeApiFactory(network);
+        FakeCapture capture;
+        Session session(capture, factory);
+        Presentation latest{};
+        connect(&session, &Session::present, this, [&](Presentation value) { latest = value; });
+        session.begin(CaptureMode::Text, settings());
+        capture.select("stone");
+        auto *combined = network.reply;
+        session.toggle();
+        QCOMPARE(network.reply, combined);
+        QVERIFY(!combined->aborted);
+        combined->respond(response({translation(), dictionary()}).toJson());
+        QCOMPARE(latest.view, View::Dictionary);
+        QCOMPARE(latest.entries.first().term, "stone");
+        session.toggle();
+        QCOMPARE(latest.content, "石头");
+        QCOMPARE(network.reply, combined);
+    }
+
+    void missingTranslationRetriedOnce()
+    {
+        FakeNetwork network;
+        auto factory = makeApiFactory(network);
+        FakeCapture capture;
+        Session session(capture, factory);
+        Presentation latest{};
+        connect(&session, &Session::present, this, [&](Presentation value) { latest = value; });
+        session.begin(CaptureMode::Text, settings());
+        capture.select("stone");
+        auto *combined = network.reply;
+        combined->respond(response({dictionary()}).toJson());
+        auto *retry = network.reply;
+        QVERIFY(retry != combined);
+        const auto body = QJsonDocument::fromJson(network.body).object();
+        QCOMPARE(body["tool_choice"]["name"].toString(), "write_translation");
+        retry->respond(response({message()}).toJson());
+        QVERIFY(latest.error);
+        session.toggle();
+        QCOMPARE(latest.entries.first().term, "stone");
+        QCOMPARE(network.reply, retry);
+    }
+
+    void mixedProviders()
+    {
+        FakeNetwork network;
+        auto factory = makeApiFactory(network);
+        Lookup lookup{View::Translation, "stone", settings()};
+        lookup.settings.dictionary = "free-dictionary";
+        auto request = factory.create(lookup);
+        QVERIFY(request);
+        (*request)->start();
+        const auto body = QJsonDocument::fromJson(network.body).object();
+        QCOMPARE(body["tools"].toArray().size(), 1);
+        QCOMPARE(body["tool_choice"]["name"].toString(), "write_translation");
+        QSignalSpy finished(request->get(), &Requester::finished);
+        network.reply->respond(response({dictionary()}).toJson());
+        QCOMPARE(finished.count(), 1);
+        QVERIFY(!finished.first().first().value<LookupResult>());
+        lookup.settings.apiKeys.clear();
+        QVERIFY(!factory.create(lookup));
+    }
+
+    void streamingTranslation()
+    {
+        FakeNetwork network;
+        auto factory = makeApiFactory(network);
+        FakeCapture capture;
+        Session session(capture, factory);
+        auto config = settings();
+        config.reasoningEfforts = {{"openai-responses", "high"}, {"chatgpt", "low"}};
+        config.baseUrls["openai-responses"] = "https://gateway.example/v1";
+        Presentation last{};
+        connect(&session, &Session::present, this, [&](Presentation data) { last = data; });
+        QSignalSpy measured(&session, &Session::measured);
+        QSignalSpy translated(&session, &Session::translated);
+        session.begin(CaptureMode::Text, config);
+        capture.select("stone");
+        QCOMPARE(network.request.url(), QUrl("https://gateway.example/v1/responses"));
+        QCOMPARE(network.request.rawHeader("Accept"), "text/event-stream");
+        const auto body = QJsonDocument::fromJson(network.body);
+        QCOMPARE(body["reasoning"]["effort"].toString(), "high");
+        QVERIFY(body["stream"].toBool() && !body["store"].toBool());
+        auto *reply = network.reply;
+        reply->header("x-ratelimit-limit-requests", "10");
+        reply->header("x-ratelimit-remaining-requests", "7");
+        const auto push = [reply](const QJsonObject &event) { reply->chunk(frame(event)); };
+        push({{"type", "response.reasoning_summary_text.delta"}, {"delta", "Context"}});
+        QVERIFY(last.preview);
+        QCOMPARE(last.content, "Context");
+        push({{"type", "response.output_text.delta"}, {"delta", "Draft"}});
+        QCOMPARE(last.content, "Draft");
+        const auto announce = [&](int index, const QString &name) {
+            push({{"type", "response.output_item.added"}, {"output_index", index},
+                  {"item", QJsonObject{{"type", "function_call"}, {"name", name},
+                                       {"id", QString::number(index)}, {"arguments", ""}}}});
+        };
+        announce(1, "write_dictionary");
+        announce(2, "write_translation");
+        const auto delta = [](int index, const QString &fragment) {
+            return QJsonObject{{"type", "response.function_call_arguments.delta"},
+                               {"output_index", index}, {"item_id", QString::number(index)}, {"delta", fragment}};
+        };
+        push(delta(1, "dictionary private arguments"));
+        QCOMPARE(last.content, "Draft");
+        const auto part = frame(delta(2, " { \"translation\" : \"初稿\\"));
+        const auto split = part.indexOf("稿") + 1;
+        reply->chunk(part.left(split));
+        QCOMPARE(last.content, "Draft");
+        reply->chunk(part.mid(split));
+        QCOMPARE(last.content, "初稿");
+        push(delta(2, "n\\\"A\\\"\\uD83D\\uD"));
+        QCOMPARE(last.content, "初稿\n\"A\"");
+        session.toggle();
+        QVERIFY(!last.preview && last.view == View::Dictionary);
+        push(delta(2, "E00"));
+        QVERIFY(!last.preview && last.view == View::Dictionary);
+        session.toggle();
+        QCOMPARE(last.content, "初稿\n\"A\"😀");
+        QVERIFY(last.preview);
+        push(delta(1, "\"}"));
+        QCOMPARE(last.content, "初稿\n\"A\"😀");
+        push({{"type", "response.function_call_arguments.done"}, {"output_index", 2},
+              {"arguments", R"({"translation":"临时译文"})"}});
+        QCOMPARE(last.content, "临时译文");
+        QVERIFY(last.preview && measured.isEmpty() && translated.isEmpty());
+
+        auto final = response({dictionary(), translation()}).object();
+        final["usage"] = QJsonObject{{"total_tokens", 150}};
+        reply->chunk(frame({{"type", "response.completed"}, {"response", final}}));
+        QVERIFY(!last.preview && !last.error);
+        QCOMPARE(last.content, "石头");
+        QCOMPARE(measured.size(), 1);
+        QCOMPARE(translated.size(), 1);
+        const auto usage = measured.first().first().value<RequestUsage>();
+        QCOMPARE(usage.tokens, 150);
+        QCOMPARE(usage.quotas.requests.used, 3);
+        session.toggle();
+        QCOMPARE(last.entries.first().term, "stone");
+        session.toggle();
+        QCOMPARE(last.content, "石头");
+        QCOMPARE(network.reply, reply);
+    }
+
+    void discardDrafts()
+    {
+        FakeNetwork network;
+        auto factory = makeApiFactory(network);
+        FakeCapture capture;
+        Session session(capture, factory);
+        Presentation last{};
+        connect(&session, &Session::present, this, [&](Presentation data) { last = data; });
+        QSignalSpy translated(&session, &Session::translated);
+        auto config = settings();
+        config.dictionary = "free-dictionary";
+        config.reasoningEfforts["openai-responses"] = "low";
+        session.begin(CaptureMode::Text, config);
+        capture.select("stone");
+        QCOMPARE(QJsonDocument::fromJson(network.body)["reasoning"]["effort"].toString(), "low");
+        const auto draft = frame({{"type", "response.output_text.delta"}, {"delta", "discard me"}});
+        network.reply->chunk(draft);
+        QVERIFY(last.preview);
+        network.reply->respond({});
+        QVERIFY(!last.preview && last.error && last.retryable);
+        session.retry();
+        QVERIFY(!last.preview && !last.error && last.content != "discard me");
+        network.reply->chunk(draft);
+        network.reply->respond(frame({{"type", "response.completed"}, {"response", response({message()}).object()}}));
+        QVERIFY(!last.preview && last.error && translated.isEmpty());
+        session.begin(CaptureMode::Text, config);
+        capture.select("another");
+        auto *cancelled = network.reply;
+        cancelled->chunk(draft);
+        session.dismiss();
+        QVERIFY(cancelled->aborted);
+        session.begin(CaptureMode::Text, config);
+        capture.select("new");
+        cancelled->chunk(draft);
+        QVERIFY(!last.preview && last.content != "discard me");
+        network.reply->chunk(draft);
+        network.reply->respond(frame({{"type", "response.failed"}, {"response", QJsonObject{
+                                 {"error", QJsonObject{{"code", "rate_limit_exceeded"}}}}}}));
+        QVERIFY(last.error && !last.preview && translated.isEmpty());
+        QCOMPARE(last.content, "error.quota");
+        session.begin(CaptureMode::Text, config);
+        capture.select("another");
+        network.reply->respond(R"({"error":{"code":"unsupported_value","param":"reasoning.effort"}})", 400);
+        QVERIFY(last.error && !last.retryable && !last.preview);
+        QCOMPARE(last.content, "error.reasoningEffort");
+    }
+
+    void invalidCalls()
+    {
+        const auto rejected = [](const QJsonArray &items) {
+            return !OpenAI::readToolCalls(response(items), InferenceTask::Both);
+        };
+        QVERIFY(rejected({}));
+        QVERIFY(rejected({message()}));
+        QVERIFY(rejected({translation(), translation()}));
+        QVERIFY(rejected({dictionary(), dictionary()}));
+        QVERIFY(rejected({call("other", {})}));
+        QVERIFY(rejected({call("write_translation", {{"translation", "  "}})}));
+        QVERIFY(rejected({call("write_translation", {{"translation", 42}})}));
+        QVERIFY(rejected({call("write_translation", {{"translation", "ok"}, {"extra", true}})}));
+        auto invalid = dictionary();
+        invalid["arguments"] = "{";
+        QVERIFY(rejected({invalid}));
+        invalid["arguments"] = R"({"term":"stone","pronunciation":"","senses":[],"collocations":[]})";
+        QVERIFY(rejected({invalid}));
+        invalid["arguments"] = R"({"term":"stone","pronunciation":"","senses":[{"definition":"石头"}],"collocations":[]})";
+        QVERIFY(rejected({invalid}));
+        invalid = translation();
+        invalid["status"] = "incomplete";
+        QVERIFY(rejected({invalid}));
+        auto partial = response({translation()}).object();
+        partial["status"] = "incomplete";
+        QVERIFY(!OpenAI::readToolCalls(QJsonDocument(partial), InferenceTask::Both));
+    }
+};
+
+QTEST_GUILESS_MAIN(ResponsesTests)
+#include "test_responses.moc"

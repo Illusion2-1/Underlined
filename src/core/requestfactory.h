@@ -1,0 +1,33 @@
+#pragma once
+
+#include "types.h"
+#include "usage.h"
+#include "lookupresult.h"
+#include <QObject>
+#include <memory>
+
+// One operation per lookup. Destroying an unfinished requester cancels it.
+class Requester : public QObject
+{
+    Q_OBJECT
+public:
+    virtual void start() = 0;
+    RequestUsage usage() const { return metrics; }
+
+protected:
+    RequestUsage metrics;
+
+signals:
+    // Complete replacement text for the current translation preview only.
+    void preview(QString text);
+    void finished(LookupResult result, bool retryable = false);
+};
+
+using CreatedRequest = tl::expected<std::unique_ptr<Requester>, QString>;
+
+class RequestFactory
+{
+public:
+    virtual ~RequestFactory() = default;
+    virtual CreatedRequest create(const Lookup &query) const = 0;
+};

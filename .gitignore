@@ -1,0 +1,8 @@
+/build/
+/cmake-build-*/
+/CMakeUserPresets.json
+/.qtcreator/
+*.user
+*.user.*
+.DS_Store
+*.autosave

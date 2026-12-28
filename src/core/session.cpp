@@ -1,0 +1,249 @@
+#include "session.h"
+#include "log.h"
+
+namespace {
+const char *viewName(View view)
+{
+    return view == View::Translation ? "translation" : "dictionary";
+}
+
+void logResult(QJsonObject fields, const RequestUsage &usage, qint64 elapsed, bool retryable)
+{
+    fields["elapsed_ms"] = elapsed;
+    fields["sent_bytes"] = usage.sent;
+    fields["received_bytes"] = usage.received;
+    if (usage.httpStatus >= 0) {
+        fields["http_status"] = usage.httpStatus;
+        fields["network_error"] = usage.networkError;
+    }
+    if (usage.tokens >= 0)
+        fields["tokens"] = usage.tokens;
+    if (usage.failed) {
+        fields["retryable"] = retryable;
+        if (usage.failureReason)
+            fields["reason"] = usage.failureReason;
+        Log::write(Log::Warning, "lookup.failed", fields);
+    } else {
+        fields["translation"] = usage.characters > 0;
+        fields["dictionary"] = usage.dictionary;
+        Log::write(Log::Info, "lookup.finished", fields);
+    }
+}
+}
+
+Session::Session(Capture &capture, const RequestFactory &factory)
+    : glossary(factory), capture(capture), factory(factory)
+{
+    connect(&glossary, &Glossary::edited, this, &Session::dismiss);
+    connect(&glossary, &Glossary::measured, this, &Session::measured);
+    connect(&capture, &Capture::cancelled, this, [this](quint64 id) {
+        if (id != generation)
+            return;
+        Log::write(Log::Debug, "capture.cancelled", {{"session", sessionId}});
+        dismiss();
+    });
+    connect(&capture, &Capture::reading, this, [this](quint64 id, QPoint position) {
+        if (id != generation || phase != Phase::Selecting)
+            return;
+        anchor = position;
+        phase = Phase::Reading;
+        const auto selectionMs = phaseTimer.restart();
+        Log::write(Log::Debug, "capture.reading", {{"session", sessionId}, {"selection_ms", selectionMs}});
+        emit status(qtTrId("status.reading"));
+    });
+    connect(&capture, &Capture::finished, this, [this](quint64 id, TextResult result) {
+        if (id != generation || phase != Phase::Reading) {
+            Log::write(Log::Debug, "capture.result_ignored", {{"session", qint64(id)},
+                       {"reason", id != generation ? "stale" : "unexpected_phase"}});
+            return;
+        }
+        if (!result) {
+            Log::write(Log::Warning, "capture.failed", {{"session", sessionId}, {"elapsed_ms", phaseTimer.elapsed()}});
+            return show(result.error(), true);
+        }
+        const QString text = result->trimmed();
+        if (text.isEmpty() || text.size() > 8000) {
+            Log::write(Log::Warning, "capture.rejected", {{"session", sessionId},
+                       {"reason", text.isEmpty() ? "empty" : "too_long"}});
+            return show(text.isEmpty() ? qtTrId("error.empty") : qtTrId("error.length"), true);
+        }
+        Log::write(Log::Debug, "capture.finished", {{"session", sessionId}, {"utf16_units", text.size()},
+                   {"elapsed_ms", phaseTimer.elapsed()}});
+        query.text = text;
+        lookup();
+    });
+}
+
+void Session::begin(CaptureMode mode, const Settings &settings)
+{
+    dismiss();
+    sessionId = generation;
+    phaseTimer.start();
+    Log::write(Log::Info, "session.started", {{"session", sessionId},
+               {"mode", mode == CaptureMode::Text ? "text" : "ocr"}});
+    phase = Phase::Selecting;
+    query = {View::Translation, {}, settings};
+    emit status(mode == CaptureMode::Text ? qtTrId("status.text") : qtTrId("status.ocr"));
+    capture.start(generation, mode, settings.ocrLanguages);
+}
+
+void Session::invalidate(const char *reason)
+{
+    draft.clear();
+    const auto id = generation++;
+    if (active) {
+        Log::write(Log::Info, "lookup.cancelled", {{"session", sessionId}, {"request", qint64(id)},
+                   {"reason", reason}, {"elapsed_ms", phaseTimer.elapsed()}});
+        active.reset();
+    }
+}
+
+void Session::dismiss()
+{
+    invalidate("dismissed");
+    if (phase != Phase::Idle)
+        Log::write(Log::Info, "session.dismissed", {{"session", sessionId}});
+    phase = Phase::Idle;
+    pendingBoth = false;
+    capture.cancel();
+    query = {};
+    cache = {};
+    emit hidden();
+    emit status({});
+}
+
+void Session::toggle()
+{
+    if (query.text.isEmpty() || query.settings.offline())
+        return;
+    query.view = query.view == View::Translation ? View::Dictionary : View::Translation;
+    Log::write(Log::Debug, "session.view_changed", {{"session", sessionId}, {"view", viewName(query.view)}});
+    if (phase == Phase::Waiting && pendingBoth) {
+        Log::write(Log::Debug, "lookup.reused", {{"session", sessionId}, {"request", qint64(generation)}});
+        return waiting();
+    }
+    invalidate("view_changed");
+    lookup();
+}
+
+void Session::retry()
+{
+    if (phase != Phase::Retryable)
+        return;
+    Log::write(Log::Info, "lookup.retry", {{"session", sessionId}, {"view", viewName(query.view)}});
+    ++generation;
+    lookup();
+}
+
+void Session::lookup()
+{
+    const bool translating = query.view == View::Translation;
+    if (translating ? !cache.translation.isEmpty() : !cache.entries.isEmpty()) {
+        Log::write(Log::Debug, "lookup.cache_hit", {{"session", sessionId}, {"view", viewName(query.view)}});
+        return show(translating ? cache.translation : QString{});
+    }
+    pendingBoth = query.wantsBoth();
+    QJsonObject context{{"session", sessionId}, {"request", qint64(generation)},
+                        {"task", pendingBoth ? "both" : viewName(query.view)}};
+    Log::write(Log::Debug, "lookup.preparing", context);
+    phaseTimer.start();
+    query.glossary = translating ? glossary.lookup(query.text) : Terminology{};
+    auto request = factory.create(query);
+    query.initial = false;
+    if (!request || !*request) {
+        context["view"] = viewName(query.view);
+        context["elapsed_ms"] = phaseTimer.elapsed();
+        Log::write(request ? Log::Error : Log::Warning, "lookup.create_failed", context);
+        return show(request ? qtTrId("error.create") : request.error(), true);
+    }
+    const auto id = generation;
+    phase = Phase::Waiting;
+    active = std::move(*request);
+    const auto service = translating ? query.settings.translator : query.settings.dictionary;
+    context["service"] = service;
+    Log::write(Log::Info, "lookup.started", context);
+    phaseTimer.start();
+    if (translating) {
+        connect(active.get(), &Requester::preview, this, [this, id](const QString &text) {
+            if (id != generation || phase != Phase::Waiting || !active || text.isEmpty() || text == draft)
+                return;
+            draft = text;
+            if (query.view == View::Translation)
+                emit present({anchor, query.view, draft, false, true, {}, false, true});
+        });
+    }
+    connect(active.get(), &Requester::finished, this,
+            [this, id, service, context](LookupResult result, bool retryable) {
+        if (id != generation || phase != Phase::Waiting || !active)
+            return;
+        auto usage = active->usage();
+        usage.service = service;
+        usage.failed = !result;
+        if (result && !result->translation.isEmpty())
+            usage.characters = query.text.toUcs4().size();
+        usage.dictionary = result && !result->entries.isEmpty();
+        logResult(context, usage, phaseTimer.elapsed(), retryable);
+        draft.clear();
+        active.release()->deleteLater();
+        emit measured(usage);
+        if (id == generation)
+            accept(std::move(result), retryable);
+    });
+    waiting();
+    if (generation == id && active)
+        active->start();
+}
+
+void Session::waiting()
+{
+    const QString message = query.view == View::Translation ? qtTrId("status.translating") : qtTrId("status.dictionary");
+    emit status(message);
+    const bool preview = query.view == View::Translation && !draft.isEmpty();
+    emit present({anchor, query.view, preview ? draft : message, false, !query.settings.offline(), {}, false, preview});
+}
+
+void Session::accept(LookupResult result, bool retryable)
+{
+    const bool combined = pendingBoth;
+    pendingBoth = false;
+    if (!result) {
+        query.initial = retryable && combined && query.view == View::Translation;
+        return show(result.error(), true, retryable);
+    }
+
+    if (!result->translation.isEmpty() && cache.translation.isEmpty()) {
+        cache.translation = result->translation;
+        if (query.glossary.enabled)
+            glossary.record(query.text, result->observations);
+        emit translated();
+    }
+    if (!result->entries.isEmpty() && cache.entries.isEmpty())
+        cache.entries = result->entries;
+
+    const bool translating = query.view == View::Translation;
+    if (translating && !cache.translation.isEmpty())
+        return show(cache.translation);
+    if (!translating && !cache.entries.isEmpty())
+        return show({});
+
+    // A partial response can require one targeted call, never another combined call.
+    if (combined && (!cache.translation.isEmpty() || !cache.entries.isEmpty())) {
+        Log::write(Log::Debug, "lookup.partial", {{"session", sessionId}, {"missing", viewName(query.view)}});
+        ++generation;
+        return lookup();
+    }
+    Log::write(Log::Warning, "lookup.empty", {{"session", sessionId}, {"view", viewName(query.view)}});
+    show(translating ? qtTrId("error.translation") : qtTrId("error.dictionary"), true);
+}
+
+void Session::show(const QString &message, bool error, bool retryable)
+{
+    Log::write(Log::Debug, "session.presenting", {{"session", sessionId}, {"view", viewName(query.view)},
+               {"error", error}, {"retryable", retryable}});
+    phase = retryable ? Phase::Retryable : Phase::Showing;
+    emit status(error ? qtTrId("status.error") : qtTrId("status.done"));
+    Presentation data{anchor, query.view, message, error, !query.text.isEmpty() && !query.settings.offline(), {}, retryable};
+    if (!error && query.view == View::Dictionary)
+        data.entries = cache.entries;
+    emit present(data);
+}

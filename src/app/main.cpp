@@ -1,0 +1,90 @@
+#include "core/appsettings.h"
+#include "core/log.h"
+#include "ui/controller.h"
+#include "services/providers.h"
+#include <QElapsedTimer>
+#include <QNetworkAccessManager>
+#include <QFile>
+#include <QGuiApplication>
+#include <QQmlApplicationEngine>
+#include <QStandardPaths>
+#include <QTimer>
+
+namespace {
+int readRange(int &argc, char **argv)
+{
+    QCoreApplication helper(argc, argv);
+    const auto args = helper.arguments();
+    const auto text = Desktop::textBetween({args[2].toInt(), args[3].toInt()},
+                                           {args[4].toInt(), args[5].toInt()});
+    QFile output;
+    if (text.isEmpty() || !output.open(stdout, QIODevice::WriteOnly))
+        return 1;
+    return output.write(text.toUtf8()) < 0 ? 1 : 0;
+}
+}
+
+int main(int argc, char *argv[])
+{
+    if (argc == 6 && QByteArray(argv[1]) == "--read-range")
+        return readRange(argc, argv);
+
+    QElapsedTimer lifetime;
+    lifetime.start();
+    QCoreApplication::setOrganizationName("Underlined");
+    QCoreApplication::setApplicationName("Underlined");
+    QGuiApplication::setDesktopFileName("io.underlined.Underlined");
+    QGuiApplication app(argc, argv);
+    const bool smokeTest = app.arguments().contains("--smoke-test");
+    if (smokeTest)
+        QStandardPaths::setTestModeEnabled(true);
+    {
+        AppSettings store;
+        const auto level = store.logLevel();
+        Log::initialize(level);
+        const auto overrideLevel = Log::levelOverride();
+        Log::write(Log::Info, "app.started", {{"version", UNDERLINED_VERSION}, {"platform", app.platformName()},
+                   {"qt", qVersion()}, {"smoke_test", smokeTest},
+                   {"log_level", overrideLevel.isEmpty() ? level : overrideLevel}});
+        if (store.status() != QSettings::NoError)
+            Log::write(Log::Error, "settings.open_failed", {{"status", int(store.status())}});
+        else if (store.contains("logLevel") && store.value("logLevel").toString() != level)
+            Log::write(Log::Warning, "settings.invalid_log_level", {{"fallback", level}});
+        Log::write(Log::Debug, "app.initialized", {{"elapsed_ms", lifetime.elapsed()},
+                   {"screens", app.screens().size()}, {"log_override", !overrideLevel.isEmpty()}});
+    }
+
+    ScreenCapture capture;
+    QNetworkAccessManager network;
+    auto factory = makeApiFactory(network);
+    Log::write(Log::Debug, "services.initialized", {{"translators", factory.catalog().translations.size()},
+               {"dictionaries", factory.catalog().dictionaries.size()}, {"elapsed_ms", lifetime.elapsed()}});
+    Session session(capture, factory);
+    auto *keys = Shortcuts::create(&app);
+    Controller controller(session, capture, *keys, factory.catalog(),
+                          smokeTest ? nullptr : CredentialStore::system());
+    Log::write(Log::Debug, "desktop.initialized", {{"ocr_available", controller.hasOcr()},
+               {"shortcut_backend", keys->editor().isEmpty() ? QStringLiteral("native") : keys->editor()},
+               {"elapsed_ms", lifetime.elapsed()}});
+    QQmlApplicationEngine engine;
+    engine.setInitialProperties({{"controller", QVariant::fromValue(&controller)}});
+    Log::write(Log::Debug, "app.qml_loading", {{"elapsed_ms", lifetime.elapsed()}});
+    engine.loadFromModule("Underlined", "Main");
+    if (engine.rootObjects().isEmpty()) {
+        Log::write(Log::Error, "app.qml_load_failed", {{"elapsed_ms", lifetime.elapsed()}});
+        return 1;
+    }
+    if (smokeTest) {
+        QTimer::singleShot(150, &app, [&] {
+            const auto *window = qobject_cast<QWindow *>(engine.rootObjects().first());
+            app.exit(window && window->isVisible() ? 0 : 1);
+        });
+    } else {
+        Log::write(Log::Debug, "shortcuts.binding", {{"elapsed_ms", lifetime.elapsed()}});
+        keys->bind();
+    }
+    Log::write(Log::Info, "app.ready", {{"elapsed_ms", lifetime.elapsed()}});
+    const int code = app.exec();
+    Log::write(code ? Log::Error : Log::Info, "app.exiting", {{"code", code}, {"uptime_ms", lifetime.elapsed()}});
+    return code;
+}

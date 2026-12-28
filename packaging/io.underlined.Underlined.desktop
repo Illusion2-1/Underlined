@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Underlined
+Comment=Translate selected text or a screenshot
+Comment[zh_CN]=划词或截图翻译
+Exec=Underlined
+Icon=accessories-dictionary
+Terminal=false
+Categories=Utility;TextTools;Dictionary;
