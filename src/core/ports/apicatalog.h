@@ -1,6 +1,6 @@
 #pragma once
 
-#include "usage.h"
+#include "core/domain/usage.h"
 #include "offlinemodels.h"
 #include "chatgptaccount.h"
 #include <functional>

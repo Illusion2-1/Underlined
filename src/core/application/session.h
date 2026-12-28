@@ -1,10 +1,11 @@
 #pragma once
 
-#include "capture.h"
-#include "requestfactory.h"
-#include "glossary.h"
+#include "core/ports/capture.h"
+#include "core/ports/requestfactory.h"
 #include <QElapsedTimer>
 #include <QObject>
+
+class GlossaryService;
 
 struct Presentation {
     QPoint anchor;
@@ -22,8 +23,7 @@ class Session final : public QObject
 {
     Q_OBJECT
 public:
-    Session(Capture &capture, const RequestFactory &factory);
-    Glossary glossary;
+    Session(Capture &capture, const RequestFactory &factory, GlossaryService *glossary = nullptr);
     void begin(CaptureMode mode, const Settings &settings);
     void toggle();
     void retry();
@@ -44,6 +44,7 @@ private:
 
     Capture &capture;
     const RequestFactory &factory;
+    GlossaryService *const glossary;
     std::unique_ptr<Requester> active;
     quint64 generation = 0;
     qint64 sessionId = 0; // Stays with the selection across retries and view changes.

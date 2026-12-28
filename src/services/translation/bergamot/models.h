@@ -1,7 +1,7 @@
 #pragma once
 
 #include "engine.h"
-#include "core/requestfactory.h"
+#include "core/ports/requestfactory.h"
 #include <QCryptographicHash>
 #include <QFile>
 #include <QNetworkReply>

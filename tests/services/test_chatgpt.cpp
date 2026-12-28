@@ -1,4 +1,6 @@
-#include "core/appsettings.h"
+#include "storage/sqliteglossary.h"
+#include "core/application/glossaryservice.h"
+#include "storage/appsettings.h"
 #include "services/inference/chatgpt/client.h"
 #include "services/providers.h"
 #include "support/fakenetwork.h"
@@ -320,10 +322,12 @@ private slots:
         client->prepare();
         network.reply->respond(catalog);
         FakeCapture capture;
-        Session session(capture, factory);
+        SqliteGlossary repository;
+        GlossaryService glossary(factory, repository);
+        Session session(capture, factory, &glossary);
         const auto config = settings();
-        session.glossary.configure(config, true);
-        QVERIFY(session.glossary.saveBook(0, "Stars", "Astronomy", 1, "chatgpt", "model-z"));
+        glossary.configure(config, true);
+        QVERIFY(glossary.saveBook(0, "Stars", "Astronomy", 1, "chatgpt", "model-z"));
         session.begin(CaptureMode::Text, config);
         capture.select("Eos rises");
         const auto body = [&] { return QJsonDocument::fromJson(network.body); };
@@ -348,7 +352,7 @@ private slots:
         QCOMPARE(network.request.rawHeader("Authorization"), "Bearer access-secret");
         QCOMPARE(network.request.url(), QUrl("https://api.openai.com/v1/responses"));
         send("write_glossary", R"({"translation":"晨星"})");
-        QCOMPARE(session.glossary.lookup("Eos").matches.first().translation, "晨星");
+        QCOMPARE(glossary.lookup("Eos").matches.first().translation, "晨星");
         QCOMPARE(client->state()["model"].toString(), "model-a");
     }
 

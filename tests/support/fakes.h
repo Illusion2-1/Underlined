@@ -1,6 +1,6 @@
 #pragma once
 
-#include "core/session.h"
+#include "core/application/session.h"
 #include <QPointer>
 
 class FakeCapture final : public Capture

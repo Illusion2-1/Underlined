@@ -1,5 +1,5 @@
-#include "usage.h"
-#include "core/appsettings.h"
+#include "usagestore.h"
+#include "storage/appsettings.h"
 #include "core/log.h"
 #include <limits>
 

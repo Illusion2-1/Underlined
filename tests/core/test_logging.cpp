@@ -1,5 +1,5 @@
 #include "core/log.h"
-#include "services/inference/openai/tools.h"
+#include "services/inference/openai/codec.h"
 #include "services/providers.h"
 #include "support/fakenetwork.h"
 #include "support/fakes.h"
@@ -44,7 +44,10 @@ int probe()
     emit capture.finished(capture.current, QString("secret-late-result"));
     const auto invalid = QJsonDocument::fromJson(
         R"({"status":"completed","output":[{"type":"function_call","name":"secret-tool","arguments":"secret-data"}]})");
-    return OpenAI::readToolCalls(invalid, InferenceTask::Both) ? 1 : 0;
+    InferenceInput input{};
+    input.task = InferenceTask::Both;
+    OpenAI::Codec codec(input, OpenAI::Route::ApiKey);
+    return std::holds_alternative<Inference::Failure>(codec.complete(invalid)) ? 0 : 1;
 }
 }
 

@@ -5,6 +5,7 @@
 #include <QPoint>
 #include <QString>
 #include <QStringList>
+#include <optional>
 #include <tl/expected.hpp>
 
 enum class CaptureMode { Text, Ocr };
@@ -35,10 +36,11 @@ struct Lookup {
     Settings settings;
     bool initial = true;
     Terminology glossary;
+    std::optional<TermResolutionInput> resolution;
 
     bool wantsBoth() const
     {
-        return initial && view == View::Translation && !settings.offline() && !settings.translator.isEmpty()
+        return !resolution && initial && view == View::Translation && !settings.offline() && !settings.translator.isEmpty()
             && settings.translator == settings.dictionary;
     }
 };

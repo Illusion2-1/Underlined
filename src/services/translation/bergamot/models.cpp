@@ -1,5 +1,5 @@
 #include "models.h"
-#include "core/appsettings.h"
+#include "storage/appsettings.h"
 #include "core/log.h"
 #include "services/providers.h"
 #include <QDir>

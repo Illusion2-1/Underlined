@@ -1,4 +1,6 @@
-#include "core/appsettings.h"
+#include "storage/sqliteglossary.h"
+#include "core/application/glossaryservice.h"
+#include "storage/appsettings.h"
 #include "services/providers.h"
 #include "support/fakenetwork.h"
 #include "support/fakes.h"
@@ -35,15 +37,6 @@ QByteArray discovery(const QString &context)
         QJsonObject{{"term", "invented"}, {"context", "not in the passage"}},
         QJsonObject{{"term", "Port"}, {"context", "known"}}}}}, true);
 }
-
-QVariantMap bySource(const Glossary &glossary, const QString &source)
-{
-    const auto entries = glossary.state()["entries"].toList();
-    for (const auto &item : entries)
-        if (item.toMap()["source"] == source)
-            return item.toMap();
-    return {};
-}
 }
 
 class GlossaryTests : public QObject
@@ -59,11 +52,12 @@ private slots:
         auto settings = config();
         int first = 0;
         {
-            Glossary glossary(factory);
+            SqliteGlossary repository;
+            GlossaryService glossary(factory, repository);
             glossary.configure(settings, true);
             QVERIFY(!glossary.lookup("foo").enabled);
             QVERIFY(glossary.saveBook(0, "Game", "Keep names", 3, settings.translator, "editor"));
-            first = glossary.state()["active"].toInt();
+            first = glossary.snapshot().active.id;
             QVERIFY(first);
             QVERIFY(glossary.saveTerm(0, "Nova", "诺瓦"));
             QVERIFY(!glossary.saveTerm(0, " Nova ", "duplicate"));
@@ -83,9 +77,10 @@ private slots:
             QVERIFY(!glossary.lookup("Nova").enabled);
             QVERIFY(glossary.activate(first));
         }
-        Glossary restored(factory);
+        SqliteGlossary repository;
+        GlossaryService restored(factory, repository);
         restored.configure(settings, true);
-        QCOMPARE(restored.state()["book"].toMap()["apiModel"].toString(), "editor");
+        QCOMPARE(restored.snapshot().active.models.value("openai-responses"), "editor");
         QCOMPARE(restored.lookup("Nova").description, "Keep names");
         settings.language = "FR";
         restored.configure(settings, true);
@@ -95,22 +90,49 @@ private slots:
         restored.configure(settings, false);
         QCOMPARE(restored.lookup("Nova").matches.first().rendering(), "诺瓦");
         restored.record("Nova was here", {{"here", "Place"}});
-        QVERIFY(bySource(restored, "here").isEmpty());
+        QVERIFY(!restored.snapshot().find("here"));
         QVERIFY(restored.removeBook(first));
         QVERIFY(!restored.lookup("Nova").enabled);
-        QCOMPARE(restored.state()["books"].toList().size(), 1);
+        QCOMPARE(restored.snapshot().books.size(), 1);
+    }
+
+    void storageGuardsStaleResolution()
+    {
+        SqliteGlossary repository;
+        GlossarySnapshot state;
+        QVERIFY(repository.load(state, "FR"));
+        QVERIFY(repository.saveBook({0, "Book", "old", 1}));
+        QVERIFY(repository.load(state, "FR"));
+        const auto book = state.active.id;
+        QVERIFY(repository.saveTerm(book, "FR", {0, "Eos", {}}, false));
+        QVERIFY(repository.load(state, "FR"));
+        QCOMPARE(state.entries.size(), 1);
+        const auto id = state.entries.first().id;
+        TermResolution stale{book, "old", "FR", id, "Eos", "late"};
+        QVERIFY(repository.saveBook({book, "Book", "new", 1}));
+        QVERIFY(repository.resolve(stale));
+        QVERIFY(repository.load(state, "FR"));
+        QVERIFY(state.entries.first().translation.isEmpty());
+        stale.description = "new";
+        QVERIFY(repository.saveTerm(book, "FR", {id, "Eos", "manual"}, false));
+        QVERIFY(repository.resolve(stale));
+        QVERIFY(repository.load(state, "FR"));
+        QCOMPARE(state.entries.first().translation, "manual");
+        QVERIFY(!state.entries.first().automatic);
     }
 
     void queuedWorkAndEdits()
     {
         FakeFactory factory;
         const auto settings = config();
-        Glossary glossary(factory);
+        SqliteGlossary repository;
+        GlossaryService glossary(factory, repository);
         glossary.configure(settings, true);
         QVERIFY(glossary.saveBook(0, "A", "old", 2, settings.translator, {}));
-        const auto first = glossary.state()["active"].toInt();
+        const auto first = glossary.snapshot().active.id;
         glossary.record("Eos", {{"Eos", "a ship"}});
-        const auto term = bySource(glossary, "Eos")["id"].toInt();
+        QVERIFY(glossary.snapshot().find("Eos"));
+        const auto term = glossary.snapshot().find("Eos")->id;
         QVERIFY(glossary.saveBook(0, "B", "separate", 1, settings.translator, {}));
         glossary.record("Nova", {{"Nova", "pilot"}});
         QVERIFY(glossary.activate(first));
@@ -119,7 +141,8 @@ private slots:
         QCOMPARE(glossary.contexts(term), QStringList{"a ship"});
         QVERIFY(glossary.saveBook(first, "A", "new", 1, settings.translator, {}));
         QTRY_COMPARE(factory.calls.size(), 1);
-        QCOMPARE(factory.calls.first().glossary.description, "new");
+        QVERIFY(factory.calls.first().resolution);
+        QCOMPARE(factory.calls.first().resolution->description, "new");
         QVERIFY(glossary.saveTerm(term, "Eos", "my translation"));
         QVERIFY(!factory.current);
         QCoreApplication::processEvents();
@@ -138,8 +161,9 @@ private slots:
         FakeNetwork network;
         auto factory = makeApiFactory(network);
         FakeCapture capture;
-        Session session(capture, factory);
-        auto &glossary = session.glossary;
+        SqliteGlossary repository;
+        GlossaryService glossary(factory, repository);
+        Session session(capture, factory, &glossary);
         const auto settings = config();
         glossary.configure(settings, true);
         QVERIFY(glossary.saveBook(0, "Voyage", "Greek myths", 2, settings.translator, "editor-model"));
@@ -176,19 +200,21 @@ private slots:
             QCOMPARE(last.content, "Eos 在港口。");
         };
         begin("Eos left Port", "dawn goddess");
-        QVERIFY(bySource(glossary, "Eos").isEmpty());
+        QVERIFY(!glossary.snapshot().find("Eos"));
         session.dismiss();
         QVERIFY(network.reply->aborted);
-        QVERIFY(bySource(glossary, "Eos").isEmpty());
+        QVERIFY(!glossary.snapshot().find("Eos"));
         begin("Eos left Port", "dawn goddess");
         finish();
         QCOMPARE(measured[0][0].value<RequestUsage>().tokens, 20);
         QCOMPARE(measured[0][0].value<RequestUsage>().requests, 2);
         QCOMPARE(measured[0][0].value<RequestUsage>().tokenReports, 2);
-        QCOMPARE(glossary.contexts(bySource(glossary, "Eos")["id"].toInt()), QStringList{"dawn goddess"});
+        QVERIFY(glossary.snapshot().find("Eos"));
+        const int eosId = glossary.snapshot().find("Eos")->id;
+        QCOMPARE(glossary.contexts(eosId), QStringList{"dawn goddess"});
         begin("Eos left Port", "same selection");
         finish();
-        QCOMPARE(glossary.contexts(bySource(glossary, "Eos")["id"].toInt()).size(), 1);
+        QCOMPARE(glossary.contexts(eosId).size(), 1);
         begin("Eos arrived at Port", "sister of Helios");
         auto *final = network.reply;
         finish();
@@ -206,17 +232,63 @@ private slots:
         network.reply->respond(response("write_glossary", {{"translation", "厄俄斯"}}));
         QCOMPARE(measured.size(), 4);
         QCOMPARE(translated.size(), 3);
-        QVERIFY(bySource(glossary, "Eos")["automatic"].toBool());
+        QVERIFY(glossary.snapshot().find("Eos"));
+        QVERIFY(glossary.snapshot().find("Eos")->automatic);
         begin("Eos returns to Port", "should not be saved");
         QVERIFY(QJsonDocument::fromJson(network.body)["input"][3]["output"].toString().contains("厄俄斯"));
         network.reply->respond(response("write_translation", {{"translation", "厄俄斯回到港口。"}}));
         QCOMPARE(last.content, "厄俄斯回到港口。");
-        QCOMPARE(glossary.contexts(bySource(glossary, "Eos")["id"].toInt()).size(), 2);
-        QVERIFY(glossary.contexts(bySource(glossary, "Port")["id"].toInt()).isEmpty());
-        QVERIFY(bySource(glossary, "invented").isEmpty());
+        QCOMPARE(glossary.contexts(eosId).size(), 2);
+        QVERIFY(glossary.snapshot().find("Port"));
+        QVERIFY(glossary.contexts(glossary.snapshot().find("Port")->id).isEmpty());
+        QVERIFY(!glossary.snapshot().find("invented"));
         session.toggle();
         QCOMPARE(QJsonDocument::fromJson(network.body)["tools"][0]["name"].toString(), "write_dictionary");
         QVERIFY(!network.body.contains("Greek myths"));
+    }
+
+    void discoveryIsAtomic()
+    {
+        FakeNetwork network;
+        auto factory = makeApiFactory(network);
+        FakeCapture capture;
+        SqliteGlossary repository;
+        GlossaryService glossary(factory, repository);
+        Session session(capture, factory, &glossary);
+        const auto settings = config();
+        glossary.configure(settings, true);
+        QVERIFY(glossary.saveBook(0, "Voyage", {}, 2, settings.translator, {}));
+        QSignalSpy measured(&session, &Session::measured);
+        const auto valid = response("glossary", {{"terms", QJsonArray{
+            QJsonObject{{"term", "Eos"}, {"context", "a goddess"}}}}});
+        auto call = QJsonDocument::fromJson(valid)["output"][1].toObject();
+        auto missingId = call;
+        missingId.remove("call_id");
+        for (const auto &items : {QJsonArray{missingId}, QJsonArray{call, call},
+                                  QJsonArray{call, QJsonObject{{"type", "unknown"}}}}) {
+            session.begin(CaptureMode::Text, settings);
+            capture.select("Eos left");
+            network.reply->respond(QJsonDocument(QJsonObject{{"status", "completed"}, {"output", items}}).toJson());
+            QCOMPARE(measured.size(), 1);
+            const auto usage = measured.takeFirst()[0].value<RequestUsage>();
+            QVERIFY(usage.failed);
+            QCOMPARE(usage.failureReason, "invalid_glossary_call");
+            QVERIFY(!glossary.snapshot().find("Eos"));
+        }
+
+        session.begin(CaptureMode::Text, settings);
+        capture.select("Eos left");
+        network.reply->respond(valid);
+        session.toggle();
+        const QJsonObject sense{{"part_of_speech", ""}, {"definition", "dawn"},
+                                {"example", ""}, {"example_translation", ""}};
+        network.reply->respond(response("write_dictionary", {{"term", "Eos"}, {"pronunciation", ""},
+                               {"senses", QJsonArray{sense}}, {"collocations", QJsonArray{}}}));
+        QCOMPARE(measured.size(), 1);
+        const auto usage = measured.takeFirst()[0].value<RequestUsage>();
+        QVERIFY(!usage.failed && usage.dictionary);
+        QCOMPARE(usage.requests, 2);
+        QVERIFY(!glossary.snapshot().find("Eos"));
     }
 
     void malformedAndMissingTerms()
@@ -224,8 +296,9 @@ private slots:
         FakeNetwork network;
         auto factory = makeApiFactory(network);
         FakeCapture capture;
-        Session session(capture, factory);
-        auto &glossary = session.glossary;
+        SqliteGlossary repository;
+        GlossaryService glossary(factory, repository);
+        Session session(capture, factory, &glossary);
         const auto settings = config();
         glossary.configure(settings, true);
         QVERIFY(glossary.saveBook(0, "Voyage", {}, 2, settings.translator, {}));
@@ -240,11 +313,22 @@ private slots:
         network.reply->respond(discovery("a goddess"));
         const auto missing = response("write_translation", {{"translation", "她走了。"}});
         auto *first = network.reply;
+        const auto initial = QJsonDocument::fromJson(network.body);
+        QSignalSpy measured(&session, &Session::measured);
         first->respond(missing);
         QVERIFY(network.reply != first);
+        const auto corrected = QJsonDocument::fromJson(network.body);
+        QCOMPARE(corrected["input"], initial["input"]);
+        QCOMPARE(corrected["tools"], initial["tools"]);
+        QVERIFY(corrected["instructions"] != initial["instructions"]);
         network.reply->respond(missing);
         QVERIFY(last.error && last.retryable);
-        QVERIFY(bySource(glossary, "Eos").isEmpty());
+        QCOMPARE(measured.size(), 1);
+        const auto usage = measured.first()[0].value<RequestUsage>();
+        QCOMPARE(usage.requests, 3);
+        QCOMPARE(usage.tokens, 30);
+        QCOMPARE(usage.failureReason, "missing_glossary_terms");
+        QVERIFY(!glossary.snapshot().find("Eos"));
         session.retry();
         network.reply->respond(discovery("a goddess"));
         network.reply->respond(response("write_translation", {{"translation", "Eos 走了。"}}));
@@ -255,32 +339,34 @@ private slots:
     {
         FakeNetwork network;
         auto factory = makeApiFactory(network);
-        Glossary glossary(factory);
+        SqliteGlossary repository;
+        GlossaryService glossary(factory, repository);
         const auto settings = config();
         glossary.configure(settings, true);
         QVERIFY(glossary.saveBook(0, "Game", {}, 1, settings.translator, {}));
         glossary.record("Nova and Eos", {{"Eos", "pilot"}, {"Nova", "ship"}});
         QTRY_VERIFY(network.reply);
         network.reply->fail(QNetworkReply::RemoteHostClosedError);
-        QTRY_VERIFY(glossary.state()["resolving"].toInt());
+        QTRY_VERIFY(glossary.resolving());
         network.reply->respond(response("write_translation", {{"translation", "wrong tool"}}));
-        QVERIFY(glossary.state()["failed"].toBool());
-        QCOMPARE(glossary.state()["resolving"].toInt(), 0);
+        QVERIFY(glossary.failed());
+        QCOMPARE(glossary.resolving(), 0);
         glossary.retry();
-        QTRY_VERIFY(glossary.state()["resolving"].toInt());
+        QTRY_VERIFY(glossary.resolving());
         auto *stale = network.reply;
-        const auto id = glossary.state()["resolving"].toInt();
+        const auto id = glossary.resolving();
         const auto source = QJsonDocument::fromJson(QJsonDocument::fromJson(network.body)["input"]
                                                     .toString().toUtf8())["term"].toString();
         QVERIFY(glossary.saveTerm(id, source, "my choice"));
         QVERIFY(stale->aborted);
         stale->respond(response("write_glossary", {{"translation", "late"}}));
-        QCOMPARE(bySource(glossary, source)["translation"].toString(), "my choice");
-        QVERIFY(!bySource(glossary, source)["automatic"].toBool());
+        QVERIFY(glossary.snapshot().find(source));
+        QCOMPARE(glossary.snapshot().find(source)->translation, "my choice");
+        QVERIFY(!glossary.snapshot().find(source)->automatic);
         QVERIFY(glossary.removeTerm(id));
-        QVERIFY(bySource(glossary, source).isEmpty());
+        QVERIFY(!glossary.snapshot().find(source));
         glossary.retry();
-        QTRY_VERIFY(glossary.state()["resolving"].toInt());
+        QTRY_VERIFY(glossary.resolving());
         auto *pending = network.reply;
         QVERIFY(glossary.activate(0));
         QVERIFY(pending->aborted);
@@ -291,13 +377,15 @@ private slots:
         FakeNetwork network;
         auto factory = makeApiFactory(network);
         FakeCapture capture;
-        Session session(capture, factory);
+        SqliteGlossary repository;
+        GlossaryService glossary(factory, repository);
+        Session session(capture, factory, &glossary);
         auto settings = config();
         settings.translator = "deepl-free";
-        session.glossary.configure(settings, false);
-        QVERIFY(session.glossary.saveBook(0, "Book", "private", 3, settings.translator, {}));
-        QVERIFY(session.glossary.saveTerm(0, "Nova", "新星"));
-        QVERIFY(session.glossary.saveTerm(0, "Eos", {}));
+        glossary.configure(settings, false);
+        QVERIFY(glossary.saveBook(0, "Book", "private", 3, settings.translator, {}));
+        QVERIFY(glossary.saveTerm(0, "Nova", "新星"));
+        QVERIFY(glossary.saveTerm(0, "Eos", {}));
         Presentation last{};
         connect(&session, &Session::present, this, [&](Presentation p) { last = p; });
         session.begin(CaptureMode::Text, settings);

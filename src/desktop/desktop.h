@@ -1,6 +1,6 @@
 #pragma once
 
-#include "core/types.h"
+#include "core/domain/types.h"
 #include <QImage>
 #include <QScreen>
 #include <functional>

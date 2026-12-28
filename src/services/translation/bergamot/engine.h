@@ -1,7 +1,7 @@
 #pragma once
 
-#include "core/lookupresult.h"
-#include "core/offlinemodels.h"
+#include "core/domain/lookupresult.h"
+#include "core/ports/offlinemodels.h"
 #include <QFuture>
 #include <QThreadPool>
 #include <memory>

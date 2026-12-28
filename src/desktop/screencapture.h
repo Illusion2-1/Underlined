@@ -1,6 +1,6 @@
 #pragma once
 
-#include "core/capture.h"
+#include "core/ports/capture.h"
 #include <QPointer>
 #include <QScreen>
 

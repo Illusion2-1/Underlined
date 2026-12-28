@@ -1,5 +1,5 @@
 #include "client.h"
-#include "core/appsettings.h"
+#include "storage/appsettings.h"
 #include "core/log.h"
 #include "services/inference/openai/stream.h"
 #include "services/providers.h"
@@ -48,12 +48,12 @@ void registerChatGpt(ApiFactory &factory, QNetworkAccessManager &network)
         }
         auto selected = input;
         selected.model = client->model();
-        if (input.task == InferenceTask::Glossary && !input.glossary.model.isEmpty()) {
+        if (input.task == InferenceTask::Glossary && !input.resolution.model.isEmpty()) {
             const auto models = client->state()["models"].toList();
             for (const auto &model : models)
-                if (model.toMap()["id"] == input.glossary.model)
-                    selected.model = input.glossary.model;
-            if (selected.model != input.glossary.model)
+                if (model.toMap()["id"] == input.resolution.model)
+                    selected.model = input.resolution.model;
+            if (selected.model != input.resolution.model)
                 return tl::make_unexpected(qtTrId("chatgpt.modelsError"));
         }
         return std::unique_ptr<Requester>(new ChatGptStream(network, client, selected));

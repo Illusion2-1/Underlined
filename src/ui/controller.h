@@ -4,8 +4,9 @@
 #include "desktop/credentialstore.h"
 #include "desktop/screencapture.h"
 #include "desktop/desktop.h"
-#include "core/apicatalog.h"
-#include "core/session.h"
+#include "core/ports/apicatalog.h"
+#include "core/application/session.h"
+#include "core/application/glossaryservice.h"
 #include <QJsonObject>
 #include <QWindow>
 #include <QtQml/qqmlregistration.h>
@@ -31,24 +32,25 @@ class Controller final : public QObject
     Q_PROPERTY(QString shortcutEditor READ shortcutEditor CONSTANT)
     Q_PROPERTY(bool hasOcr READ hasOcr CONSTANT)
 public:
-    Controller(Session &session, ScreenCapture &capture, Shortcuts &shortcuts, const ApiCatalog &catalog,
+    Controller(Session &session, GlossaryService &terms, ScreenCapture &capture, Shortcuts &shortcuts,
+               const ApiCatalog &catalog,
                std::shared_ptr<CredentialStore> vault = {});
-    QVariantList usage() const { return Usage::history(); }
+    QVariantList usage() const;
     QVariantMap quotas() const { return limits; }
     bool keyringBusy() const { return busy; }
     Q_INVOKABLE void refreshQuota();
     QVariantMap preferences() const;
-    QVariantMap glossary() const { return session.glossary.state(); }
+    QVariantMap glossary() const;
     Q_INVOKABLE bool saveGlossary(int id, const QString &name, const QString &description,
                                   int threshold, const QString &model)
-    { return session.glossary.saveBook(id, name, description, threshold, settings.translator, model); }
-    Q_INVOKABLE bool activateGlossary(int id) { return session.glossary.activate(id); }
-    Q_INVOKABLE bool removeGlossary(int id) { return session.glossary.removeBook(id); }
-    Q_INVOKABLE QStringList termContexts(int id) const { return session.glossary.contexts(id); }
+    { return terms.saveBook(id, name, description, threshold, settings.translator, model); }
+    Q_INVOKABLE bool activateGlossary(int id) { return terms.activate(id); }
+    Q_INVOKABLE bool removeGlossary(int id) { return terms.removeBook(id); }
+    Q_INVOKABLE QStringList termContexts(int id) const { return terms.contexts(id); }
     Q_INVOKABLE bool saveTerm(int id, const QString &source, const QString &translation)
-    { return session.glossary.saveTerm(id, source, translation); }
-    Q_INVOKABLE bool removeTerm(int id) { return session.glossary.removeTerm(id); }
-    Q_INVOKABLE void retryGlossary() { session.glossary.retry(); }
+    { return terms.saveTerm(id, source, translation); }
+    Q_INVOKABLE bool removeTerm(int id) { return terms.removeTerm(id); }
+    Q_INVOKABLE void retryGlossary() { terms.retry(); }
     QStringList logLevels() const;
     QString logLevel() const { return preferredLogLevel; }
     QString logLevelOverride() const;
@@ -120,6 +122,7 @@ private:
     QVariantMap limits;
     std::unique_ptr<QObject> quotaContext;
     Session &session;
+    GlossaryService &terms;
     ScreenCapture &capture;
     Shortcuts &hotkeys;
     const ApiCatalog catalog;

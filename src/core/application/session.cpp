@@ -1,5 +1,6 @@
 #include "session.h"
-#include "log.h"
+#include "glossaryservice.h"
+#include "core/log.h"
 
 namespace {
 const char *viewName(View view)
@@ -31,11 +32,13 @@ void logResult(QJsonObject fields, const RequestUsage &usage, qint64 elapsed, bo
 }
 }
 
-Session::Session(Capture &capture, const RequestFactory &factory)
-    : glossary(factory), capture(capture), factory(factory)
+Session::Session(Capture &capture, const RequestFactory &factory, GlossaryService *glossary)
+    : capture(capture), factory(factory), glossary(glossary)
 {
-    connect(&glossary, &Glossary::edited, this, &Session::dismiss);
-    connect(&glossary, &Glossary::measured, this, &Session::measured);
+    if (glossary) {
+        connect(glossary, &GlossaryService::edited, this, &Session::dismiss);
+        connect(glossary, &GlossaryService::measured, this, &Session::measured);
+    }
     connect(&capture, &Capture::cancelled, this, [this](quint64 id) {
         if (id != generation)
             return;
@@ -147,7 +150,7 @@ void Session::lookup()
                         {"task", pendingBoth ? "both" : viewName(query.view)}};
     Log::write(Log::Debug, "lookup.preparing", context);
     phaseTimer.start();
-    query.glossary = translating ? glossary.lookup(query.text) : Terminology{};
+    query.glossary = translating && glossary ? glossary->lookup(query.text) : Terminology{};
     auto request = factory.create(query);
     query.initial = false;
     if (!request || !*request) {
@@ -213,8 +216,8 @@ void Session::accept(LookupResult result, bool retryable)
 
     if (!result->translation.isEmpty() && cache.translation.isEmpty()) {
         cache.translation = result->translation;
-        if (query.glossary.enabled)
-            glossary.record(query.text, result->observations);
+        if (glossary && query.glossary.enabled)
+            glossary->record(query.text, result->observations);
         emit translated();
     }
     if (!result->entries.isEmpty() && cache.entries.isEmpty())

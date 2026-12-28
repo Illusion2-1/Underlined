@@ -44,6 +44,36 @@ private slots:
         QCOMPARE(prompts.size(), 2);
     }
 
+    void resolutionIsAnIndependentTask()
+    {
+        ApiFactory factory;
+        QList<InferenceInput> inputs;
+        QVERIFY(factory.addInference({"test", "Test"}, [&](const InferenceInput &input) {
+            inputs << input;
+            return std::unique_ptr<Requester>(new FakeRequester);
+        }));
+        Settings settings;
+        settings.translator = settings.dictionary = "test";
+        settings.reasoningEfforts["test"] = "high";
+        Lookup query{View::Translation, "Eos", settings};
+        query.resolution = TermResolutionInput{"Voyage", {"a ship"}, "editor"};
+        QVERIFY(!query.wantsBoth());
+        QVERIFY(factory.create(query));
+        QCOMPARE(inputs.first().task, InferenceTask::Glossary);
+        QCOMPARE(inputs.first().model, "editor");
+        QCOMPARE(inputs.first().resolution.contexts, QStringList{"a ship"});
+        QVERIFY(inputs.first().reasoningEffort.isEmpty());
+        query.resolution->model.clear();
+        QVERIFY(factory.create(query));
+        QCOMPARE(inputs.last().model, settings.model);
+        query.view = View::Dictionary;
+        QVERIFY(!factory.create(query));
+        query.view = View::Translation;
+        query.resolution->contexts.clear();
+        QVERIFY(!factory.create(query));
+        QCOMPARE(inputs.size(), 2);
+    }
+
     void configurableBaseUrls()
     {
         FakeNetwork network;

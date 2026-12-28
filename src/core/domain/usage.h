@@ -1,7 +1,6 @@
 #pragma once
 
-#include <QDate>
-#include <QVariantList>
+#include <QString>
 
 // Negative values mean that the provider did not report this field.
 struct Quota {
@@ -33,10 +32,3 @@ struct RequestUsage {
     int networkError = 0;
     const char *failureReason = nullptr; // Static diagnostic code, never a provider message.
 };
-
-namespace Usage {
-constexpr int days = 30;
-QVariantMap dailyTotals(const QVariantMap &saved);
-void record(const RequestUsage &usage, QDate date = QDate::currentDate());
-QVariantList history(QDate today = QDate::currentDate());
-}

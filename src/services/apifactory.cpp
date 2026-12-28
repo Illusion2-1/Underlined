@@ -28,16 +28,16 @@ bool ApiFactory::addInference(ApiInfo info, InferenceAdapter adapter)
         return registrationFailed("inference", info, bool(adapter));
     const auto build = [adapter](const Lookup &q, const QString &key, const QUrl &baseUrl) {
         const auto &settings = q.settings;
-        auto task = q.view == View::Dictionary ? InferenceTask::Dictionary : InferenceTask::Translation;
-        if (q.wantsBoth())
-            task = InferenceTask::Both;
-        if (q.glossary.resolving())
-            task = InferenceTask::Glossary;
-        const auto effort = task == InferenceTask::Dictionary || task == InferenceTask::Glossary ? QString{}
+        if (q.resolution) {
+            const auto &term = *q.resolution;
+            return adapter({q.text, settings.language, term.model.isEmpty() ? settings.model : term.model,
+                            key, InferenceTask::Glossary, baseUrl, {}, {}, term});
+        }
+        const auto task = q.view == View::Dictionary ? InferenceTask::Dictionary
+                        : q.wantsBoth() ? InferenceTask::Both : InferenceTask::Translation;
+        const auto effort = task == InferenceTask::Dictionary ? QString{}
             : settings.reasoningEfforts.value(settings.translator);
-        const auto model = task == InferenceTask::Glossary && !q.glossary.model.isEmpty()
-            ? q.glossary.model : settings.model;
-        return adapter({q.text, settings.language, model, key, task, baseUrl, effort, q.glossary});
+        return adapter({q.text, settings.language, settings.model, key, task, baseUrl, effort, q.glossary});
     };
     Entry entry{info.keyEnv, info.defaultBaseUrl, build};
     translations.insert(info.id, entry);
@@ -69,7 +69,7 @@ CreatedRequest ApiFactory::create(const Lookup &query) const
     }
     const auto &entries = translating ? translations : dictionaries;
     const auto &id = translating ? query.settings.translator : query.settings.dictionary;
-    if (query.glossary.resolving() && (!translating || !available.inferenceIds.contains(id)))
+    if (query.resolution && (!translating || query.resolution->contexts.isEmpty() || !available.inferenceIds.contains(id)))
         return tl::make_unexpected(qtTrId("error.service"));
     const auto it = entries.constFind(id);
     if (it == entries.cend()) {

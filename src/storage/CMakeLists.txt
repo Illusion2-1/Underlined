@@ -1,0 +1,6 @@
+add_library(underlined_storage STATIC
+    appsettings.h appsettings.cpp
+    sqliteglossary.h sqliteglossary.cpp
+    usagestore.h usagestore.cpp
+)
+target_link_libraries(underlined_storage PUBLIC underlined_core PRIVATE Qt6::Sql)

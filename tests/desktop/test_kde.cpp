@@ -1,3 +1,5 @@
+#include "storage/sqliteglossary.h"
+#include "core/application/glossaryservice.h"
 #include "desktop/desktop.h"
 #include "desktop/screencapture.h"
 #include "support/fakes.h"
@@ -52,9 +54,11 @@ private slots:
         ScreenCapture screen;
         FakeCapture capture;
         FakeFactory factory;
-        Session session(capture, factory);
+        SqliteGlossary repository;
+        GlossaryService glossary(factory, repository);
+        Session session(capture, factory, &glossary);
         std::unique_ptr<Shortcuts> keys(Shortcuts::create(nullptr));
-        Controller controller(session, screen, *keys, {});
+        Controller controller(session, glossary, screen, *keys, {});
         controller.apply({{"closeOnClickOutside", true}});
         QQmlApplicationEngine engine;
         engine.setInitialProperties({{"controller", QVariant::fromValue(&controller)}});

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "core/chatgptaccount.h"
+#include "core/ports/chatgptaccount.h"
 #include <QJsonObject>
 #include <QNetworkRequest>
 #include <QTcpServer>

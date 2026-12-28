@@ -1,7 +1,8 @@
 #pragma once
 
-#include "core/requestfactory.h"
-#include "core/apicatalog.h"
+#include "core/ports/requestfactory.h"
+#include "core/ports/apicatalog.h"
+#include "inference/input.h"
 #include <functional>
 
 struct TranslationInput {
@@ -11,19 +12,6 @@ struct TranslationInput {
     QUrl baseUrl;
     QString offlineModel;
     QList<TermMatch> matches;
-};
-
-enum class InferenceTask { Translation, Dictionary, Both, Glossary };
-
-struct InferenceInput {
-    QString input;
-    QString language;
-    QString model;
-    QString apiKey;
-    InferenceTask task;
-    QUrl baseUrl;
-    QString reasoningEffort;
-    Terminology glossary;
 };
 
 struct DictionaryInput {

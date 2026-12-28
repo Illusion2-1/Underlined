@@ -1,8 +1,8 @@
 #pragma once
 
-#include "types.h"
-#include "usage.h"
-#include "lookupresult.h"
+#include "core/domain/types.h"
+#include "core/domain/usage.h"
+#include "core/domain/lookupresult.h"
 #include <QObject>
 #include <memory>
 

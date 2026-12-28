@@ -28,4 +28,4 @@ qt_add_resources(underlined_ui languages
     FILES i18n/languages.json i18n/zh-CN.json i18n/en.json
 )
 target_include_directories(underlined_ui PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
-target_link_libraries(underlined_ui PUBLIC underlined_desktop Qt6::Quick Qt6::QuickControls2 PRIVATE Qt6::Concurrent)
+target_link_libraries(underlined_ui PUBLIC underlined_desktop Qt6::Quick Qt6::QuickControls2 PRIVATE underlined_storage Qt6::Concurrent)

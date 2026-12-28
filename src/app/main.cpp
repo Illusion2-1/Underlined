@@ -1,4 +1,5 @@
-#include "core/appsettings.h"
+#include "storage/appsettings.h"
+#include "storage/sqliteglossary.h"
 #include "core/log.h"
 #include "ui/controller.h"
 #include "services/providers.h"
@@ -59,9 +60,11 @@ int main(int argc, char *argv[])
     auto factory = makeApiFactory(network);
     Log::write(Log::Debug, "services.initialized", {{"translators", factory.catalog().translations.size()},
                {"dictionaries", factory.catalog().dictionaries.size()}, {"elapsed_ms", lifetime.elapsed()}});
-    Session session(capture, factory);
+    SqliteGlossary repository;
+    GlossaryService glossary(factory, repository);
+    Session session(capture, factory, &glossary);
     auto *keys = Shortcuts::create(&app);
-    Controller controller(session, capture, *keys, factory.catalog(),
+    Controller controller(session, glossary, capture, *keys, factory.catalog(),
                           smokeTest ? nullptr : CredentialStore::system());
     Log::write(Log::Debug, "desktop.initialized", {{"ocr_available", controller.hasOcr()},
                {"shortcut_backend", keys->editor().isEmpty() ? QStringLiteral("native") : keys->editor()},

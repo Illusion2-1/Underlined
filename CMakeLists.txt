@@ -22,13 +22,14 @@ qt_standard_project_setup(REQUIRES 6.5)
 
 set(QT_QML_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/qml")
 add_subdirectory(src/core)
+add_subdirectory(src/storage)
 add_subdirectory(src/services)
 add_subdirectory(src/desktop)
 add_subdirectory(src/ui)
 
 qt_add_executable(Underlined src/app/main.cpp)
 target_compile_definitions(Underlined PRIVATE UNDERLINED_VERSION="${PROJECT_VERSION}")
-target_link_libraries(Underlined PRIVATE underlined_services underlined_ui underlined_uiplugin)
+target_link_libraries(Underlined PRIVATE underlined_storage underlined_services underlined_ui underlined_uiplugin)
 set_target_properties(Underlined PROPERTIES
     WIN32_EXECUTABLE TRUE
     MACOSX_BUNDLE TRUE

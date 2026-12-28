@@ -1,6 +1,9 @@
+#include "storage/usagestore.h"
+#include "storage/sqliteglossary.h"
+#include "core/application/glossaryservice.h"
 #include "support/fakes.h"
 #include "support/fakenetwork.h"
-#include "core/appsettings.h"
+#include "storage/appsettings.h"
 #include "services/providers.h"
 #include "services/inference/chatgpt/profiles.h"
 #include "ui/controller.h"
@@ -113,13 +116,15 @@ private slots:
         ScreenCapture screen;
         FakeCapture capture;
         FakeFactory factory;
-        Session session(capture, factory);
+        SqliteGlossary repository;
+        GlossaryService glossary(factory, repository);
+        Session session(capture, factory, &glossary);
         TestShortcuts keys;
         FakeNetwork network;
         const auto catalog = makeApiFactory(network).catalog();
         auto vault = std::make_shared<TestVault>();
         {
-            Controller controller(session, screen, keys, catalog, vault);
+            Controller controller(session, glossary, screen, keys, catalog, vault);
             QTRY_VERIFY(!controller.keyringBusy());
             controller.apply({{"keys", QVariantMap{{"DEEPL_AUTH_KEY", "stored-secret"}, {"BAD", "unused"}}}});
             QTRY_VERIFY(!controller.keyringBusy());
@@ -128,7 +133,7 @@ private slots:
             QCOMPARE(stored.size(), 1);
             QCOMPARE(stored.value("DEEPL_AUTH_KEY").toString(), "stored-secret");
         }
-        Controller controller(session, screen, keys, catalog, vault);
+        Controller controller(session, glossary, screen, keys, catalog, vault);
         QTRY_VERIFY(!controller.keyringBusy());
         QVERIFY(!QJsonDocument::fromVariant(controller.preferences()).toJson().contains("secret"));
         controller.apply({{"keys", QVariantMap{{"DEEPL_AUTH_KEY", " "}}}});
@@ -157,7 +162,7 @@ private slots:
         for (const auto &key : AppSettings().allKeys())
             QVERIFY(!AppSettings().value(key).toString().contains("secret"));
         vault->data = std::nullopt;
-        Controller unavailable(session, screen, keys, catalog, vault);
+        Controller unavailable(session, glossary, screen, keys, catalog, vault);
         QTRY_VERIFY(!unavailable.keyringBusy());
         QVERIFY(!unavailable.preferences().value("storeAvailable").toBool());
         unavailable.apply({{"keys", QVariantMap{{"OPENAI_API_KEY", "temporary"}}}});
@@ -169,9 +174,11 @@ private slots:
         ScreenCapture screen;
         FakeNetwork network;
         auto factory = makeApiFactory(network);
-        Session session(screen, factory);
+        SqliteGlossary repository;
+        GlossaryService glossary(factory, repository);
+        Session session(screen, factory, &glossary);
         TestShortcuts keys;
-        Controller controller(session, screen, keys, factory.catalog());
+        Controller controller(session, glossary, screen, keys, factory.catalog());
         controller.apply({{"translationId", "deepl-free"}, {"keys", QVariantMap{{"DEEPL_AUTH_KEY", "test"}}},
                           {"baseUrls", QVariantMap{{"deepl-free", "https://proxy.example/deepl/v2"}}}});
         QVERIFY(!network.reply);
@@ -244,10 +251,12 @@ private slots:
         saved.setValue("english", true);
         ScreenCapture capture;
         FakeFactory factory;
-        Session session(capture, factory);
+        SqliteGlossary repository;
+        GlossaryService glossary(factory, repository);
+        Session session(capture, factory, &glossary);
         std::unique_ptr<Shortcuts> keys(Shortcuts::create(nullptr));
         FakeNetwork network;
-        Controller controller(session, capture, *keys, makeApiFactory(network).catalog());
+        Controller controller(session, glossary, capture, *keys, makeApiFactory(network).catalog());
         auto values = controller.preferences();
         QCOMPARE(values["credentials"].toList().size(), 2);
         values.insert("keys", QVariantMap{{"OPENAI_API_KEY", "demo-secret"}, {"DEEPL_AUTH_KEY", "demo-secret"}});
@@ -298,7 +307,9 @@ private slots:
         ScreenCapture capture;
         FakeNetwork network;
         auto factory = makeApiFactory(network);
-        Session session(capture, factory);
+        SqliteGlossary repository;
+        GlossaryService glossary(factory, repository);
+        Session session(capture, factory, &glossary);
         std::unique_ptr<Shortcuts> keys(Shortcuts::create(nullptr));
         AppSettings store;
         store.setValue("uiLanguage", "unknown");
@@ -306,7 +317,7 @@ private slots:
         store.setValue("ocr", "jpn");
         const QString baseUrl = "https://gateway.example/v1";
         {
-            Controller controller(session, capture, *keys, factory.catalog());
+            Controller controller(session, glossary, capture, *keys, factory.catalog());
             QCOMPARE(controller.preferences()["uiLanguage"].toString(), "zh-CN");
             emit keys->bindings({}, {}, "shortcuts.failed");
             QCOMPARE(controller.shortcuts().first(), "未绑定");
@@ -318,7 +329,7 @@ private slots:
             QCOMPARE(controller.preferences()["ocr"].toString(), "jpn");
             QCOMPARE(store.value("baseUrls/openai-responses").toString(), baseUrl);
         }
-        Controller restored(session, capture, *keys, factory.catalog());
+        Controller restored(session, glossary, capture, *keys, factory.catalog());
         const auto prefs = restored.preferences();
         QCOMPARE(prefs["uiLanguage"].toString(), "en");
         QCOMPARE(prefs["baseUrls"].toMap()["openai-responses"].toString(), baseUrl);
@@ -340,10 +351,12 @@ private slots:
         ScreenCapture capture;
         FakeNetwork network;
         auto factory = makeApiFactory(network);
-        Session session(capture, factory);
+        SqliteGlossary repository;
+        GlossaryService glossary(factory, repository);
+        Session session(capture, factory, &glossary);
         TestShortcuts keys;
         {
-            Controller controller(session, capture, keys, factory.catalog());
+            Controller controller(session, glossary, capture, keys, factory.catalog());
             QCOMPARE(controller.logLevels(), QStringList({"debug", "info", "warn", "error"}));
             QCOMPARE(controller.logLevel(), "info");
             QVERIFY(!controller.setLogLevel("off"));
@@ -401,7 +414,7 @@ private slots:
                 root->grabWindow().save("settings-system-en-small.png");
             }
         }
-        Controller restored(session, capture, keys, factory.catalog());
+        Controller restored(session, glossary, capture, keys, factory.catalog());
         QCOMPARE(restored.logLevel(), "error");
     }
 
@@ -411,12 +424,14 @@ private slots:
         FakeCapture capture;
         FakeNetwork network;
         auto factory = makeApiFactory(network);
-        Session session(capture, factory);
+        SqliteGlossary repository;
+        GlossaryService glossary(factory, repository);
+        Session session(capture, factory, &glossary);
         TestShortcuts keys;
         AppSettings store;
         store.setValue("reasoningEffort/openai-responses", "invalid");
         store.setValue("reasoningEffort/chatgpt", "low");
-        Controller controller(session, screen, keys, factory.catalog());
+        Controller controller(session, glossary, screen, keys, factory.catalog());
         QQmlApplicationEngine engine;
         engine.setInitialProperties({{"controller", QVariant::fromValue(&controller)}});
         engine.loadFromModule("Underlined", "Main");
@@ -505,10 +520,12 @@ private slots:
         ScreenCapture screen;
         FakeNetwork network;
         auto factory = makeApiFactory(network);
-        Session session(screen, factory);
+        SqliteGlossary repository;
+        GlossaryService glossary(factory, repository);
+        Session session(screen, factory, &glossary);
         TestShortcuts keys;
         auto vault = std::make_shared<TestVault>();
-        Controller controller(session, screen, keys, factory.catalog(), vault);
+        Controller controller(session, glossary, screen, keys, factory.catalog(), vault);
         QCOMPARE(vault->reads, 0);
         QCOMPARE(network.request.url(), QUrl("https://api.openai.com/v1/models"));
         QCOMPARE(network.request.rawHeader("Authorization"), "Bearer only-oauth");
@@ -573,10 +590,12 @@ private slots:
         ScreenCapture screen;
         FakeNetwork network;
         auto factory = makeApiFactory(network);
-        Session session(screen, factory);
+        SqliteGlossary repository;
+        GlossaryService glossary(factory, repository);
+        Session session(screen, factory, &glossary);
         TestShortcuts keys;
         {
-            Controller controller(session, screen, keys, factory.catalog());
+            Controller controller(session, glossary, screen, keys, factory.catalog());
             QQmlApplicationEngine engine;
             engine.setInitialProperties({{"controller", QVariant::fromValue(&controller)}});
             engine.loadFromModule("Underlined", "Main");
@@ -630,7 +649,7 @@ private slots:
         FakeNetwork disconnected;
         auto vault = std::make_shared<TestVault>();
         vault->data = R"({"OPENAI_API_KEY":"stored"})";
-        Controller restored(session, screen, keys, makeApiFactory(disconnected).catalog(), vault);
+        Controller restored(session, glossary, screen, keys, makeApiFactory(disconnected).catalog(), vault);
         QVERIFY(!restored.keyringBusy());
         QCOMPARE(restored.preferences()["translationId"].toString(), "bergamot");
         QCOMPARE(restored.preferences()["offlineModel"].toString(), "zh-Hans_en");
@@ -666,9 +685,11 @@ private slots:
         FakeCapture capture;
         FakeNetwork network;
         auto factory = makeApiFactory(network);
-        Session session(capture, factory);
+        SqliteGlossary repository;
+        GlossaryService glossary(factory, repository);
+        Session session(capture, factory, &glossary);
         TestShortcuts keys;
-        Controller controller(session, screen, keys, factory.catalog());
+        Controller controller(session, glossary, screen, keys, factory.catalog());
         controller.apply({{"translationId", "deepl-free"}, {"keys", QVariantMap{{"DEEPL_AUTH_KEY", "test"}}}});
         QQmlApplicationEngine engine;
         engine.setInitialProperties({{"controller", QVariant::fromValue(&controller)}});
@@ -725,8 +746,10 @@ private slots:
         TestShortcuts keys;
         FakeNetwork network;
         auto factory = makeApiFactory(network);
-        Session session(capture, factory);
-        Controller controller(session, screen, keys, factory.catalog());
+        SqliteGlossary repository;
+        GlossaryService glossary(factory, repository);
+        Session session(capture, factory, &glossary);
+        Controller controller(session, glossary, screen, keys, factory.catalog());
         QQmlApplicationEngine engine;
         engine.setInitialProperties({{"controller", QVariant::fromValue(&controller)}});
         engine.loadFromModule("Underlined", "Main");
@@ -766,17 +789,21 @@ private slots:
         click("saveTerm");
         QTRY_COMPARE(item("termList")->property("count").toInt(), 1);
         QVERIFY(controller.saveTerm(0, "Helios", "赫利俄斯"));
-        session.glossary.record("Eos sails", {{"Eos", "领航员，与赫利俄斯同船。"}});
+        glossary.record("Eos sails", {{"Eos", "领航员，与赫利俄斯同船。"}});
         QTRY_COMPARE(item("termList")->property("count").toInt(), 3);
         preview("glossary.png");
         QTRY_VERIFY(item("term-3"));
+        // A new delegate can already exist while ListView is still laying out its rows.
+        QSignalSpy rendered(root, &QQuickWindow::frameSwapped);
+        root->update();
+        QTRY_VERIFY(!rendered.isEmpty());
         click("term-3");
         QTRY_VERIFY(item("termContexts"));
         QCOMPARE(item("termContexts")->property("count").toInt(), 1);
         preview("glossary-term.png");
         item("termTranslation")->setProperty("text", "厄俄斯");
         click("saveTerm");
-        QTRY_COMPARE(session.glossary.lookup("Eos").matches.first().translation, "厄俄斯");
+        QTRY_COMPARE(glossary.lookup("Eos").matches.first().translation, "厄俄斯");
         item("termSearch")->setProperty("text", "新星");
         QTRY_COMPARE(item("termList")->property("count").toInt(), 1);
         item("termSearch")->setProperty("text", "");
@@ -800,11 +827,13 @@ private slots:
     {
         ScreenCapture capture;
         FakeFactory factory;
-        Session session(capture, factory);
+        SqliteGlossary repository;
+        GlossaryService glossary(factory, repository);
+        Session session(capture, factory, &glossary);
         auto keys = std::make_unique<TestShortcuts>();
         FakeNetwork network;
         auto vault = std::make_shared<TestVault>();
-        Controller controller(session, capture, *keys, makeApiFactory(network).catalog(), vault);
+        Controller controller(session, glossary, capture, *keys, makeApiFactory(network).catalog(), vault);
         QTRY_VERIFY(!controller.keyringBusy());
         keys->bind();
         QQmlApplicationEngine engine;

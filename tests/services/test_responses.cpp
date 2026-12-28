@@ -1,5 +1,5 @@
 #include "services/providers.h"
-#include "services/inference/openai/tools.h"
+#include "services/inference/openai/codec.h"
 #include "support/fakes.h"
 #include "support/fakenetwork.h"
 #include <QJsonArray>
@@ -403,8 +403,14 @@ private slots:
 
     void invalidCalls()
     {
-        const auto rejected = [](const QJsonArray &items) {
-            return !OpenAI::readToolCalls(response(items), InferenceTask::Both);
+        const auto invalidResponse = [](const QJsonDocument &body) {
+            InferenceInput input{};
+            input.task = InferenceTask::Both;
+            OpenAI::Codec codec(input, OpenAI::Route::ApiKey);
+            return std::holds_alternative<Inference::Failure>(codec.complete(body));
+        };
+        const auto rejected = [&](const QJsonArray &items) {
+            return invalidResponse(response(items));
         };
         QVERIFY(rejected({}));
         QVERIFY(rejected({message()}));
@@ -426,7 +432,7 @@ private slots:
         QVERIFY(rejected({invalid}));
         auto partial = response({translation()}).object();
         partial["status"] = "incomplete";
-        QVERIFY(!OpenAI::readToolCalls(QJsonDocument(partial), InferenceTask::Both));
+        QVERIFY(invalidResponse(QJsonDocument(partial)));
     }
 };
 

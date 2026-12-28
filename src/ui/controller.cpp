@@ -1,5 +1,6 @@
 #include "controller.h"
-#include "core/appsettings.h"
+#include "storage/appsettings.h"
+#include "storage/usagestore.h"
 #include "core/log.h"
 #include <QClipboard>
 #include <QDateTime>
@@ -29,9 +30,10 @@ QVariantList dictionaryModel(const QList<DictionaryEntry> &entries)
 }
 }
 
-Controller::Controller(Session &session, ScreenCapture &capture, Shortcuts &keys, const ApiCatalog &catalog,
+Controller::Controller(Session &session, GlossaryService &terms, ScreenCapture &capture, Shortcuts &keys,
+                       const ApiCatalog &catalog,
                        std::shared_ptr<CredentialStore> vault)
-    : vault(std::move(vault)), session(session), capture(capture), hotkeys(keys), catalog(catalog)
+    : vault(std::move(vault)), session(session), terms(terms), capture(capture), hotkeys(keys), catalog(catalog)
 {
     AppSettings store;
     preferredLogLevel = store.logLevel();
@@ -80,7 +82,7 @@ Controller::Controller(Session &session, ScreenCapture &capture, Shortcuts &keys
     settings.closeOnClickOutside = store.value("closeOnClickOutside", settings.closeOnClickOutside).toBool();
     settings.language = languages.supportedId("targets", store.value("language").toString());
     settings.ocrLanguages = languages.supportedId("ocr", store.value("ocr").toString());
-    connect(&session.glossary, &Glossary::changed, this, &Controller::glossaryChanged);
+    connect(&terms, &GlossaryService::changed, this, &Controller::glossaryChanged);
     configureGlossary();
     Log::write(Log::Info, "settings.loaded", settingsLogFields());
     if (settings.usesChatGpt())
@@ -135,9 +137,37 @@ Controller::Controller(Session &session, ScreenCapture &capture, Shortcuts &keys
     });
 }
 
+QVariantList Controller::usage() const
+{
+    return Usage::history();
+}
+
+QVariantMap Controller::glossary() const
+{
+    const auto &data = terms.snapshot();
+    const auto &book = data.active;
+    QVariantList books;
+    for (const auto &item : data.books)
+        books.append(QVariantMap{{"id", item.id}, {"name", item.name}});
+    QVariantMap current;
+    if (book.id) {
+        current = {{"id", book.id}, {"name", book.name}, {"description", book.description},
+                   {"threshold", book.threshold}, {"apiModel", book.models.value("openai-responses")},
+                   {"chatModel", book.models.value("chatgpt")}};
+    }
+    QVariantList entries;
+    for (const auto &entry : data.entries) {
+        entries.append(QVariantMap{{"id", entry.id}, {"source", entry.source}, {"translation", entry.translation},
+                                   {"automatic", entry.automatic}, {"contextCount", entry.contextCount}});
+    }
+    return {{"books", books}, {"active", book.id}, {"book", current}, {"entries", entries},
+            {"language", data.language}, {"inference", terms.canInfer()}, {"resolving", terms.resolving()},
+            {"failed", terms.failed()}, {"error", terms.error()}};
+}
+
 void Controller::configureGlossary()
 {
-    session.glossary.configure(settings, catalog.inferenceIds.contains(settings.translator));
+    terms.configure(settings, catalog.inferenceIds.contains(settings.translator));
 }
 
 QVariantMap Controller::preferences() const

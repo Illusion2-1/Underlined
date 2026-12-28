@@ -20,13 +20,16 @@ struct TermObservation {
     }
 };
 
-// Only the matching terms travel with a selection. Resolution is a separate,
-// single-term task and carries summaries instead of the original selection.
+// Only matches for the current selection travel with a foreground lookup.
 struct Terminology {
     bool enabled = false;
     QString description;
     QList<TermMatch> matches;
+};
+
+// A separate background task carries summaries, never the full selection.
+struct TermResolutionInput {
+    QString description;
     QStringList contexts;
     QString model;
-    bool resolving() const { return !contexts.isEmpty(); }
 };

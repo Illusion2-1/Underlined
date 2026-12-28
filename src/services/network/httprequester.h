@@ -1,6 +1,6 @@
 #pragma once
 
-#include "core/requestfactory.h"
+#include "core/ports/requestfactory.h"
 #include <QJsonDocument>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>

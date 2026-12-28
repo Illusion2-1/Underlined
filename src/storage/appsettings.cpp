@@ -1,6 +1,7 @@
 #include "appsettings.h"
-#include "apicatalog.h"
-#include "log.h"
+#include "core/ports/apicatalog.h"
+#include "usagestore.h"
+#include "core/log.h"
 #include <QDir>
 #include <QFileInfo>
 #include <QStandardPaths>

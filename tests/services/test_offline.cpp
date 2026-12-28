@@ -1,6 +1,8 @@
+#include "storage/sqliteglossary.h"
+#include "core/application/glossaryservice.h"
 #include "services/providers.h"
 #include "services/translation/bergamot/models.h"
-#include "core/appsettings.h"
+#include "storage/appsettings.h"
 #include "support/fakenetwork.h"
 #include "support/fakes.h"
 #include <QStandardPaths>
@@ -139,7 +141,9 @@ private slots:
         FakeNetwork disconnected;
         auto offline = makeApiFactory(disconnected);
         FakeCapture capture;
-        Session session(capture, offline);
+        SqliteGlossary repository;
+        GlossaryService glossary(offline, repository);
+        Session session(capture, offline, &glossary);
         Settings settings;
         settings.translator = "bergamot";
         settings.dictionary = "free-dictionary";
@@ -172,10 +176,10 @@ private slots:
             QVERIFY(!disconnected.reply);
         }
         if (id.startsWith("en_")) {
-            session.glossary.configure(settings, false);
-            QVERIFY(session.glossary.saveBook(0, "Voyage", {}, 3, "bergamot", {}));
-            QVERIFY(session.glossary.saveTerm(0, "Eos", "★"));
-            QVERIFY(session.glossary.saveTerm(0, "Nova", {}));
+            glossary.configure(settings, false);
+            QVERIFY(glossary.saveBook(0, "Voyage", {}, 3, "bergamot", {}));
+            QVERIFY(glossary.saveTerm(0, "Eos", "★"));
+            QVERIFY(glossary.saveTerm(0, "Nova", {}));
             session.begin(CaptureMode::Text, settings);
             capture.select("I saw Eos and Nova today.");
             QTRY_COMPARE_WITH_TIMEOUT(measured.size(), 1, 30000);

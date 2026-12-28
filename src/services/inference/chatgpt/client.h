@@ -2,7 +2,7 @@
 
 #include "oauth.h"
 #include "profiles.h"
-#include "core/types.h"
+#include "core/domain/types.h"
 #include "services/network/httprequester.h"
 #include <QPointer>
 

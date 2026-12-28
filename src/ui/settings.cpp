@@ -1,5 +1,5 @@
 #include "controller.h"
-#include "core/appsettings.h"
+#include "storage/appsettings.h"
 #include "core/log.h"
 #include <QElapsedTimer>
 #include <QFutureWatcher>

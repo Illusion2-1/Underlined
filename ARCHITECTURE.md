@@ -1,17 +1,25 @@
 # Underlined 的模块与扩展
 
-应用入口 [src/app/main.cpp](src/app/main.cpp) 负责创建网络管理器、注册服务、注入会话和加载 QML。各层拥有自己的 CMake 目标，核心层依赖 Qt Core、Qt SQL 和 Conan 提供的 tl::expected。
+应用入口 [src/app/main.cpp](src/app/main.cpp) 负责创建网络管理器、注册服务、注入会话和加载 QML。核心层只依赖 Qt Core 和 Conan 提供的 tl::expected。Qt SQL 由存储层私有链接。
 
 | 目录 | CMake 目标 | 职责 |
 | --- | --- | --- |
 | [src/core](src/core) | `underlined_core` | 会话状态、取词和请求工厂接口、服务目录与结果类型 |
+| [src/storage](src/storage) | `underlined_storage` | SQLite 术语仓库、配置文件与用量统计 |
+| [src/services/inference](src/services/inference) | `underlined_inference` | 推理计划、工具定义与参数校验、多轮调用 |
 | [src/services](src/services) | `underlined_services` | 请求工厂、翻译、推理和词典适配器、HTTP 传输 |
 | [Bergamot / Marian](cmake/bergamot/CMakeLists.txt) | `underlined_decoder` | 进程内 CPU 推理、模型加载和释放 |
 | [src/desktop](src/desktop) | `underlined_desktop` | 取词、OCR、全局热键和系统密钥管理器 |
 | [src/ui](src/ui) | `underlined_ui` | 控制器、设置、浮窗定位与 [QML 组件](src/ui/qml) |
 | [src/app](src/app) | `Underlined` | 组装上述模块、启动程序与辅助取词进程 |
 
-服务层与桌面层分别依赖核心层。界面层使用桌面层、核心接口与注册时生成的服务目录，具体 HTTP 协议和模型工具定义留在服务层。
+核心层分为三个目录。
+
+- [domain](src/core/domain) 定义查询、结果、用量、术语表快照和匹配规则。
+- [ports](src/core/ports) 定义取词、请求器、服务目录、术语持久化等接口。
+- [application](src/core/application) 负责划词会话、术语管理与后台定译的生命周期。应用入口将同一个术语服务注入会话和控制器，控制器负责向 QML 暴露数据。
+
+桌面层实现取词接口。存储层实现 [GlossaryRepository](src/core/ports/glossaryrepository.h)，每次修改在一个事务中完成。推理计划和工具可以仅链接核心层运行。具体网络协议和认证实现在 `underlined_services` 中，界面层和服务适配器通过存储层访问本地配置。
 
 ## 应用日志
 
@@ -29,10 +37,10 @@ Log::write(Log::Debug, "capture.reading", {{"session", sessionId}});
 
 ## 一次划词
 
-1. 系统热键和仪表盘按钮都调用 `Controller::begin`。[Session](src/core/session.cpp) 结束上一轮工作，记录设置快照并进入 `Selecting`。
+1. 系统热键和仪表盘按钮都调用 `Controller::begin`。[Session](src/core/application/session.cpp) 结束上一轮工作，记录设置快照并进入 `Selecting`。
 2. [ScreenCapture](src/desktop/screencapture.cpp) 选择目标屏幕。直接划词优先由源程序选中和高亮文字，截图模式由 QML 记录矩形。程序保存松手位置作为结果窗锚点，进入 `Reading`。业务坐标使用 Qt 逻辑像素。
 3. Linux 原生划词监听本次新产生的 PRIMARY 选区。Windows 和 macOS 通过子进程读取 UI Automation 或 Accessibility 的已选文本。OCR 先裁剪截图，再通过标准输入把 PNG 交给本机 Tesseract。
-4. 选区有效且缓存未命中时，会话调用 [RequestFactory::create](src/core/requestfactory.h)。创建失败时显示错误。成功后进入 `Waiting`，连接结果信号并调用 `Requester::start()`。
+4. 选区有效且缓存未命中时，会话调用 [RequestFactory::create](src/core/ports/requestfactory.h)。创建失败时显示错误。成功后进入 `Waiting`，连接结果信号并调用 `Requester::start()`。
 5. 请求器通过 `finished(LookupResult, bool retryable)` 返回结构化数据或错误。会话分别缓存译文和词典条目，在 `Showing` 阶段展示当前视图。网络错误、超时和 HTTP 5xx 会进入 `Retryable`，允许用户用原选区和设置重试，保留另一视图已取得的结果。关闭回到 `Idle`，清空选区数据。
 
 [结果窗](src/ui/qml/Result.qml) 在标题区启动系统拖动。Wayland 下小窗位于全屏透明窗口中，[Controller::place](src/ui/controller.cpp) 同步移动卡片和可接收鼠标输入的区域。拖动后按当前位置适应内容高度，下一次划词再使用新锚点。启用点击外部关闭时，仅在首次显示小窗时请求激活，失去焦点后关闭。
@@ -55,7 +63,7 @@ Log::write(Log::Debug, "capture.reading", {{"session", sessionId}});
 
 [设置页](src/ui/qml/Preferences.qml) 按翻译和词典所选服务的 `keyEnv` 分组，只提交活动表单。ChatGPT 使用独立的[账号面板](src/ui/qml/ChatGptPanel.qml)，翻译和词典共用登录状态。切换服务会保留未提交的输入。主窗口的导航指示器和三个页面共用 `Main.slide` 动画进度，切换时保留页面实例。
 
-[AppSettings](src/core/appsettings.cpp) 将 [设置读写](src/ui/settings.cpp) 和用量统计统一到 `QStandardPaths::GenericConfigLocation` 下的 `.Underlined/settings.ini`。文件首次创建时，按白名单导入旧 QSettings 的服务、语言、模型、合法基础地址和每日数值，保留原存储。测试模式使用临时目录。
+[AppSettings](src/storage/appsettings.cpp) 将 [设置读写](src/ui/settings.cpp) 和用量统计统一到 `QStandardPaths::GenericConfigLocation` 下的 `.Underlined/settings.ini`。文件首次创建时，按白名单导入旧 QSettings 的服务、语言、模型、合法基础地址和每日数值，保留原存储。测试模式使用临时目录。
 
 API 密钥通过 [CredentialStore](src/desktop/credentialstore.h) 在后台线程读写。一个应用条目保存用户明确提交的密钥集合，支持一次替换多份密钥，移除最后一份时删除条目。Windows 使用通用凭据，macOS 使用 Security 框架，Linux 通过标准输入将数据传给 `secret-tool`。读失败和条目不存在分别处理。已保存的密钥优先于同名环境变量。QML 的 `preferences` 只提供凭据名称与状态。保存时先校验地址，再写入密钥管理器，成功后才更新普通设置并发出 `saveFinished`。冒烟测试不访问系统凭据，界面测试使用注入的内存实现。
 
@@ -63,7 +71,7 @@ API 密钥通过 [CredentialStore](src/desktop/credentialstore.h) 在后台线�
 
 [HttpRequester](src/services/network/httprequester.cpp) 和 [OpenAI 流请求器](src/services/inference/openai/stream.cpp) 统计请求体和响应体大小。流请求器累计各分片字节数，从终止事件读取 Token 用量，使用 API 密钥时还读取限额响应头。会话只对仍有效的已结束请求发出一次 `measured`，携带结果类型和成功翻译的原文码点数。取消、过期响应及缓存切换不会重复计数。
 
-[Usage](src/core/usage.cpp) 按本地日期写入 `usage/YYYY-MM-DD`，读取时清理超过 30 天的记录并补齐空白日期。[用量图](src/ui/qml/UsagePanel.qml) 可切换时间段和指标。账户配额只驻留内存。支持手动刷新的适配器可在 `ApiInfo.fetchQuota` 注册查询函数，接收验证后的地址、对应凭据、生命周期上下文与回调。切换服务、密钥或地址会使旧查询失效。
+[Usage](src/storage/usagestore.cpp) 按本地日期写入 `usage/YYYY-MM-DD`，读取时清理超过 30 天的记录并补齐空白日期。[用量图](src/ui/qml/UsagePanel.qml) 可切换时间段和指标。账户配额只驻留内存。支持手动刷新的适配器可在 `ApiInfo.fetchQuota` 注册查询函数，接收验证后的地址、对应凭据、生命周期上下文与回调。切换服务、密钥或地址会使旧查询失效。
 
 ## 请求工厂
 
@@ -77,7 +85,7 @@ API 密钥通过 [CredentialStore](src/desktop/credentialstore.h) 在后台线�
 
 注册翻译或推理服务时设置 `ApiInfo.defaultBaseUrl` 即可在设置页生成地址输入框。工厂按服务 ID 选取覆盖值或默认值，验证并补齐末尾斜杠。适配器调用 `input.baseUrl.resolved(...)` 时使用相对路径以保留代理前缀。推理服务的两种视图共用地址。
 
-[HttpRequester](src/services/network/httprequester.cpp) 处理普通 JSON 请求，[OpenAI::Stream](src/services/inference/openai/stream.cpp) 处理 Responses 事件流。两者各自管理超时、重定向策略、错误和取消，具体服务的返回值最终转换为 [LookupOutput](src/core/lookupresult.h)。
+[HttpRequester](src/services/network/httprequester.cpp) 处理普通 JSON 请求，[OpenAI::Stream](src/services/inference/openai/stream.cpp) 处理 Responses 事件流。两者各自管理超时、重定向策略、错误和取消，具体服务的返回值最终转换为 [LookupOutput](src/core/domain/lookupresult.h)。
 
 ## 内嵌离线翻译
 
@@ -95,13 +103,21 @@ API 密钥通过 [CredentialStore](src/desktop/credentialstore.h) 在后台线�
 2. [账号](src/services/inference/chatgpt/client.cpp) 按已签发的 client ID 区分注册，校验成功后才切换账号。按[会话指南](https://developers.openai.com/siwc/token-sharing-open-source/profiles-and-sessions)在即将过期时按需刷新令牌，使用文件锁串行化刷新和[原子写入](src/services/inference/chatgpt/profiles.cpp)。退出时停止请求并尝试撤销会话。认证、密钥集与撤销地址固定为 [OpenAI 发现文档](https://auth.openai.com/.well-known/openid-configuration)公布的 HTTPS 地址。
 3. [模型与推理](https://developers.openai.com/siwc/token-sharing-open-source/models-and-inference)固定使用 `GET https://api.openai.com/v1/models` 和 `POST https://api.openai.com/v1/responses`，不跟随重定向。只展示 `visibility=list` 的模型。遵循[预览限制](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations)，输入是用户消息数组，函数放入 `underlined` 命名空间，使用 `tool_choice: required`、`store: false` 和 `stream: true`。仅在 SSE 收到 `response.completed` 后复用下述工具校验。流中断、失败或不完整时丢弃部分内容。
 
+## 推理任务和工具
+
+[ApiFactory](src/services/apifactory.cpp) 根据视图和首次查询标记选择 `Translation`、`Dictionary` 或 `Both`。后台定译使用独立的 `Lookup::resolution` 传入描述、语境和模型，工厂只把它分派给推理服务。
+
+[InferenceRun](src/services/inference/inferencerun.cpp) 为每次请求维护一份 `InferencePlan`，其中包括本轮提示词、输入、允许调用的工具和预览策略。模型返回后，`advance` 处理解析结果，返回下一轮指令、最终 `LookupOutput` 或失败原因。切换结果视图和缺项补查仍由会话负责。
+
+[ToolSpec](src/services/inference/tools/tool.h) 把名称、描述、参数 Schema 和解码函数放在一起。每轮只用一份 [ToolSet](src/services/inference/tools/tool.cpp) 声明和校验可用工具。新增工具时，在 [tools](src/services/inference/tools) 中定义参数和类型化返回值，在推理计划中选择它并处理结果。工具处理函数不访问网络、会话和数据库。
+
 ## OpenAI Responses 工具约定
 
 翻译推理强度按服务 ID 保存到 `reasoningEffort/<id>`。工厂只在 `Translation` 和 `Both` 请求中传递该值。选择「模型默认」或读到无效配置时省略 `reasoning.effort`。
 
-两种认证方式均请求 SSE。流请求器按输出索引和条目 ID 区分并行调用，从 `write_translation` 的参数增量中解码可显示的译文，尚无译文时可显示服务返回的文本或推理摘要。它通过 `preview` 发送当前完整预览，词典参数不参与预览。会话仅在翻译视图展示预览，完成或取消后清空，预览不写入结果缓存或日志。只有 API 密钥模式兼容忽略 `stream` 并直接返回完整 JSON 的服务。
+两种认证方式均请求 SSE。[Preview](src/services/inference/openai/preview.cpp) 按输出索引和条目 ID 区分并行调用，从 `write_translation` 的参数增量中解码可显示的译文，尚无译文时可显示服务返回的文本或推理摘要。流请求器通过 `preview` 发送当前完整预览，词典参数不参与预览。会话仅在翻译视图展示预览，完成或取消后清空，预览不写入结果缓存或日志。只有 API 密钥模式兼容忽略 `stream` 并直接返回完整 JSON 的服务。
 
-[工具定义及校验](src/services/inference/openai/tools.cpp) 遵循 [Responses 函数调用协议](https://developers.openai.com/api/docs/guides/function-calling)。程序仅接受完成的响应，从 `function_call.arguments` 解码 JSON。`glossary` 的查询结果作为下一轮输入，其他工具直接返回最终结果。普通消息、推理内容和 Markdown 都不作为结果来源。
+[Codec](src/services/inference/openai/codec.cpp) 负责请求体、命名空间、工具调用及历史回放，遵循 [Responses 函数调用协议](https://developers.openai.com/api/docs/guides/function-calling)。程序仅接受完成的响应，从 `function_call.arguments` 解码 JSON。`glossary` 的查询结果作为下一轮输入，其他工具直接返回最终结果。普通消息、推理内容和 Markdown 都不作为结果来源。
 
 | 工具 | 必填字段 | 写入位置 |
 | --- | --- | --- |
@@ -118,19 +134,19 @@ API 密钥通过 [CredentialStore](src/desktop/credentialstore.h) 在后台线�
 
 ## 术语表和关联语境
 
-[Glossary](src/core/glossary.cpp) 由会话持有，控制器在加载设置、凭据或切换账号时更新它使用的设置。SQLite 文件 `glossaries.sqlite` 中的 `books` 用部分唯一索引限制活动表数量。`terms` 按术语表、目标语言和原词唯一，空译法表示待定。`contexts` 以词条 ID 外键关联，按词条和规范化选区的 SHA-256 指纹去重，级联删除。每条摘要最长 480 个 UTF-16 单元，每词最多 20 条。列表只加载条数，打开词条或发起定译时才按 ID 读取摘要。
+控制器在加载设置、凭据或切换账号时更新 [GlossaryService](src/core/application/glossaryservice.cpp) 的配置。[SqliteGlossary](src/storage/sqliteglossary.cpp) 读写 SQLite 文件 `glossaries.sqlite`。`books` 用部分唯一索引限制活动表数量。`terms` 按术语表、目标语言和原词唯一，空译法表示待定。`contexts` 以词条 ID 外键关联，按词条和规范化选区的 SHA-256 指纹去重，级联删除。每条摘要最长 480 个 UTF-16 单元，每词最多 20 条。列表只加载条数，打开词条或发起定译时才按 ID 读取摘要。
 
-1. [Session](src/core/session.cpp) 在译文请求前匹配活动表的原词，优先使用同一位置最长的完整匹配。DeepL 使用 [XML 忽略标签](https://developers.deepl.com/docs/translate/translating-xml) 和编号保护命中范围，离线引擎仅翻译未命中范围。词典请求不附带术语表。
-2. [GlossaryTurn](src/services/inference/openai/tools.cpp) 在启用术语表的模型翻译前要求一次批量 `glossary` 调用，最多 32 个候选。只接收选区内的词和简短语境，忽略已定词、重复词和不在原文的候选。按 [Responses 工具协议](https://developers.openai.com/api/docs/guides/function-calling) 在 `input` 中回送原始用户消息、推理项、工具调用及对应 `call_id` 的 `function_call_output`。两条认证路径都保持 `store: false`。术语查询不产生可见预览，后续只预览 `write_translation` 参数。
+1. [Session](src/core/application/session.cpp) 在译文请求前匹配活动表的原词，优先使用同一位置最长的完整匹配。DeepL 使用 [XML 忽略标签](https://developers.deepl.com/docs/translate/translating-xml) 和编号保护命中范围，离线引擎仅翻译未命中范围。词典请求不附带术语表。
+2. [InferenceRun](src/services/inference/inferencerun.cpp) 在启用术语表的模型翻译前要求一次批量 `glossary` 调用，最多 32 个候选。只接收选区内的词和简短语境，忽略已定词、重复词和不在原文的候选。按 [Responses 工具协议](https://developers.openai.com/api/docs/guides/function-calling) 在 `input` 中回送原始用户消息、推理项、工具调用及对应 `call_id` 的 `function_call_output`。两条认证路径都保持 `store: false`。术语查询不产生可见预览，后续只预览 `write_translation` 参数。
 3. 译文须包含固定译法及待定原词。缺失时最多重做一次结果写入。取消、失败和仅返回词典的响应不会提交语境。有效译文连同 `observations` 回到会话后，事务写入词条和摘要。多轮调用累计流量、请求次数与 Token，划词翻译只计一次。
-4. 达到阈值后，独立请求器串行处理活动表中当前目标语言的达标词。每次 `Glossary` 推理任务只提供一个词、关联摘要和全局描述，仅允许 `write_glossary`。定译请求单独统计用量，不更新结果框和翻译计数。失败的词保留语境，可手动重试。关闭结果框不影响后台定译，切表、人工编辑、修改服务设置或切换账号会取消过期任务。写回时再次检查活动表、描述、词条 ID、原词、语言和待定状态。
+4. 达到阈值后，[GlossaryResolver](src/core/application/glossaryresolver.cpp) 使用独立请求器串行处理活动表中当前目标语言的达标词。每次 `Glossary` 推理任务只提供一个词、关联摘要和全局描述，仅允许 `write_glossary`。定译请求单独统计用量，不更新结果框和翻译计数。失败的词保留语境，可手动重试。关闭结果框不影响后台定译，切表、人工编辑、修改服务设置或切换账号会取消过期任务。写回时再次检查活动表、描述、词条 ID、原词、语言和待定状态。
 
 ## 扩展与测试
 
 1. 在 [src/services](src/services) 的对应目录新增适配器，在 [makeApiFactory](src/services/providers.h) 中注册并更新 [服务层构建文件](src/services/CMakeLists.txt)。同一视图的服务 ID 必须唯一。密钥字段留空表示无需密钥，使用同一环境变量名的服务共享凭据。设置页和仪表盘根据目录生成选项。
 2. 新推理服务应分别支持 `Translation`、`Dictionary`、`Both` 和 `Glossary`，在适配器内部将目标协议转换为统一结果。可以复用现有 HTTP 请求器，也可以实现自定义 `Requester`，在销毁时终止未完成的操作。
-3. 更换取词技术时遵守 [Capture](src/core/capture.h) 的 `reading → finished` 或 `cancelled` 信号约定。新增平台时在 [src/desktop](src/desktop) 实现平台接口，在该目录的 CMake 分支中选取源文件，并添加预设和 Conan 配置。
-4. `make test` 运行启动、[会话](tests/core/test_session.cpp)、[日志](tests/core/test_logging.cpp)、[服务](tests/services/test_services.cpp)、[离线翻译](tests/services/test_offline.cpp)、[术语表](tests/services/test_glossary.cpp)、[工具协议](tests/services/test_responses.cpp)、[ChatGPT 授权和流式推理](tests/services/test_chatgpt.cpp)、[桌面](tests/desktop/test_desktop.cpp) 和 [界面](tests/ui/test_ui.cpp) 十组检查。ChatGPT 测试使用临时签名密钥与真实本机回调，不使用个人账号。外部网络由 [FakeNetwork](tests/support/fakenetwork.h) 拦截。安装 Tesseract 和英文语言包后可测试合成截图识别。`UNDERLINED_PREVIEW=1 make test` 在原生构建目录输出仪表盘、设置、译文和词典预览。仪表盘预览使用合成数据，包含空状态、混合服务与小窗口布局。
+3. 更换取词技术时遵守 [Capture](src/core/ports/capture.h) 的 `reading → finished` 或 `cancelled` 信号约定。新增平台时在 [src/desktop](src/desktop) 实现平台接口，在该目录的 CMake 分支中选取源文件，并添加预设和 Conan 配置。
+4. `make test` 运行启动、[会话](tests/core/test_session.cpp)、[日志](tests/core/test_logging.cpp)、[服务](tests/services/test_services.cpp)、[离线翻译](tests/services/test_offline.cpp)、[术语表](tests/services/test_glossary.cpp)、[推理计划与工具](tests/services/test_inference.cpp)、[Responses 协议](tests/services/test_responses.cpp)、[ChatGPT 授权和流式推理](tests/services/test_chatgpt.cpp)、[桌面](tests/desktop/test_desktop.cpp) 和 [界面](tests/ui/test_ui.cpp) 十一组检查。ChatGPT 测试使用临时签名密钥与真实本机回调，不使用个人账号。外部网络由 [FakeNetwork](tests/support/fakenetwork.h) 拦截。安装 Tesseract 和英文语言包后可测试合成截图识别。`UNDERLINED_PREVIEW=1 make test` 在原生构建目录输出仪表盘、设置、译文和词典预览。仪表盘预览使用合成数据，包含空状态、混合服务与小窗口布局。
 
 真实模型测试默认跳过。运行 `UNDERLINED_TEST_MODEL=en_zh-Hans make test` 会把指定模型下载到临时目录，重建请求工厂并拦截网络，验证本机翻译、取消和复用，结束后删除临时文件。如已有对应版本的模型，可同时指定 `UNDERLINED_TEST_MODEL_DIR` 为包含 `model` 和词表文件的目录，测试会复制这些文件并跳过下载。
 

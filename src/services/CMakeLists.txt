@@ -1,4 +1,11 @@
 target_link_libraries(underlined_decoder PRIVATE underlined_core Qt6::Concurrent)
+add_library(underlined_inference STATIC
+    inference/input.h inference/inferencerun.h inference/inferencerun.cpp
+    inference/tools/tool.h inference/tools/tool.cpp
+    inference/tools/translation.cpp inference/tools/dictionary.cpp inference/tools/glossary.cpp
+)
+target_link_libraries(underlined_inference PUBLIC underlined_core)
+
 add_library(underlined_services STATIC
     apifactory.h apifactory.cpp providers.h
     network/httprequester.h network/httprequester.cpp
@@ -8,12 +15,14 @@ add_library(underlined_services STATIC
     inference/chatgpt/oauth.h inference/chatgpt/oauth.cpp
     inference/chatgpt/profiles.h inference/chatgpt/profiles.cpp
     inference/chatgpt/responses.cpp
-    inference/openai/tools.h inference/openai/tools.cpp
+    inference/openai/codec.h inference/openai/codec.cpp
+    inference/openai/preview.h inference/openai/preview.cpp
     translation/deepl.cpp
     translation/bergamot/models.h translation/bergamot/models.cpp
     dictionary/freedictionary.cpp
 )
-target_link_libraries(underlined_services PUBLIC underlined_core Qt6::Network PRIVATE underlined_decoder MbedTLS::mbedcrypto)
+target_link_libraries(underlined_services PUBLIC underlined_inference Qt6::Network
+    PRIVATE underlined_storage underlined_decoder MbedTLS::mbedcrypto)
 if(WIN32)
     target_link_libraries(underlined_services PRIVATE crypt32)
 endif()
