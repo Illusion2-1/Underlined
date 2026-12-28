@@ -1,7 +1,5 @@
 # Underlined 的模块与扩展
 
-本文描述当前实现。近期的性能测量、模块边界评估和分阶段重构建议见[架构优化方案](ARCHITECTURE_PLAN.md)。
-
 应用入口 [src/app/main.cpp](src/app/main.cpp) 负责创建网络管理器、注册服务、注入会话和加载 QML。核心层只依赖 Qt Core 和 Conan 提供的 tl::expected。Qt SQL 由存储层私有链接。Android 入口也直接链接 Qt SQL，以便部署工具找到 SQLite 驱动。
 
 | 目录 | CMake 目标 | 职责 |
@@ -29,7 +27,7 @@
 
 ## 应用日志
 
-主程序在分流 `--read-range` 后调用 [Log::initialize](src/core/log.cpp) 读取日志级别。辅助进程的 stdout 专供选区文本传输。各层通过 [core/log.h](src/core/log.h) 记录事件，使用固定的 `模块.事件` 名称和便于筛选的字段。封装统一添加 UTC 毫秒时间 `time`、进程号 `pid`、`level`、`event`，串行写入 stdout 并逐行刷新。运行方式见[排查问题](README.md#排查问题)。
+主程序在分流 `--read-range` 后调用 [Log::initialize](src/core/log.cpp) 读取日志级别。辅助进程的 stdout 专供选区文本传输。各层通过 [core/log.h](src/core/log.h) 记录事件，使用固定的 `模块.事件` 名称和便于筛选的字段。封装统一添加 UTC 毫秒时间 `time`、进程号 `pid`、`level`、`event`，串行写入 stdout 并逐行刷新。在 Linux 上可用 `UNDERLINED_LOG_LEVEL=debug ./build/linux-x64/Underlined` 临时开启调试日志。
 
 [系统设置](src/ui/qml/SystemSettings.qml) 与快捷键面板共用设置页导航。日志等级由 `Controller::setLogLevel` 单独保存到 `settings.ini` 的 `logLevel`，写入成功后更新原子变量并发出 `logLevelChanged`。这条路径保留服务表单草稿和当前划词会话。启动时按有效的 `UNDERLINED_LOG_LEVEL`、保存的等级、默认值 `info` 依次选择。`off` 仅用于环境变量。
 

@@ -1,0 +1,75 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="320" viewBox="0 0 1120 320" role="img" aria-labelledby="title desc">
+  <title id="title">Underlined</title>
+  <desc id="desc">划选 Eos slipped into orbit. 后，译文小窗显示「曙光号悄然入轨。」</desc>
+  <defs>
+    <clipPath id="banner"><rect width="1120" height="320" rx="24"/></clipPath>
+    <radialGradient id="sky" cx="77%" cy="100%" r="90%">
+      <stop stop-color="#786af6"/>
+      <stop offset=".46" stop-color="#3a358e"/>
+      <stop offset="1" stop-color="#131633"/>
+    </radialGradient>
+    <linearGradient id="planet" x2="0" y2="1">
+      <stop stop-color="#827dff"/>
+      <stop offset=".14" stop-color="#504cd2"/>
+      <stop offset=".5" stop-color="#2d297b"/>
+      <stop offset="1" stop-color="#161940"/>
+    </linearGradient>
+    <linearGradient id="orbit">
+      <stop stop-color="#78f7d7" stop-opacity="0"/>
+      <stop offset=".63" stop-color="#78f7d7"/>
+      <stop offset="1" stop-color="#fff"/>
+    </linearGradient>
+    <pattern id="stars" width="389" height="213" patternUnits="userSpaceOnUse">
+      <g fill="#d5deff">
+        <circle cx="25" cy="81" r="1.4"/><circle cx="126" cy="59" r="1"/><circle cx="243" cy="25" r="1.3"/>
+        <circle cx="56" cy="175" r="1"/><circle cx="310" cy="88" r="1.6"/><circle cx="367" cy="182" r="1"/>
+        <circle cx="221" cy="157" r="1"/><circle cx="177" cy="202" r="1.5"/><circle cx="344" cy="61" r=".9"/>
+      </g>
+    </pattern>
+    <path id="star" d="M0-9Q1-1 8 0 1 1 0 9-1 1-8 0-1-1 0-9"/>
+    <filter id="glow" x="-50%" y="-100%" width="200%" height="300%"><feGaussianBlur stdDeviation="13"/></filter>
+    <filter id="shadow" x="-30%" y="-30%" width="160%" height="175%">
+      <feDropShadow dx="0" dy="10" stdDeviation="12" flood-color="#0c103c" flood-opacity=".4"/>
+    </filter>
+  </defs>
+  <g clip-path="url(#banner)">
+    <rect width="1120" height="320" fill="url(#sky)"/>
+    <rect width="1120" height="320" fill="url(#stars)" opacity=".55"/>
+    <g fill="#bfb9ff">
+      <use href="#star" transform="translate(212 57) scale(.7)"/>
+      <use href="#star" transform="translate(43 229)"/>
+      <use href="#star" transform="translate(566 39) scale(.55)"/>
+      <use href="#star" transform="translate(1061 65) scale(1.2)"/>
+    </g>
+    <g transform="rotate(-8 830 247)">
+      <path d="M110 390Q735 89 1430 363" fill="none" stroke="#a4edff" stroke-width="27" filter="url(#glow)" opacity=".6"/>
+      <path d="M110 390Q735 89 1430 363V500H110Z" fill="url(#planet)" stroke="#c0eaff" stroke-width="3"/>
+    </g>
+    <path d="M-30 264Q335 252 556 162T825-18" fill="none" stroke="#c5d3ff" opacity=".3" stroke-dasharray="5 7"/>
+    <path d="M134 254Q381 231 540 168" fill="none" stroke="url(#orbit)" stroke-width="2.5"/>
+    <circle cx="540" cy="168" r="16" fill="#7df3d1" filter="url(#glow)"/>
+    <use href="#star" transform="translate(540 168) scale(1.65)" fill="#baffec"/>
+
+    <!-- App icon and wordmark -->
+    <g transform="translate(65 96) scale(1.8)">
+      <rect width="48" height="48" rx="12" fill="#5149dd"/>
+      <path fill="#fff" d="M13 9H19V22C19 29 29 29 29 22V9H35V22C35 36 13 36 13 22Z"/>
+      <path fill="#7df3d1" d="M13 36H35V40H13Z"/>
+    </g>
+    <text x="170" y="163" fill="#fff" font-family="Arial, Helvetica, sans-serif" font-size="68" font-weight="bold" letter-spacing="-3">Underlined</text>
+
+    <!-- The ship's name comes from examples/glossary.json. -->
+    <rect x="604" y="51" width="350" height="53" rx="7" fill="#7df3d1"/>
+    <text x="779" y="88" text-anchor="middle" textLength="314" lengthAdjust="spacingAndGlyphs" font-family="Georgia, 'Times New Roman', serif" font-size="36" fill="#141939"><tspan font-style="italic">Eos</tspan> slipped into orbit.</text>
+    <g transform="translate(680 124)" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif">
+      <rect width="375" height="150" rx="18" fill="#fff" stroke="#c7cce0" filter="url(#shadow)"/>
+      <text x="22" y="36" fill="#5149dd" font-size="20" font-weight="bold">译文</text>
+      <text x="270" y="35" fill="#69738a" font-size="17">复制</text>
+      <path d="M334 20l13 13m-13 0 13-13" stroke="#525f7d" stroke-width="2" stroke-linecap="round"/>
+      <text x="22" y="84" fill="#19233f" font-size="30" font-weight="500">曙光号悄然入轨。</text>
+      <text x="22" y="126" fill="#6b758e" font-size="17">右键查看完整释义</text>
+      <path d="M351 139l13-13m-5 13 5-5" stroke="#abb3cb" stroke-width="2" stroke-linecap="round"/>
+    </g>
+    <path d="M943 91 948 134 959 122 969 140 978 135 968 117 985 115Z" fill="#131833" stroke="#fff" stroke-width="3" stroke-linejoin="round"/>
+  </g>
+</svg>

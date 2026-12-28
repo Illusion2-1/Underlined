@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="472" height="28" viewBox="0 0 472 28" role="img" aria-labelledby="title">
+  <title id="title">C++17 · Qt Quick 6.5+ · CMake 3.21+ · Conan 2</title>
+  <g font-family="Arial, Helvetica, sans-serif" font-size="13" font-weight="bold" text-anchor="middle" fill="#fff">
+    <g>
+      <rect width="88" height="28" rx="6" fill="#222742"/>
+      <path fill="#315ec5" d="M58 0H82Q88 0 88 6V22Q88 28 82 28H58Z"/>
+      <path fill="#82beff" d="M16 5 24 9.5V18.5L16 23 8 18.5V9.5Z"/>
+      <path fill="none" stroke="#222742" stroke-width="2.5" d="M19.5 12a4 4 0 1 0 0 4"/>
+      <text x="41" y="19">C++</text>
+      <text x="73" y="19">17</text>
+    </g>
+    <g transform="translate(96)">
+      <rect width="130" height="28" rx="6" fill="#222742"/>
+      <path fill="#137862" d="M87 0H124Q130 0 130 6V22Q130 28 124 28H87Z"/>
+      <path fill="#7df3d1" d="M7 10 11 6H25V18L21 22H7Z"/>
+      <text x="16" y="18" font-size="11" fill="#222742">Qt</text>
+      <text x="56" y="19">Qt Quick</text>
+      <text x="108.5" y="19">6.5+</text>
+    </g>
+    <g transform="translate(234)">
+      <rect width="129" height="28" rx="6" fill="#222742"/>
+      <path fill="#5149dd" d="M79 0H123Q129 0 129 6V22Q129 28 123 28H79Z"/>
+      <path fill="#84bfff" d="M6 22 15 5 14 15Z"/>
+      <path fill="#ff8c96" d="M16 5 24 20 15 15Z"/>
+      <path fill="#7df3d1" d="M7 22 15 16 24 22Z"/>
+      <text x="51" y="19">CMake</text>
+      <text x="104" y="19">3.21+</text>
+    </g>
+    <g transform="translate(371)">
+      <rect width="101" height="28" rx="6" fill="#222742"/>
+      <path fill="#315ec5" d="M76 0H95Q101 0 101 6V22Q101 28 95 28H76Z"/>
+      <path fill="#87e1ff" d="M7 10 15 5 23 10 15 14Z M7 11 14.5 15V23L7 18.5Z"/>
+      <path fill="#568be8" d="M15.5 15 23 11V18.5L15.5 23Z"/>
+      <text x="49" y="19">Conan</text>
+      <text x="88.5" y="19">2</text>
+    </g>
+  </g>
+</svg>
