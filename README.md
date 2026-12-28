@@ -44,3 +44,11 @@
 Linux 构建需要 C++17 编译器、Qt 6.5+、CMake 3.21+、Ninja、Conan 2、pkg-config 及 AT-SPI 2 和 GObject 开发包。用 `make run` 启动应用，`make test` 运行测试。参见[构建预设](CMakePresets.json)和[架构说明](ARCHITECTURE.md)。
 
 </details>
+
+## Credits & Acknowledgements
+
+感谢 [Firefox Translations](https://github.com/mozilla/translations)、[Bergamot](https://github.com/browsermt/bergamot-translator) 和 [Marian](https://github.com/marian-nmt/marian) 的贡献者为离线翻译提供模型和引擎。文字识别则得益于 [Tesseract](https://github.com/tesseract-ocr/tesseract)（Linux）和 [Google ML Kit](https://developers.google.com/ml-kit/vision/text-recognition/v2/android)（Android）。
+
+## License
+
+Underlined 的原创代码采用 [MIT License](LICENSE)。第三方代码、模型和服务遵循各自的条款，详见[致谢与许可说明](CREDITS.md)。
