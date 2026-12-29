@@ -10,6 +10,8 @@ import android.os.Bundle;
 import android.provider.MediaStore;
 import android.util.Base64;
 import androidx.core.content.FileProvider;
+import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsCompat;
 
 import com.google.mlkit.vision.common.InputImage;
 import com.google.mlkit.vision.text.TextRecognition;
@@ -60,6 +62,15 @@ public final class MainActivity extends QtActivity {
     @Override protected void onSaveInstanceState(Bundle state) {
         if (photo != null) state.putString("photo", photo.getName());
         super.onSaveInstanceState(state);
+    }
+
+    @Override public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        // Qt can inherit the camera's immersive mode on resume. In that mode
+        // the first edge swipe reveals system bars instead of going back.
+        if (hasFocus)
+            WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView())
+                .show(WindowInsetsCompat.Type.systemBars());
     }
 
     @Override protected void onNewIntent(Intent intent) {

@@ -57,7 +57,7 @@ bool AndroidInput::attach()
                 emit input->finished(id, value);
             } else
                 emit input->finished(id, tl::make_unexpected(
-                    input->sendingImage ? qtTrId("error.image") : qtTrId("error.ocr")));
+                    input->sendingImage ? qtTrId("error.image") : qtTrId("mobile.noText")));
         });
     };
     if (!QJniEnvironment().registerNativeMethods("io/underlined/app/MainActivity", {

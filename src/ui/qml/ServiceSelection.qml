@@ -45,9 +45,9 @@ Rectangle {
         }
         interactive: !selection.editor.mobile
         contentHeight: form.implicitHeight
-        clip: true
+        clip: interactive
         boundsBehavior: Flickable.StopAtBounds
-        ScrollBar.vertical: ScrollBar {}
+        ScrollBar.vertical: ScrollBar { visible: choices.interactive }
         GridLayout {
             id: form
             columns: selection.editor.mobile ? 2 : 1

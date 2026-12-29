@@ -63,7 +63,9 @@ Log::write(Log::Debug, "capture.reading", {{"session", sessionId}});
 
 [Mobile.qml](src/ui/qml/Mobile.qml) 负责页面布局、弹层与键盘。[MobileFlow](src/ui/qml/MobileFlow.qml) 接收输入、等待凭据加载并提交文字，协调图片预览、设置覆盖和返回动作。分享、系统选图和系统相机共用后台解码与 [框选预览](src/ui/qml/ImageSelection.qml)。框选坐标相对于实际绘制区域归一化，旋转时保留选区。Java 在裁剪前核对图片编号 `imageToken`。同一张图可以多次框选，每次都有新的会话请求序号。[AndroidInput](src/android/androidinput.cpp) 在 Qt 线程核对 `activeRequest` 后才通知页面识别文本，`Session` 再检查序号和取词阶段。原始位图只留在 Java 侧，预览不进入服务请求。
 
-[MobileSheet](src/ui/qml/MobileSheet.qml) 提供首页快捷选择和设置页的触控菜单。设置页由 Loader 按需创建，返回时销毁表单草稿。只打开设置不会结束已有会话，提交配置时由 `SettingsFlow::commit` 结束会话。图片结果返回预览时保留框选范围，关闭预览时释放位图。从外部应用唤起时，“返回原应用”会清空此次输入和结果，再将任务移到后台。
+[MobileSheet](src/ui/qml/MobileSheet.qml) 提供首页快捷选择和设置页的触控菜单，滚动时复用列表项。设置页由 Loader 按需创建，返回时销毁表单草稿。只打开设置不会结束已有会话，提交配置时由 `SettingsFlow::commit` 结束会话。
+
+图片预览根据服务能力展示主操作。支持图片时，主按钮标明发送整图还是选区，旁边保留本机 OCR 入口。其他服务只提供识别后翻译。结果页使用系统返回键和边缘手势。图片结果返回预览时保留框选范围，关闭预览时释放位图。手动输入的文字返回编辑页，外部分享的文字直接返回来源应用，分享的图片在关闭预览时返回来源应用。Activity 重新获得焦点时显示系统栏，以免沿用相机的沉浸模式，导致第一次侧滑只唤出系统栏。
 
 本机 OCR 走 `Capture::finished`，复用文本校验、词典和翻译。直传走 `Capture::imageReady`，仅接受显式声明 `ImageInput` 的翻译服务。会话保留裁剪后的 JPEG 供重试，结束会话时释放。请求工厂拒绝将图片交给词典、术语定译或纯文本适配器。[Responses 编码器](src/services/inference/openai/codec.cpp) 把 JPEG 转成 [input_image](https://developers.openai.com/api/docs/guides/images-vision)。默认只提供 `write_translation`，启用分步记录或循环检查时会按阶段开放相应工具，并在历史中保留原图。图片直传计入成功翻译次数，原文字符数记为零。
 
@@ -174,7 +176,9 @@ QML 加载后，`Controller::startSetup` 调用 `UserSettings::setupNeeded`，�
 
 `Requester::preview(text, progress)` 同时替换当前草稿和进度。普通纠正清空被拒绝的草稿。循环检查的首稿按 `write_translation` 增量预览，后续轮次保留 `InferencePlan::reviewDraft`。只有写入或编辑成功创建版本后才替换草稿，回看、无效版本和被拒绝的确认不改变显示内容。会话只在翻译视图展示这两个临时字段，结束或取消后清空，均不写入结果缓存。
 
-桌面与移动端共用 [ResultBody](src/ui/qml/ResultBody.qml)。[TextReveal](src/ui/textreveal.cpp) 按字素簇安排出字时间，追加时沿用已出现字符的时间戳，修订时用 Myers 差异算法保留未改动的片段。编辑距离超过 256 时保留公共前后缀，重新呈现中间区域。待显示队列约束在 620 毫秒内。[TranslationText](src/ui/translationtext.cpp) 用同一份 `QTextLayout` 绘制浅灰字和延迟上浮的深色字，绘制范围限于可见区域。桌面端将正文起点对齐到物理像素，按窗口的实际设备像素比绘制字形，关闭纹理的二次平滑。动画由帧时钟驱动，复制和确认直接使用完整文本，不等待动画结束。
+桌面与移动端共用 [ResultBody](src/ui/qml/ResultBody.qml)。Android 端通过 Qt Quick 的 `Text` 显示纯文本，正文随 `Flickable` 内容移动，场景图复用字形。滚动时无需逐帧重绘并上传整个视口。草稿追加、修订和确认时保留阅读位置，进度条提示请求仍在进行，工具调用明细不占用阅读区。
+
+桌面端通过 [TextReveal](src/ui/textreveal.cpp) 按字素簇安排出字时间，追加时沿用已出现字符的时间戳，修订时用 Myers 差异算法保留未改动的片段。编辑距离超过 256 时保留公共前后缀，重新呈现中间区域。待显示队列约束在 620 毫秒内。[TranslationText](src/ui/translationtext.cpp) 用同一份 `QTextLayout` 绘制浅灰字和延迟上浮的深色字，绘制范围限于可见区域。桌面端将正文起点对齐到物理像素，按窗口的实际设备像素比绘制字形，关闭纹理的二次平滑。动画由帧时钟驱动，复制和确认直接使用完整文本，不等待动画结束。
 
 [Codec](src/services/inference/openai/codec.cpp) 负责请求体、命名空间、工具调用及历史回放，遵循 [Responses 函数调用协议](https://developers.openai.com/api/docs/guides/function-calling)。程序仅接受完成的响应，从 `function_call.arguments` 解码 JSON。两条认证路径都使用 `store: false`。收到 `ToolReply` 时，保留原始用户消息（含图片），依次追加服务返回的推理项、工具调用及对应 `call_id` 的 `function_call_output`。普通纠正复用上一次有效历史。普通消息、推理内容和 Markdown 都不作为译文来源。
 

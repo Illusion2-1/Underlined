@@ -8,36 +8,24 @@ Item {
     required property Controller controller
     required property resultModel answer
     required property string original
-    required property bool imageInput
-    required property bool external
-    signal edit()
-    signal done()
+    required property string processingLabel
     readonly property bool dictionary: answer.dictionary
     onAnswerChanged: copied.stop()
 
     Rectangle {
-        id: card
         width: result.width
-        height: Math.max(0, Math.min(result.height - 60, content.implicitHeight + 24))
+        height: Math.min(result.height, content.implicitHeight + 24)
         radius: 20; color: "white"; border.color: "#e0e5f0"
         ColumnLayout {
             id: content
             anchors { fill: parent; margins: 12 }
             spacing: 6
-            RowLayout {
+            Text {
                 visible: !!result.original && result.height > 320
-                Layout.leftMargin: 6
-                Text {
-                    Layout.fillWidth: true
-                    text: result.original; textFormat: Text.PlainText
-                    maximumLineCount: 3; elide: Text.ElideRight; wrapMode: Text.Wrap
-                    color: "#596781"; font.pixelSize: 16; lineHeight: 1.18
-                }
-                MobileButton {
-                    visible: !result.imageInput
-                    glyph: "edit"; text: qsTrId("mobile.edit")
-                    onClicked: result.edit()
-                }
+                Layout.fillWidth: true; Layout.leftMargin: 6; Layout.rightMargin: 6
+                text: result.original; textFormat: Text.PlainText
+                maximumLineCount: 3; elide: Text.ElideRight; wrapMode: Text.Wrap
+                color: "#596781"; font.pixelSize: 16; lineHeight: 1.18
             }
             Rectangle {
                 visible: !!result.original && result.height > 320
@@ -49,7 +37,8 @@ Item {
                 Text {
                     visible: !result.answer.switchable
                     Layout.leftMargin: 6
-                    text: result.answer.error ? qsTrId("result.error") : qsTrId("result.translation")
+                    text: result.answer.error ? qsTrId("result.error")
+                        : result.answer.preview ? qsTrId("result.preview") : qsTrId("result.translation")
                     color: result.answer.error ? "#ae412f" : "#5149dd"
                     font.pixelSize: 15; font.weight: Font.DemiBold
                 }
@@ -97,29 +86,10 @@ Item {
                 id: output
                 answer: result.answer
                 mobile: true
-                fallback: result.controller.status
+                fallback: result.processingLabel
                 Layout.fillWidth: true; Layout.fillHeight: true
                 Layout.leftMargin: 6; Layout.rightMargin: 6; Layout.bottomMargin: 8
             }
-        }
-    }
-    RowLayout {
-        width: result.width
-        y: card.height + 12
-        spacing: 10
-        MobileButton {
-            visible: result.imageInput || result.height <= 320
-            glyph: result.imageInput ? "crop" : "edit"
-            text: result.imageInput ? qsTrId("mobile.reselect") : qsTrId("mobile.edit")
-            raised: true; labeled: result.width >= 340
-            onClicked: result.edit()
-        }
-        MobileButton {
-            Layout.fillWidth: true
-            glyph: result.external ? "return" : "check"
-            text: result.external ? qsTrId("mobile.return") : qsTrId("mobile.close")
-            labeled: true; primary: true
-            onClicked: result.done()
         }
     }
 }

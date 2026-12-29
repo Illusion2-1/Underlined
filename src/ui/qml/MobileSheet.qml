@@ -51,8 +51,10 @@ Popup {
             id: list
             Layout.fillWidth: true; Layout.fillHeight: true
             clip: true
+            reuseItems: true
+            cacheBuffer: Math.ceil(height / 2)
             boundsBehavior: Flickable.StopAtBounds
-            ScrollBar.vertical: ScrollBar {}
+            ScrollIndicator.vertical: ScrollIndicator {}
             model: sheet.visible ? sheet.options : []
             delegate: AbstractButton {
                 id: option

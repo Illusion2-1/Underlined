@@ -22,9 +22,7 @@ Shape {
         PathSvg {
             path: {
                 switch (glyph.name) {
-                case "back": return "M20 12H4M11 5L4 12L11 19"
                 case "forward": return "M4 12H20M13 5L20 12L13 19"
-                case "return": return "M20 5V12Q20 15 17 15H4M10 9L4 15L10 21"
                 case "next": return "M9 6L15 12L9 18"
                 case "down": return "M6 9L12 15L18 9"
                 case "close": return "M6 6L18 18M6 18L18 6"

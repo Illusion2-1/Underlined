@@ -17,6 +17,7 @@ QtObject {
     property int imageToken: 0
     property bool pending: false
     property bool processing: false
+    property bool direct: false
     property string problem: ""
     property string recognized: ""
     readonly property bool showing: processing || controller.result.active
@@ -38,8 +39,9 @@ QtObject {
         submit()
     }
 
-    function process(direct: bool) {
+    function process(sendImage: bool) {
         problem = ""
+        direct = sendImage
         mobile.crop(imageToken, selection.area, direct)
         processing = !controller.result.active
     }

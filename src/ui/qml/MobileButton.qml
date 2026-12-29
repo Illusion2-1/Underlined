@@ -16,6 +16,7 @@ AbstractButton {
     readonly property int glyphSpace: glyph ? iconSize + 8 : 0
     implicitWidth: iconOnly ? 48 : Math.max(48, label.implicitWidth + glyphSpace + (trailing ? 24 : 0) + leftPadding + rightPadding)
     implicitHeight: 48
+    font.pixelSize: 15
     leftPadding: iconOnly ? 0 : 14
     rightPadding: leftPadding
     opacity: enabled ? 1 : 0.45
@@ -45,7 +46,7 @@ AbstractButton {
                 width: Math.max(0, Math.min(implicitWidth, button.availableWidth - button.glyphSpace - (button.trailing ? 24 : 0)))
                 text: button.text; color: button.ink
                 textFormat: Text.PlainText; elide: Text.ElideRight
-                font.pixelSize: 15; font.weight: Font.DemiBold
+                font.pixelSize: button.font.pixelSize; font.weight: Font.DemiBold
                 fontSizeMode: button.trailing ? Text.FixedSize : Text.HorizontalFit
                 minimumPixelSize: 13
                 wrapMode: button.trailing ? Text.WordWrap : Text.NoWrap

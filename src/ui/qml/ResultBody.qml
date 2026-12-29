@@ -9,7 +9,8 @@ Item {
     property string fallback: ""
     property bool hadDraft: false
     readonly property real deviceScale: body.deviceScale
-    readonly property int progressHeight: activity.height + (activity.height && body.text ? 8 : 0)
+    readonly property bool painted: !mobile && answer.active && !answer.dictionary && !answer.error
+    readonly property int progressHeight: activity.height + (activity.height && answer.content ? 8 : 0)
     implicitHeight: scroll.contentHeight + progressHeight
 
     function plainText() {
@@ -19,12 +20,16 @@ Item {
     // Retain the reader's position across both appends and in-place edits.
     onAnswerChanged: {
         const translating = answer.active && !answer.dictionary && !answer.error
-        const animate = translating && (answer.preview || answer.streamed)
-        if (!hadDraft || !translating || !answer.content)
+        if (!hadDraft || !translating || !answer.content) {
+            scroll.cancelFlick()
             scroll.contentY = 0
-        const text = translating ? answer.content : ""
-        if (body.text !== text || (!animate && body.animating))
-            body.display(text, animate)
+        }
+        if (!mobile) {
+            const animate = translating && (answer.preview || answer.streamed)
+            const text = translating ? answer.content : ""
+            if (body.text !== text || (!animate && body.animating))
+                body.display(text, animate)
+        }
         hadDraft = answer.preview
     }
 
@@ -33,9 +38,9 @@ Item {
         objectName: "resultScroll"
         width: result.width
         height: Math.max(0, result.height - result.progressHeight)
-        contentHeight: words.visible ? words.height : message.visible ? message.height : body.implicitHeight
+        contentHeight: words.entries.length ? words.height : result.painted ? body.implicitHeight : message.implicitHeight
         clip: true; boundsBehavior: Flickable.StopAtBounds
-        ScrollBar.vertical: ScrollBar {}
+        ScrollBar.vertical: ScrollBar { interactive: !result.mobile }
         DictionaryView {
             id: words
             width: body.width
@@ -44,14 +49,13 @@ Item {
         }
         TranslationText {
             id: body
-            objectName: "resultText"
-            mobile: result.mobile
+            objectName: result.mobile ? "" : "resultText"
             // Desktop glyphs are already antialiased at device resolution.
-            smooth: result.mobile
-            visible: !words.visible && !message.visible
+            smooth: false
+            visible: result.painted
             width: scroll.width - (result.mobile ? 0 : 10)
-            height: scroll.height
-            y: scroll.contentY
+            height: result.painted ? scroll.height : 0
+            y: result.painted ? scroll.contentY : 0
             Accessible.role: Accessible.StaticText
             Accessible.name: text
             FrameAnimation {
@@ -59,12 +63,25 @@ Item {
                 onTriggered: body.advance()
             }
         }
+        // Let the scene graph move cached glyphs with the flickable on Android.
+        // A viewport-sized PaintedItem would rasterize and upload every scroll frame.
         Text {
             id: message
-            visible: !result.answer.active || result.answer.error || (result.answer.dictionary && !words.visible)
+            objectName: result.mobile ? "resultText" : ""
+            visible: !result.painted && !words.entries.length
             width: body.width
-            text: visible ? (result.answer.active ? result.answer.content : result.fallback) : ""
+            text: {
+                if (result.painted || words.entries.length)
+                    return ""
+                if (!result.answer.active)
+                    return result.fallback
+                if (result.mobile && result.answer.progress.length && !result.answer.content)
+                    return qsTrId("status.translating")
+                return result.answer.content
+            }
             textFormat: Text.PlainText; wrapMode: Text.Wrap
+            Accessible.role: Accessible.StaticText
+            Accessible.name: text
             font.pixelSize: result.mobile && !result.answer.error ? 21 : 16
             lineHeight: result.mobile ? 1.28 : 1.35
             color: result.mobile && result.answer.error ? "#ae412f" : "#19233f"
@@ -74,15 +91,16 @@ Item {
         id: activity
         objectName: "resultProgress"
         width: result.width
-        y: body.text ? scroll.height + 8 : 0
+        y: result.answer.content ? scroll.height + 8 : 0
         spacing: 4
         Repeater {
-            model: result.answer.progress.length
+            // On mobile a progress bar leaves the reading area stable as tools change.
+            model: result.mobile ? 0 : result.answer.progress.length
             delegate: Text {
                 required property int index
                 width: activity.width
                 text: result.answer.progress[index] || ""; textFormat: Text.PlainText
-                color: "#69758a"; font.pixelSize: result.mobile ? 15 : 13
+                color: "#69758a"; font.pixelSize: 13
                 elide: Text.ElideRight
             }
         }

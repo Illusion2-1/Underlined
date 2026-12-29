@@ -196,9 +196,10 @@ ColumnLayout {
                 interactive: !page.mobile
                 anchors { fill: parent; margins: 20 }
                 contentHeight: services.implicitHeight
-                clip: true
+                // On mobile the outer page already clips and scrolls the entire form.
+                clip: interactive
                 boundsBehavior: Flickable.StopAtBounds
-                ScrollBar.vertical: ScrollBar {}
+                ScrollBar.vertical: ScrollBar { visible: scroll.interactive }
                 Connections {
                     target: draft
                     function onTranslatorChanged() { scroll.contentY = 0 }

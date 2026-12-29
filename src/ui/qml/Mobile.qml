@@ -16,6 +16,7 @@ ApplicationWindow {
     readonly property string uiLanguage: config.uiLanguage
     onUiLanguageChanged: Qt.uiLanguage = uiLanguage
     readonly property var service: config.translators.find(item => item.id === config.translationId)
+    readonly property bool supportsImages: !!service?.imageInput
     readonly property string serviceName: config.offline ? qsTrId("mobile.offline") : service?.label || ""
     readonly property string target: config.offline
         ? config.offlineModels.find(item => item.id === config.offlineModel)?.label || ""
@@ -99,17 +100,11 @@ ApplicationWindow {
         RowLayout {
             spacing: 6
             Image {
-                visible: !backButton.visible
+                id: logo
+                visible: !root.settings && !root.showing && !flow.imageToken
                 Layout.rightMargin: 4
                 source: "underlined.svg"
                 sourceSize: Qt.size(34, 34)
-            }
-            MobileButton {
-                id: backButton
-                Layout.leftMargin: -10
-                visible: root.settings || root.showing || flow.imageToken > 0 || flow.external
-                glyph: "back"; text: qsTrId("mobile.back")
-                onClicked: root.back()
             }
             ColumnLayout {
                 Layout.fillWidth: true
@@ -117,9 +112,9 @@ ApplicationWindow {
                 spacing: 0
                 Text {
                     Layout.fillWidth: true
-                    text: root.settings ? qsTrId("nav.settings") : root.showing ? qsTrId("mobile.result")
-                        : flow.imageToken ? qsTrId("mobile.image") : "Underlined"
-                    font.pixelSize: backButton.visible ? 20 : 22; font.bold: true
+                    text: root.settings ? qsTrId("nav.settings") : flow.imageToken ? qsTrId("mobile.image")
+                        : root.showing ? qsTrId("mobile.text") : "Underlined"
+                    font.pixelSize: logo.visible ? 22 : 20; font.bold: true
                     font.letterSpacing: -0.5; color: "#1a2035"; elide: Text.ElideRight
                 }
                 Text {
@@ -144,6 +139,12 @@ ApplicationWindow {
                 enabled: picture.cropped
                 glyph: "retry"; text: qsTrId("mobile.full")
                 onClicked: picture.reset()
+            }
+            MobileButton {
+                // Shared text returns to the source app on system Back.
+                visible: !root.settings && root.showing && flow.external && !flow.imageToken && !!source.length
+                glyph: "edit"; text: qsTrId("mobile.edit")
+                onClicked: flow.dismiss()
             }
             MobileButton {
                 visible: !root.settings
@@ -176,7 +177,7 @@ ApplicationWindow {
             contentHeight: settingsLoader.height + 12
             clip: true
             boundsBehavior: Flickable.StopAtBounds
-            ScrollBar.vertical: ScrollBar {}
+            ScrollIndicator.vertical: ScrollIndicator {}
             // A cancelled edit destroys all drafts, including unsaved keys. Keep the session underneath.
             Loader {
                 id: settingsLoader
@@ -347,51 +348,49 @@ ApplicationWindow {
             ColumnLayout {
                 Layout.preferredWidth: root.wide ? 290 : 360
                 Layout.fillWidth: !root.wide
-                spacing: 12
-                ColumnLayout {
-                    Layout.fillWidth: true
-                    spacing: 6
-                    RowLayout {
-                        MobileIcon { name: "crop"; size: 18; color: "#5149dd" }
-                        Note {
-                            text: picture.cropped ? qsTrId("mobile.adjust") : qsTrId("mobile.drag")
-                            color: "#242d47"; font.weight: Font.Medium
-                        }
-                    }
-                    Note {
-                        text: root.service?.imageInput
-                            ? (picture.cropped ? qsTrId("mobile.directHint") : qsTrId("mobile.fullHint")).arg(root.serviceName)
-                            : qsTrId("mobile.ocrHint")
-                        font.pixelSize: 13
-                    }
-                }
+                spacing: 8
                 RowLayout {
                     Layout.fillWidth: true
-                    spacing: 8
-                    enabled: picture.status === Image.Ready && !root.busy
-                    MobileButton {
-                        visible: !root.ready
-                        Layout.fillWidth: true
-                        glyph: "settings"; labeled: true; primary: true
-                        text: qsTrId("mobile.configure")
-                        onClicked: root.openSettings("", "")
+                    spacing: 6
+                    MobileIcon { name: "crop"; size: 18; color: "#5149dd" }
+                    Note {
+                        text: picture.cropped ? qsTrId("mobile.adjust") : qsTrId("mobile.drag")
+                        color: "#242d47"; font.weight: Font.Medium
                     }
                     MobileButton {
-                        visible: root.ready
-                        Layout.fillWidth: true; Layout.preferredWidth: 1
-                        objectName: "scanSelection"
-                        glyph: "scan"; labeled: true; text: qsTrId("mobile.ocr")
-                        primary: !root.service?.imageInput; raised: !primary
+                        visible: root.ready && root.supportsImages
+                        enabled: picture.status === Image.Ready && !root.busy
+                        objectName: root.supportsImages ? "scanSelection" : ""
+                        glyph: ""; labeled: true; text: qsTrId("mobile.ocr")
+                        font.pixelSize: 13; leftPadding: 8; ink: "#5149dd"
                         onClicked: flow.process(false)
                     }
-                    MobileButton {
-                        visible: root.ready && !!root.service?.imageInput
-                        Layout.fillWidth: true; Layout.preferredWidth: 1
-                        objectName: "sendSelection"
-                        glyph: "photo"; labeled: true; text: qsTrId("mobile.direct")
-                        primary: true
-                        onClicked: flow.process(true)
-                    }
+                }
+                Note {
+                    visible: root.ready
+                    text: root.supportsImages
+                        ? (picture.cropped ? qsTrId("mobile.directHint") : qsTrId("mobile.fullHint")).arg(root.serviceName)
+                        : root.config.offline ? qsTrId("mobile.offlineHint") : qsTrId("mobile.ocrHint")
+                    font.pixelSize: 13
+                }
+                MobileButton {
+                    visible: !root.ready
+                    enabled: !root.busy
+                    Layout.fillWidth: true
+                    glyph: "settings"; labeled: true; primary: true
+                    text: qsTrId("mobile.configure")
+                    onClicked: root.openSettings("", "")
+                }
+                MobileButton {
+                    visible: root.ready
+                    enabled: picture.status === Image.Ready && !root.busy
+                    Layout.fillWidth: true
+                    objectName: root.supportsImages ? "sendSelection" : "scanSelection"
+                    glyph: root.supportsImages ? "photo" : "scan"
+                    labeled: true; primary: true
+                    text: !root.supportsImages ? qsTrId("mobile.ocrTranslate")
+                        : picture.cropped ? qsTrId("mobile.directSelection") : qsTrId("mobile.direct")
+                    onClicked: flow.process(root.supportsImages)
                 }
             }
         }
@@ -401,10 +400,7 @@ ApplicationWindow {
             controller: root.controller
             answer: root.controller.result
             original: flow.imageToken ? flow.recognized : source.text
-            imageInput: flow.imageToken > 0
-            external: flow.external
-            onEdit: flow.dismiss()
-            onDone: flow.clearInput()
+            processingLabel: !flow.processing ? "" : flow.direct ? qsTrId("mobile.preparing") : qsTrId("mobile.recognizing")
         }
     }
 

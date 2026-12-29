@@ -33,15 +33,6 @@ void TranslationText::itemChange(ItemChange change, const ItemChangeData &data)
         emit deviceScaleChanged();
 }
 
-void TranslationText::setMobile(bool value)
-{
-    if (value == touch)
-        return;
-    touch = value;
-    layoutText();
-    emit mobileChanged();
-}
-
 void TranslationText::display(const QString &text, bool animate)
 {
     if (animate) {
@@ -76,7 +67,7 @@ void TranslationText::layoutText()
         return;
     }
     auto font = QGuiApplication::font();
-    font.setPixelSize(touch ? 21 : 16);
+    font.setPixelSize(16);
     layout.setFont(font);
     auto plain = reveal.text;
     layout.setText(plain.replace('\n', QChar::LineSeparator));
@@ -88,7 +79,7 @@ void TranslationText::layoutText()
             break;
         line.setLineWidth(width());
         line.setPosition({0, top});
-        top += line.height() * (touch ? 1.28 : 1.35);
+        top += line.height() * 1.35;
     }
     layout.endLayout();
     setImplicitHeight(qCeil(top));
@@ -99,7 +90,7 @@ void TranslationText::paint(QPainter *painter)
 {
     // Qt rounds the backing texture to whole pixels. Keep glyphs at the window's
     // scale instead of stretching them differently as the viewport changes size.
-    if (!touch && window()) {
+    if (window()) {
         const auto scale = deviceScale();
         const auto transform = painter->deviceTransform();
         painter->scale(scale / transform.m11(), scale / transform.m22());
@@ -170,7 +161,7 @@ void TranslationText::drawRun(QPainter &painter, const QTextLine &line, const QG
         painter.drawGlyphRun({}, group);
         painter.setPen(ink);
         painter.setOpacity(opacity);
-        painter.drawGlyphRun({0, (touch ? 6. : 4.5) * (1 - t) * (1 - t)}, group);
+        painter.drawGlyphRun({0, 4.5 * (1 - t) * (1 - t)}, group);
         painter.setOpacity(1);
     }
 }

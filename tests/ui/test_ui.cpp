@@ -799,7 +799,10 @@ private slots:
         QVERIFY(!copy->isVisible() && !retry->isVisible());
         const QStringList lines{"Refining"};
         emit factory.current->preview({}, lines);
-        QTRY_VERIFY(progress->height() > 0 && progress->isVisible());
+        if (mobile)
+            QCOMPARE(body->property("text").toString(), qtTrId("status.translating"));
+        else
+            QTRY_VERIFY(progress->height() > 0 && progress->isVisible());
         QVERIFY(!controller.result().preview() && !copy->isVisible());
         emit factory.current->preview("草稿", lines);
         QVERIFY(controller.result().preview() && !copy->isVisible());
@@ -820,7 +823,9 @@ private slots:
         emit factory.current->finished(LookupOutput{translation, {sampleEntry()}});
         emit session.status("unrelated");
         QVERIFY(copy->isVisible() && !retry->isVisible());
-        QVERIFY(body->property("animating").toBool());
+        QCOMPARE(body->property("text").toString(), translation);
+        if (!mobile)
+            QVERIFY(body->property("animating").toBool());
         QVERIFY(QMetaObject::invokeMethod(copy, "clicked"));
         QCOMPARE(QGuiApplication::clipboard()->text(), translation);
         controller.toggle();
@@ -1618,8 +1623,8 @@ private slots:
         auto *progress = findItem(root->contentItem(), "resultProgress");
         auto *resultScroll = findItem(root->contentItem(), "resultScroll");
         QVERIFY(body && progress && resultScroll);
-        QTRY_VERIFY(progress->height() > 0 && progress->isVisible());
-        QVERIFY(body->property("text").toString().isEmpty());
+        QCOMPARE(progress->height(), 0);
+        QCOMPARE(body->property("text").toString(), qtTrId("status.translating"));
         if (qEnvironmentVariableIsSet("UNDERLINED_PREVIEW")) {
             QTest::qWait(80);
             root->grabWindow().save("mobile-progress.png");
@@ -1629,18 +1634,24 @@ private slots:
         QTRY_VERIFY(resultScroll->height() > 100 && !resultScroll->property("atYEnd").toBool());
         QCOMPARE(resultScroll->property("contentY").toInt(), 0);
         resultScroll->setProperty("contentY", 50);
+        // The text moves with the content. A painted viewport pinned to contentY
+        // would stay at the origin and have to redraw on every scroll frame.
+        QVERIFY(body->height() > resultScroll->height());
+        QCOMPARE(body->mapToItem(resultScroll, QPointF()).y(), -50);
         emit session.present({{}, View::Translation, longDraft + "末尾", ResultState::Preview, true, {}, false, lines});
+        QCOMPARE(body->property("text").toString(), longDraft + "末尾");
         QCOMPARE(resultScroll->property("contentY").toInt(), 50);
         const auto revised = QString(longDraft).replace(9, 2, "列车") + "末尾";
         emit session.present({{}, View::Translation, revised, ResultState::Preview, true, {}, false, lines});
-        QVERIFY(body->property("animating").toBool());
+        QCOMPARE(body->property("text").toString(), revised);
         QCOMPARE(resultScroll->property("contentY").toInt(), 50);
         emit session.present({{}, View::Translation, revised, ResultState::Complete, true, {}, false, {}, true});
-        QVERIFY(body->property("animating").toBool());
         QTRY_COMPARE(progress->height(), 0);
         QCOMPARE(resultScroll->property("contentY").toInt(), 50);
+        QCOMPARE(body->mapToItem(resultScroll, QPointF()).y(), -50);
+        QTRY_VERIFY(resultScroll->mapToScene({0, resultScroll->height()}).y() > root->height() - 45);
         emit session.present({{}, View::Translation, "火车", ResultState::Complete, true});
-        QVERIFY(!body->property("animating").toBool());
+        QCOMPARE(body->property("text").toString(), "火车");
         QCOMPARE(resultScroll->property("contentY").toInt(), 0);
         QVERIFY(root->property("showing").toBool());
         QVERIFY(QMetaObject::invokeMethod(root, "openSettings", Q_ARG(QString, QString()), Q_ARG(QString, QString())));
@@ -1688,6 +1699,7 @@ private slots:
     void mobileImageNavigation()
     {
         qputenv("OPENAI_API_KEY", "test-key");
+        qputenv("DEEPL_AUTH_KEY", "test-key");
         FakeCapture capture;
         FakeFactory factory;
         factory.features = Capability::ImageInput;
@@ -1696,6 +1708,7 @@ private slots:
         Session session(capture, factory, &glossary);
         FakeNetwork network;
         Controller controller(session, glossary, makeApiFactory(network).catalog());
+        qunsetenv("DEEPL_AUTH_KEY");
         MobileInput input;
         connect(&input, &MobileInput::requested, &controller, &Controller::begin);
         QQmlApplicationEngine engine;
@@ -1708,7 +1721,8 @@ private slots:
         auto *scan = findItem(root->contentItem(), "scanSelection");
         auto *direct = findItem(root->contentItem(), "sendSelection");
         QVERIFY(source && picture && scan && direct);
-        const auto back = [&] { return QMetaObject::invokeMethod(root, "back"); };
+        // Android delivers system Back to the window as a close request.
+        const auto back = [&] { return !root->close() && root->isVisible(); };
         QImage sample(200, 100, QImage::Format_RGB32);
         sample.fill(Qt::white);
         const auto file = directory.filePath("selection.png");
@@ -1717,14 +1731,26 @@ private slots:
         source->setProperty("text", "local draft");
         emit input.received({}, 41, url, false);
         QTRY_VERIFY(scan->isVisible() && scan->isEnabled());
+        QTRY_VERIFY(direct->width() > scan->width() && scan->height() >= 48);
+        QVERIFY(direct->property("primary").toBool());
+        QVERIFY(!scan->property("primary").toBool() && !scan->property("raised").toBool());
+        const auto fullImage = direct->property("text").toString();
         const QRectF area(0.2, 0.1, 0.6, 0.4);
         picture->setProperty("area", area);
+        QVERIFY(direct->property("text").toString() != fullImage);
+        if (qEnvironmentVariableIsSet("UNDERLINED_PREVIEW")) {
+            QTest::qWait(80);
+            root->grabWindow().save("mobile-crop.png");
+        }
         QVERIFY(QMetaObject::invokeMethod(scan, "clicked"));
         QCOMPARE(input.imageToken, 41);
         QCOMPARE(input.area, area);
         const auto first = capture.current;
         emit capture.reading(first, {});
         QVERIFY(root->property("showing").toBool());
+        auto *body = findItem(root->contentItem(), "resultText");
+        QVERIFY(body);
+        QCOMPARE(body->property("text").toString(), qtTrId("mobile.recognizing"));
         QVERIFY(back());
         QVERIFY(scan->isVisible() && !input.returned);
         QCOMPARE(picture->property("area").toRectF(), area);
@@ -1768,6 +1794,7 @@ private slots:
         QCOMPARE(input.imageToken, 42);
         const auto oldImage = capture.current;
         emit capture.reading(oldImage, {});
+        QCOMPARE(body->property("text").toString(), qtTrId("mobile.preparing"));
         emit input.received({}, 43, url, true);
         QVERIFY(QMetaObject::invokeMethod(direct, "clicked"));
         QCOMPARE(input.imageToken, 43);
@@ -1782,6 +1809,16 @@ private slots:
         QVERIFY(!input.returned && factory.current.isNull() && direct->isVisible());
         QVERIFY(back());
         QVERIFY(input.returned && source->property("text").toString().isEmpty());
+
+        controller.apply({{"translationId", "deepl-free"}});
+        emit input.received({}, 44, url, false);
+        QTRY_VERIFY(!findItem(root->contentItem(), "sendSelection"));
+        auto *ocr = findItem(root->contentItem(), "scanSelection");
+        QVERIFY(ocr && ocr->isVisible() && ocr->isEnabled() && ocr->property("primary").toBool());
+        QSignalSpy requests(&input, &MobileInput::requested);
+        QVERIFY(QMetaObject::invokeMethod(ocr, "clicked"));
+        QCOMPARE(requests.size(), 1);
+        QCOMPARE(requests.first().first().value<CaptureMode>(), CaptureMode::Ocr);
     }
 
     void mobileCrop()
