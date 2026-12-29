@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/domain/types.h"
+#include "core/domain/historyranking.h"
 #include "core/domain/usage.h"
 #include "core/domain/lookupresult.h"
 #include <QObject>
@@ -23,6 +24,7 @@ protected:
 signals:
     // Replace both fields together. Progress is never part of the translation.
     void preview(QString text, QStringList progress = {});
+    void historySearched(HistoryReport report);
     void finished(LookupResult result, bool retryable = false);
 };
 

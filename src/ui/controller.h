@@ -20,6 +20,7 @@ class Controller final : public QObject
     Q_PROPERTY(QVariantMap glossaryStatus READ glossaryStatus NOTIFY glossaryStatusChanged)
     Q_PROPERTY(QVariantMap preferences READ preferences NOTIFY settingsChanged)
     Q_PROPERTY(QVariantMap historySettings READ historySettings NOTIFY historyChanged)
+    Q_PROPERTY(QVariantMap lastHistoryCall READ lastHistoryCall NOTIFY historyCallChanged)
     Q_PROPERTY(QStringList logLevels READ logLevels CONSTANT)
     Q_PROPERTY(QString logLevel READ logLevel NOTIFY logLevelChanged)
     Q_PROPERTY(QString logLevelOverride READ logLevelOverride CONSTANT)
@@ -41,6 +42,8 @@ public:
     Q_INVOKABLE void refreshQuota();
     QVariantMap preferences() const;
     QVariantMap historySettings() const;
+    QVariantMap lastHistoryCall() const { return lastCall; }
+    Q_INVOKABLE void previewHistory(const QString &query);
     Q_INVOKABLE QVariantList historyEntries() const;
     Q_INVOKABLE bool setHistory(int limit, const QString &eviction, bool allowModel);
     Q_INVOKABLE bool readHistory(qint64 id);
@@ -99,6 +102,8 @@ signals:
     void glossaryStatusChanged();
     void settingsChanged();
     void historyChanged();
+    void historyCallChanged();
+    void historyPreviewReady(QVariantMap result);
     void logLevelChanged();
     void offlineChanged();
     void chatGptChanged();
@@ -112,6 +117,7 @@ signals:
     void hidden();
     void resultChanged();
 private:
+    void forgetHistorySearch();
     Session &session;
     GlossaryService &terms;
     std::optional<QList<SharedTerm>> pendingImport;
@@ -119,6 +125,8 @@ private:
     Credentials credentials;
     UserSettings config;
     std::shared_ptr<SqliteHistory> history;
+    QVariantMap lastCall;
+    quint64 previewGeneration = 0;
     UsageTracker tracker;
     std::shared_ptr<OfflineModels> models;
     std::shared_ptr<ChatGptAccount> account;

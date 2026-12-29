@@ -6,95 +6,17 @@
 #include <QSet>
 #include <QTimer>
 #include <QtConcurrentRun>
-#include <algorithm>
 #include <cmath>
 #include <numeric>
 
 namespace Inference {
 namespace {
-using Rows = QList<HistoryEntry>;
-constexpr int resultLimit = 5;
-constexpr int candidateLimit = 24;
-
-QString excerpt(const QString &text, const QString &query)
-{
-    constexpr int limit = 500;
-    if (text.size() <= limit)
-        return text;
-    const auto hit = text.indexOf(query, 0, Qt::CaseInsensitive);
-    auto start = qBound<qsizetype>(0, hit - (limit - query.size()) / 2, text.size() - limit);
-    if (text[start].isLowSurrogate())
-        ++start;
-    auto result = text.mid(start, limit);
-    if (!result.isEmpty() && result.back().isHighSurrogate())
-        result.chop(1);
-    return result;
-}
+using HistoryRanking::excerpt;
+using HistoryRanking::resultLimit;
 
 QString document(const HistoryEntry &row, const QString &query)
 {
     return excerpt(row.source, query) + '\n' + excerpt(row.translation, query);
-}
-
-// Sparse character bigrams work without a language-specific word segmenter.
-QHash<quint64, int> vectorize(const QString &text)
-{
-    const auto chars = text.toUcs4();
-    QHash<quint64, int> counts;
-    for (int i = 1; i < chars.size(); ++i)
-        ++counts[(quint64(chars[i - 1]) << 32) | chars[i]];
-    return counts;
-}
-
-QList<int> ranked(const QList<double> &scores)
-{
-    QList<int> order(scores.size());
-    std::iota(order.begin(), order.end(), 0);
-    std::stable_sort(order.begin(), order.end(), [&](int a, int b) { return scores[a] > scores[b]; });
-    return order;
-}
-
-struct Matches { Rows local; Rows shortlist; };
-
-Matches match(const Rows &rows, const QString &query)
-{
-    const auto phrase = query.toCaseFolded();
-    const auto words = phrase.split(' ', Qt::SkipEmptyParts);
-    const auto terms = vectorize(phrase);
-    QList<double> cosine, keyword;
-    double queryNorm = 0;
-    for (int n : terms)
-        queryNorm += n * n;
-    for (const auto &row : rows) {
-        const auto text = (row.source + '\n' + row.translation).simplified().toCaseFolded();
-        const auto counts = vectorize(text);
-        double dot = 0, norm = 0;
-        for (auto it = counts.cbegin(); it != counts.cend(); ++it) {
-            dot += it.value() * terms.value(it.key());
-            norm += double(it.value()) * it.value();
-        }
-        cosine.append(dot ? dot / std::sqrt(norm * queryNorm) : 0);
-        double score = text.contains(phrase) ? words.size() + 1 : 0;
-        for (const auto &word : words)
-            score += text.contains(word);
-        keyword.append(score);
-    }
-    QList<double> fused(rows.size(), 0);
-    for (const auto *scores : {&cosine, &keyword}) {
-        const auto order = ranked(*scores);
-        for (int i = 0; i < order.size() && scores->at(order[i]) > 0; ++i)
-            fused[order[i]] += 1.0 / (61 + i);
-    }
-    Matches matches;
-    // Include recent entries for semantic recall even when the query shares no characters.
-    for (int i : ranked(fused)) {
-        if (fused[i] > 0 && matches.local.size() < resultLimit)
-            matches.local.append(rows[i]);
-        matches.shortlist.append(rows[i]);
-        if (matches.shortlist.size() == candidateLimit)
-            break;
-    }
-    return matches;
 }
 }
 
@@ -113,23 +35,24 @@ HistoryLookup::~HistoryLookup()
     }
 }
 
-void HistoryLookup::start(const HistorySearch &search, std::function<void(QJsonObject)> callback)
+void HistoryLookup::start(const HistorySearch &search, std::function<void(HistoryReport)> callback)
 {
     query = search.query;
+    semantic = search.remote;
     done = std::move(callback);
-    auto *worker = new QFutureWatcher<Matches>(this);
-    connect(worker, &QFutureWatcherBase::finished, this, [this, worker, remote = search.remote] {
+    auto *worker = new QFutureWatcher<HistoryRanking::Matches>(this);
+    connect(worker, &QFutureWatcherBase::finished, this, [this, worker] {
         const auto matches = worker->result();
         worker->deleteLater();
         fallback = matches.local;
         candidates = matches.shortlist;
-        if (remote && !candidates.isEmpty())
+        if (semantic && !candidates.isEmpty())
             embed();
         else
             finish(fallback);
     });
     // Keep SQLite on its owning thread. Only immutable values enter the worker.
-    worker->setFuture(QtConcurrent::run(match, reader->entries(language), query));
+    worker->setFuture(QtConcurrent::run(HistoryRanking::match, reader->entries(language), query));
 }
 
 void HistoryLookup::post(const QString &route, const QJsonObject &body, std::function<void(QJsonObject)> receive)
@@ -198,38 +121,36 @@ void HistoryLookup::rerank(const QJsonObject &response)
     }
     Rows best;
     QJsonArray documents;
-    for (int i : ranked(similarity).mid(0, 10)) {
+    for (int i : HistoryRanking::ranked(similarity).mid(0, 10)) {
         best.append(candidates[i]);
         documents.append(document(candidates[i], query));
     }
     post("rerank", {{"model", rerankModel}, {"query", query}, {"documents", documents}, {"top_n", resultLimit}},
          [this, best](const QJsonObject &result) {
-        Rows rows;
+        QList<HistoryHit> rows;
         QSet<int> seen;
         for (const QJsonValue item : result["results"].toArray()) {
             const auto index = item["index"].toInt(-1);
             if (index < 0 || index >= best.size() || seen.contains(index))
                 return finish(fallback);
             seen.insert(index);
-            rows.append(best[index]);
+            const auto &row = best[index];
+            rows.append({row.id, excerpt(row.source, query), excerpt(row.translation, query)});
             if (rows.size() == resultLimit)
                 break;
         }
-        finish(rows.isEmpty() ? fallback : rows);
+        finish(rows.isEmpty() ? fallback : rows, !rows.isEmpty());
     });
 }
 
-void HistoryLookup::finish(const Rows &rows)
+void HistoryLookup::finish(const QList<HistoryHit> &rows, bool reranked)
 {
-    QJsonArray examples;
     QList<qint64> ids;
-    for (const auto &row : rows) {
-        examples.append(QJsonObject{{"source", excerpt(row.source, query)},
-                                    {"translation", excerpt(row.translation, query)}});
+    for (const auto &row : rows)
         ids.prepend(row.id);
-    }
     if (!ids.isEmpty())
         reader->touch(ids);
-    done({{"examples", examples}});
+    done({semantic ? semanticHistory().name : localHistory().name, query, language, rows,
+          semantic && !reranked && !candidates.isEmpty()});
 }
 }

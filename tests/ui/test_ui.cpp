@@ -1,6 +1,7 @@
 #include "app/desktopactions.h"
 #include "storage/usagestore.h"
 #include "storage/sqliteglossary.h"
+#include "storage/sqlitehistory.h"
 #include "core/application/glossaryservice.h"
 #include "support/fakes.h"
 #include "support/fakenetwork.h"
@@ -1532,6 +1533,88 @@ private slots:
         QCOMPARE(status()["resolving"].toInt(), 0);
         QVERIFY(!panel->property("hasCandidates").toBool());
         QCOMPARE(glossary.lookup("boat").matches.first().translation, "船");
+    }
+
+    void historySearchPreview()
+    {
+        SqliteHistory data;
+        QVERIFY(data.record("Eos sent one last signal.", "曙光号发出了最后一个信号。", "AUTO", "ZH-HANS"));
+        QVERIFY(data.record("The radio signal faded.", "无线电信号逐渐减弱。", "AUTO", "ZH-HANS"));
+        QVERIFY(data.record("Sign the contract.", "签署合同。", "AUTO", "ZH-HANS"));
+        QVERIFY(data.record("last signal", "dernier signal", "AUTO", "FR"));
+        qputenv("OPENAI_API_KEY", "test");
+        ScreenCapture screen;
+        FakeCapture capture;
+        FakeNetwork network;
+        auto factory = makeApiFactory(network);
+        SqliteGlossary repository;
+        GlossaryService glossary(factory, repository);
+        Session session(capture, factory, &glossary);
+        Controller controller(session, glossary, factory.catalog());
+        TestShortcuts keys;
+        DesktopActions desktop(controller, screen, keys);
+        QQmlApplicationEngine engine;
+        loadDesktop(engine, controller, desktop);
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *root = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(root && QTest::qWaitForWindowExposed(root));
+        auto item = [root](const QString &name) { return findItem(root->contentItem(), name); };
+        auto click = [&](const QString &name) {
+            auto *button = item(name);
+            QVERIFY2(button && button->isVisible() && button->isEnabled(), qPrintable(name));
+            QTest::mouseClick(root, Qt::LeftButton, {}, button->mapToScene(button->boundingRect().center()).toPoint());
+        };
+        click("tab-3");
+        QTRY_COMPARE(root->property("slide").toDouble(), 3.0);
+        click("historyPreview");
+        QTRY_VERIFY(item("historyPreviewQuery") && item("historyPreviewQuery")->isVisible());
+        item("historyPreviewQuery")->setProperty("text", "last signal");
+        QSignalSpy preview(&controller, &Controller::historyPreviewReady);
+        click("historyPreviewRun");
+        QTRY_COMPARE(preview.size(), 1);
+        const auto examples = preview.first().first().toMap()["examples"].toList();
+        QCOMPARE(examples.size(), 3);
+        QCOMPARE(examples.first().toMap()["source"].toString(), "Eos sent one last signal.");
+        QCOMPARE(examples.last().toMap()["keyword"].toInt(), 0);
+        QVERIFY(!network.reply);
+        QVERIFY(controller.lastHistoryCall().isEmpty());
+        QTRY_VERIFY(item("historyHit-0"));
+        if (qEnvironmentVariableIsSet("UNDERLINED_PREVIEW")) {
+            QTest::qWait(100);
+            root->grabWindow().save("history-preview.png");
+        }
+        click("closeHistoryPreview");
+        QVERIFY(controller.setHistory(500, "FIFO", true));
+        controller.begin(CaptureMode::Text);
+        capture.select("We heard the last signal.");
+        QVERIFY(network.reply);
+        const QJsonObject tool{{"type", "function_call"}, {"call_id", "1"}, {"name", "vector_similarity_rrf"},
+                               {"arguments", R"({"query":"last signal"})"}};
+        network.reply->respond(QJsonDocument(QJsonObject{{"status", "completed"}, {"output", QJsonArray{tool}}}).toJson());
+        QTRY_COMPARE(controller.lastHistoryCall()["query"].toString(), "last signal");
+        QCOMPARE(controller.lastHistoryCall()["examples"].toList(), examples);
+        const auto output = QJsonDocument::fromJson(network.body)["input"][2]["output"].toString();
+        const auto sent = QJsonDocument::fromJson(output.toUtf8())["examples"].toArray();
+        QCOMPARE(sent.size(), examples.size());
+        for (int i = 0; i < sent.size(); ++i) {
+            const auto row = examples[i].toMap();
+            const QJsonObject expected{{"source", row["source"].toString()}, {"translation", row["translation"].toString()}};
+            QCOMPARE(sent.at(i).toObject(), expected);
+        }
+        controller.dismiss();
+        root->resize(730, 580);
+        QTRY_COMPARE(item("historyPanel")->width(), 658);
+        click("historyPreview");
+        QTRY_VERIFY(item("historyRecent") && item("historyRecent")->isVisible());
+        click("historyRecent");
+        QTRY_VERIFY(item("historyToolQuery")->property("text").toString().contains("last signal"));
+        if (qEnvironmentVariableIsSet("UNDERLINED_PREVIEW")) {
+            QTest::qWait(100);
+            root->grabWindow().save("history-recent.png");
+        }
+        QVERIFY(controller.clearHistory());
+        QVERIFY(controller.lastHistoryCall().isEmpty());
+        QTRY_VERIFY(!item("historyHit-0"));
     }
 
     void translationHistory()

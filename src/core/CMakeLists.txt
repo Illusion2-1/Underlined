@@ -1,5 +1,6 @@
 add_library(underlined_core STATIC
     domain/glossary.h domain/glossary.cpp domain/lookupresult.h
+    domain/historyranking.h domain/historyranking.cpp
     domain/terminology.h domain/terminology.cpp domain/translationpolicy.h domain/types.h domain/usage.h
     ports/apicatalog.h ports/apicatalog.cpp ports/capture.h ports/credentialstore.h ports/chatgptaccount.h
     ports/glossaryrepository.h ports/history.h ports/offlinemodels.h ports/requestfactory.h

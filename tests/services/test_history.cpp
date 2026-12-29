@@ -202,6 +202,8 @@ private slots:
         q.settings.history.rerankModel = "rank";
         auto request = factory.create(q);
         QVERIFY(request);
+        HistoryReport report;
+        connect(request->get(), &Requester::historySearched, this, [&](HistoryReport value) { report = value; });
         (*request)->start();
         QVERIFY(network.body.contains("vectored_sematic_search"));
         network.reply->respond(call("vectored_sematic_search", {{"query", "stone"}}));
@@ -214,6 +216,7 @@ private slots:
         if (mode == "cancel") {
             request->reset();
             QVERIFY(network.reply->aborted);
+            QVERIFY(report.tool.isEmpty());
             return;
         }
         if (mode == "apiError") {
@@ -232,6 +235,11 @@ private slots:
         QCOMPARE(network.request.url().path(), "/v1/responses");
         QCOMPARE(examples(network).size(), 1);
         QCOMPARE(examples(network).at(0)["source"].toString(), mode == "success" ? "wall" : "stone");
+        QCOMPARE(report.tool, "vectored_sematic_search");
+        QCOMPARE(report.fallback, mode != "success");
+        QCOMPARE(report.examples.size(), 1);
+        QCOMPARE(report.examples.first().source, examples(network).at(0)["source"].toString());
+        QCOMPARE(report.examples.first().rrf > 0, report.fallback);
     }
 };
 

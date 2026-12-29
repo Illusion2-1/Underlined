@@ -36,6 +36,7 @@ signals:
     void hidden();
     void status(QString message);
     void translated(QString source, QString translation);
+    void historySearched(HistoryReport report);
     void measured(RequestUsage usage);
 private:
     enum class Phase { Idle, Selecting, Reading, Waiting, Showing, Retryable };

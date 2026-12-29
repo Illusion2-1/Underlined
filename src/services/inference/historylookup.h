@@ -2,6 +2,7 @@
 
 #include "input.h"
 #include "tools/tool.h"
+#include "core/domain/historyranking.h"
 #include "core/domain/usage.h"
 #include <QNetworkAccessManager>
 #include <QPointer>
@@ -13,14 +14,14 @@ class HistoryLookup final : public QObject
 public:
     HistoryLookup(QNetworkAccessManager &network, const InferenceInput &input, RequestUsage &usage);
     ~HistoryLookup() override;
-    void start(const HistorySearch &search, std::function<void(QJsonObject)> done);
+    void start(const HistorySearch &search, std::function<void(HistoryReport)> done);
 
 private:
     using Rows = QList<HistoryEntry>;
     void post(const QString &route, const QJsonObject &body, std::function<void(QJsonObject)> receive);
     void embed();
     void rerank(const QJsonObject &response);
-    void finish(const Rows &rows);
+    void finish(const QList<HistoryHit> &rows, bool reranked = false);
 
     QNetworkAccessManager &network;
     std::shared_ptr<HistoryReader> reader;
@@ -33,7 +34,8 @@ private:
     QPointer<QNetworkReply> pending;
     QString query;
     Rows candidates;
-    Rows fallback;
-    std::function<void(QJsonObject)> done;
+    QList<HistoryHit> fallback;
+    bool semantic = false;
+    std::function<void(HistoryReport)> done;
 };
 }

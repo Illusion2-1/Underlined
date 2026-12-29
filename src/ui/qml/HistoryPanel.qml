@@ -73,6 +73,12 @@ Item {
         LabelText { text: page.rows.length + " / " + page.config.limit }
         Item { Layout.fillWidth: true }
         Action {
+            objectName: "historyPreview"
+            enabled: page.config.available
+            text: qsTrId("history.preview")
+            onClicked: preview.open()
+        }
+        Action {
             objectName: "clearHistory"
             enabled: page.rows.length > 0
             text: qsTrId("history.clear"); danger: true
@@ -225,6 +231,25 @@ Item {
     component Actions: DialogButtonBox {
         background: null
         horizontalPadding: 22; topPadding: 0; bottomPadding: 22; spacing: 10
+    }
+    HistoryDialog {
+        id: preview
+        title: qsTrId("history.preview")
+        implicitWidth: 620
+        height: Math.min(630, page.height + 32)
+        onOpened: inspector.begin(search.text)
+        onClosed: inspector.reset()
+        contentItem: HistoryPreview {
+            id: inspector
+            controller: page.controller
+        }
+        footer: Actions {
+            Action {
+                objectName: "closeHistoryPreview"
+                text: qsTrId("history.close")
+                onClicked: preview.close()
+            }
+        }
     }
     HistoryDialog {
         id: confirm

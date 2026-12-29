@@ -174,11 +174,17 @@ void Stream::complete(const QJsonDocument &response)
     if (const auto *search = std::get_if<Inference::HistorySearch>(&outcome)) {
         stop("tool_reply");
         finishedStream = false;
-        history->start(*search, [this](const QJsonObject &output) {
+        history->start(*search, [this](const HistoryReport &report) {
             if (finishedStream)
                 return;
-            codec.appendOutput(output);
-            restart("tool_reply");
+            QJsonArray examples;
+            for (const auto &row : report.examples)
+                examples.append(QJsonObject{{"source", row.source}, {"translation", row.translation}});
+            codec.appendOutput({{"examples", examples}});
+            QPointer<Stream> guard(this);
+            emit historySearched(report);
+            if (guard)
+                restart("tool_reply");
         });
         return;
     }

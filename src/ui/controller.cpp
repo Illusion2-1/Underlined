@@ -8,9 +8,11 @@
 #include <QDateTime>
 #include <QDesktopServices>
 #include <QDir>
+#include <QFutureWatcher>
 #include <QGuiApplication>
 #include <QRegularExpression>
 #include <QStandardPaths>
+#include <QtConcurrentRun>
 
 Controller::Controller(Session &session, GlossaryService &terms,
                        const ApiCatalog &catalog,
@@ -59,6 +61,11 @@ Controller::Controller(Session &session, GlossaryService &terms,
     connect(&tracker, &UsageTracker::usageChanged, this, &Controller::usageChanged);
     connect(&tracker, &UsageTracker::quotasChanged, this, &Controller::quotasChanged);
     connect(&session, &Session::measured, &tracker, &UsageTracker::record);
+    connect(&session, &Session::historySearched, this, [this](const HistoryReport &report) {
+        lastCall = UiModels::historyReport(report);
+        lastCall["time"] = QDateTime::currentDateTime();
+        emit historyCallChanged();
+    });
     connect(&session, &Session::translated, this, [this](const QString &source, const QString &translation) {
         const auto &settings = config.current();
         if (history && settings.history.limit && !source.isEmpty()) {
@@ -90,6 +97,32 @@ void Controller::begin(CaptureMode mode)
     session.begin(mode, config.current(), history);
 }
 
+void Controller::previewHistory(const QString &query)
+{
+    const auto generation = ++previewGeneration;
+    const auto phrase = query.simplified();
+    if (!history || phrase.isEmpty() || phrase.size() > 256)
+        return;
+    const auto &settings = config.current();
+    const auto target = catalog.offline(settings)
+        ? UiModels::offlineLanguage(settings.offlineModel.section('_', 1)) : settings.language;
+    auto *worker = new QFutureWatcher<HistoryRanking::Matches>(this);
+    connect(worker, &QFutureWatcherBase::finished, this, [this, worker, generation, phrase, target] {
+        worker->deleteLater();
+        if (generation == previewGeneration)
+            emit historyPreviewReady(UiModels::historyReport({{}, phrase, target, worker->result().local}));
+    });
+    // A user preview never touches the history access counters or invokes an API.
+    worker->setFuture(QtConcurrent::run(HistoryRanking::match, history->entries(target), phrase));
+}
+
+void Controller::forgetHistorySearch()
+{
+    ++previewGeneration;
+    lastCall.clear();
+    emit historyCallChanged();
+}
+
 QVariantMap Controller::historySettings() const
 {
     const auto &policy = config.current().history;
@@ -114,6 +147,7 @@ bool Controller::setHistory(int limit, const QString &eviction, bool allowModel)
     if (!history || credentials.busy() || !config.setHistory(limit, eviction, allowModel))
         return false;
     session.dismiss();
+    forgetHistorySearch();
     const bool ok = history->configure(config.current().history);
     emit historyChanged();
     return ok;
@@ -129,6 +163,7 @@ bool Controller::removeHistory(qint64 id)
     if (!history || !history->remove(id))
         return false;
     session.dismiss();
+    forgetHistorySearch();
     emit historyChanged();
     return true;
 }
@@ -138,6 +173,7 @@ bool Controller::clearHistory()
     if (!history || !history->clear())
         return false;
     session.dismiss();
+    forgetHistorySearch();
     emit historyChanged();
     return true;
 }

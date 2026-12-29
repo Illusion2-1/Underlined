@@ -190,6 +190,12 @@ void Session::lookup()
     context["trace"] = active->traceId;
     Log::write(Log::Info, "lookup.started", context);
     phaseTimer.start();
+    if (translating && query.history) {
+        connect(active.get(), &Requester::historySearched, this, [this, id](const HistoryReport &report) {
+            if (id == generation && phase == Phase::Waiting && active)
+                emit historySearched(report);
+        });
+    }
     if (translating && capabilities.testFlag(Capability::Streaming)) {
         connect(active.get(), &Requester::preview, this, [this, id](const QString &text, const QStringList &lines) {
             if (id != generation || phase != Phase::Waiting || !active || (text == draft && lines == progress))

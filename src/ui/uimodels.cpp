@@ -2,12 +2,23 @@
 #include "credentials.h"
 #include "languages.h"
 #include "core/application/glossaryservice.h"
+#include "core/domain/historyranking.h"
 #include "core/ports/apicatalog.h"
 #include "storage/appsettings.h"
 #include <QDir>
 #include <QSet>
 
 namespace UiModels {
+QVariantMap historyReport(const HistoryReport &report)
+{
+    QVariantList examples;
+    for (const auto &hit : report.examples)
+        examples.append(QVariantMap{{"source", hit.source}, {"translation", hit.translation},
+                                    {"cosine", hit.cosine}, {"keyword", hit.keyword}, {"rrf", hit.rrf}});
+    return {{"tool", report.tool}, {"query", report.query}, {"target", report.target},
+            {"fallback", report.fallback}, {"examples", examples}};
+}
+
 QVariantList dictionary(const QList<DictionaryEntry> &entries)
 {
     QVariantList words;

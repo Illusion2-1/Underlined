@@ -24,7 +24,7 @@ if(ANDROID)
 else()
     set(UNDERLINED_MOBILE_VIEWS "${mobile_views}" PARENT_SCOPE)
     list(APPEND views qml/Main.qml qml/Dashboard.qml qml/GlossaryPanel.qml qml/HistoryPanel.qml
-        qml/ShortcutSettings.qml qml/Selection.qml qml/Result.qml)
+        qml/HistoryPreview.qml qml/ShortcutSettings.qml qml/Selection.qml qml/Result.qml)
 endif()
 foreach(view IN LISTS views)
     get_filename_component(name "${view}" NAME)
