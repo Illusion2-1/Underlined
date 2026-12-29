@@ -19,6 +19,27 @@ repositories {
 
 apply plugin: qtGradlePluginType
 
+// androiddeployqt scans the whole source tree, including the desktop file
+// dialogs and their optional styles. Android uses the system document picker.
+def extraStyles = ['FluentWinUI3', 'Fusion', 'Imagine', 'Material', 'Universal']
+def extraModules = ['Qt6QuickDialogs2', 'Qt6LabsFolderListModel', 'Qt6QuickEffects', 'Qt6Svg']
+extraModules += extraStyles.collect { "Qt6QuickControls2${it}" }
+def extraPlugins = ['qml_QtQuick_Dialogs_', 'qml_Qt_labs_folderlistmodel_', 'qml_QtQuick_Effects_',
+                    'qml_QtQuick_Controls_qtquickcontrols2plugin_', 'plugins_iconengines_']
+extraPlugins += extraStyles.collect { "qml_QtQuick_Controls_${it}_" }
+// Android decodes input images and passes JPEG previews to QML. Setup uses PNG.
+// Filter at packaging time: incremental androiddeployqt runs leave old plugins in libs/.
+extraPlugins += ['gif', 'icns', 'ico', 'svg', 'tga', 'tiff', 'wbmp', 'webp'].collect { "plugins_imageformats_q${it}_" }
+def appResources = tasks.register('prepareAppResources', Sync) {
+    from('res')
+    into(layout.buildDirectory.dir('generated/appResources'))
+    inputs.property('extraModules', extraModules)
+    filesMatching('values/libs.xml') {
+        filter { String line -> extraModules.any { line.contains(";$it") } ? null : line }
+    }
+}
+tasks.named('preBuild') { dependsOn(appResources) }
+
 dependencies {
     implementation fileTree(dir: 'libs', include: ['*.jar', '*.aar'])
     implementation 'androidx.core:core:1.17.0'
@@ -39,7 +60,7 @@ android {
         main {
             manifest.srcFile 'AndroidManifest.xml'
             java.srcDirs = [qtAndroidDir + '/src', 'src']
-            res.srcDirs = [qtAndroidDir + '/res', 'res']
+            res.srcDirs = [qtAndroidDir + '/res', appResources]
             assets.srcDirs = ['assets']
             jniLibs.srcDirs = ['libs']
         }
@@ -50,9 +71,20 @@ android {
     }
     androidResources.noCompress += 'rcc'
     packaging.jniLibs.useLegacyPackaging = legacyPackaging.toBoolean()
+    packaging.jniLibs.excludes += (extraModules + extraPlugins).collect { "**/lib${it}*.so" }
+    buildTypes {
+        release {
+            minifyEnabled = true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+        }
+    }
     defaultConfig {
         minSdkVersion qtMinSdkVersion
         targetSdkVersion qtTargetSdkVersion
         ndk.abiFilters = qtTargetAbiList.split(',')
     }
+}
+
+androidComponents.onVariants(androidComponents.selector().withBuildType('release')) { variant ->
+    variant.packaging.jniLibs.excludes.add('**/libplugins_qmltooling_*.so')
 }

@@ -41,7 +41,7 @@ add_library(ssplit STATIC "${split}/ssplit.cpp" "${split}/regex.cpp")
 target_include_directories(ssplit PUBLIC "${split}")
 target_link_libraries(ssplit PUBLIC pcre2-8-static)
 
-set(EXT_LIBS sentencepiece-static sentencepiece_train-static)
+set(EXT_LIBS sentencepiece-static)
 if(APPLE OR ANDROID_ABI STREQUAL "arm64-v8a")
     bergamot_source(bergamot_ruy google/ruy 2d950b3bfa7ebfbe7a97ecb44b1cc4da5ac1d6f0
         6593ec4323ae69e542bde97711d5680069cb802301512063289b1103c5374244 "${third}/ruy")
@@ -111,6 +111,19 @@ if(NOT start EQUAL -1)
     file(WRITE "${marian_src}/common/git_revision.h" "#define GIT_REVISION \"1de4a085\"\n")
 endif()
 bergamot_replace("${marian_src}/common/logging.cpp" "  setErrorHandlers();" "")
+# The virtual create() keeps the entire trainer reachable even with section GC.
+# Underlined only loads pre-trained vocabularies from verified model packs.
+set(vocab "${marian_src}/data/sentencepiece_vocab.cpp")
+file(READ "${vocab}" contents)
+string(REGEX MATCH "  void create\\([^)]*\\) override \\{.*\n  \\}\n\n  void createFake\\(" training "${contents}")
+if(NOT training)
+    message(FATAL_ERROR "Unexpected Marian SentencePieceVocab::create implementation")
+endif()
+bergamot_replace("${vocab}" "${training}" [=[  void create(const std::string&, const std::vector<std::string>&, size_t) override {
+    ABORT("SentencePiece training is not available in Underlined");
+  }
+
+  void createFake(]=])
 set(PROJECT_VERSION_STRING v1.9.56)
 configure_file("${marian_src}/common/project_version.h.in" "${marian_src}/common/project_version.h" @ONLY)
 configure_file("${marian_src}/common/build_info.cpp.in" marian/common/build_info.cpp @ONLY)
@@ -131,6 +144,6 @@ add_library(underlined_decoder STATIC
 target_link_libraries(underlined_decoder PRIVATE bergamot-translator-source)
 
 if(ANDROID)
-    # The pinned SentencePiece trainer uses -1 as its ScriptType sentinel.
+    # Old Ninja link depfiles may still request the trainer on the first rebuild.
     target_compile_options(sentencepiece_train-static PRIVATE -Wno-enum-constexpr-conversion)
 endif()

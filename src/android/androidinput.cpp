@@ -33,6 +33,15 @@ void receivedLink(JNIEnv *, jclass, jstring link)
     });
 }
 
+void documentPicked(JNIEnv *, jclass, jboolean saving, jstring uri)
+{
+    const QUrl file(QJniObject(uri).toString(), QUrl::StrictMode);
+    deliver([saving, file](AndroidInput *input) {
+        // Only pass through document-provider grants, never arbitrary file paths.
+        emit input->glossaryDocument(saving, file.scheme() == "content" ? file : QUrl{});
+    });
+}
+
 void inputFailed(JNIEnv *, jclass, jboolean camera)
 {
     deliver([camera](AndroidInput *input) {
@@ -63,6 +72,7 @@ bool AndroidInput::attach()
     if (!QJniEnvironment().registerNativeMethods("io/underlined/app/MainActivity", {
             {"receivedInput", "(Ljava/lang/String;ILjava/lang/String;Z)V", reinterpret_cast<void *>(receivedInput)},
             {"receivedLink", "(Ljava/lang/String;)V", reinterpret_cast<void *>(receivedLink)},
+            {"documentPicked", "(ZLjava/lang/String;)V", reinterpret_cast<void *>(documentPicked)},
             {"inputFailed", "(Z)V", reinterpret_cast<void *>(inputFailed)},
             {"complete", "(JLjava/lang/String;[B)V", reinterpret_cast<void *>(complete)}})) {
         emit problem(qtTrId("error.reader"));
@@ -74,6 +84,11 @@ bool AndroidInput::attach()
 void AndroidInput::pick(bool camera)
 {
     Android::context().callMethod<void>("pick", jboolean(camera));
+}
+
+void AndroidInput::pickGlossary(const QUrl &suggestion)
+{
+    Android::context().callMethod<void>("pickGlossary", suggestion.fileName());
 }
 
 void AndroidInput::clearImage()

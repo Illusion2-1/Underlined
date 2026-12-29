@@ -50,6 +50,8 @@ class MobileInput final : public QObject
 public:
     bool returned = false;
     QString selected;
+    QUrl glossarySuggestion;
+    Q_INVOKABLE void pickGlossary(const QUrl &suggestion) { glossarySuggestion = suggestion; }
     int imageToken = 0;
     QRectF area;
     Q_INVOKABLE void crop(int token, QRectF region, bool direct)
@@ -62,6 +64,7 @@ public:
     Q_INVOKABLE void returnToSource() { returned = true; }
     Q_INVOKABLE void translate(const QString &value) { selected = value; }
 signals:
+    void glossaryDocument(bool saving, QUrl file);
     void requested(CaptureMode mode);
     void received(QString text, int token, QString preview, bool external);
     void recognized(QString text);
@@ -2140,14 +2143,23 @@ private slots:
         QVERIFY(QMetaObject::invokeMethod(actions, "chosen", Q_ARG(QString, "discard")));
         QVERIFY(!item("termSource"));
         QVERIFY(QMetaObject::invokeMethod(root, "back"));
-        QTRY_VERIFY(!root->findChild<QObject *>("openGlossaryFile"));
+        QTRY_VERIFY(!root->findChild<QObject *>("bookActions"));
         controller.apply({{"uiLanguage", "en"}});
         click("openGlossary");
-        auto *openFile = root->findChild<QObject *>("openGlossaryFile");
-        QVERIFY(openFile);
+        auto *books = root->findChild<QObject *>("bookActions");
+        QVERIFY(books);
+        const auto choose = [books](const QString &action) {
+            QVERIFY(QMetaObject::invokeMethod(books, "chosen", Q_ARG(QString, action)));
+        };
+        choose("export");
+        QCOMPARE(input.glossarySuggestion, controller.glossaryExportUrl());
+        const auto output = QUrl::fromLocalFile(directory.filePath("mobile-glossary.json"));
+        emit input.glossaryDocument(true, output);
+        QVERIFY(QFileInfo::exists(output.toLocalFile()));
+        choose("import");
+        QVERIFY(input.glossarySuggestion.isEmpty());
         const auto sample = QUrl::fromLocalFile(QFINDTESTDATA("../../examples/glossary.json"));
-        QVERIFY(openFile->setProperty("selectedFile", sample));
-        QVERIFY(QMetaObject::invokeMethod(openFile, "accepted"));
+        emit input.glossaryDocument(false, sample);
         QVERIFY(item("glossaryImportSummary") && item("glossaryImportSummary")->isVisible());
         preview("mobile-import-en.png");
         click("saveGlossary");
@@ -2155,13 +2167,17 @@ private slots:
         QCOMPARE(glossary.snapshot().entries().size(), 3);
         preview("mobile-glossary-en.png");
         click("glossaryPicker");
-        auto *books = root->findChild<QObject *>("bookActions");
-        QVERIFY(books && books->property("visible").toBool());
+        QVERIFY(books->property("visible").toBool());
         QVERIFY(QMetaObject::invokeMethod(books, "close"));
-        QVERIFY(QMetaObject::invokeMethod(books, "chosen", Q_ARG(QString, "1")));
+        choose("export");
+        choose("1");
+        const auto stale = QUrl::fromLocalFile(directory.filePath("stale-export.json"));
+        emit input.glossaryDocument(true, stale);
+        QVERIFY(!QFileInfo::exists(stale.toLocalFile()));
         QCOMPARE(glossary.snapshot().active.id, 1);
         QCOMPARE(item("termList")->property("count").toInt(), 2);
-        QVERIFY(QMetaObject::invokeMethod(openFile, "accepted"));
+        choose("import");
+        emit input.glossaryDocument(false, sample);
         emit input.received("next", 0, {}, true);
         QVERIFY(root->property("tool").toString().isEmpty());
         QVERIFY(!controller.saveGlossary(0, "Cancelled", {}, 2, {}, "default", true));

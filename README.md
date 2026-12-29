@@ -49,6 +49,8 @@
 
 Linux 构建需要 C++17 编译器、Qt 6.5+（含 SVG 图像插件）、CMake 3.21+、Ninja、Conan 2、pkg-config 及 AT-SPI 2 和 GObject 开发包。用 `make run` 启动应用，`make test` 运行测试。参见[构建预设](CMakePresets.json)和[架构说明](ARCHITECTURE.md)。
 
+桌面端默认构建 Release，调试发布版问题时可用 `make BUILD_TYPE=RelWithDebInfo` 保留符号。Android 的 `make android` 和 `make android-x64` 默认构建 Debug 包，评估体积请使用同一 ABI 的 Release 包。在 Qt Android 构建环境中运行 `bash tests/android-release.sh <APK 路径>`，可检查 Qt 启动清单、必要插件、四种离线 OCR 模型和 ML Kit 反射入口，并检测多余的桌面模块和调试插件。
+
 </details>
 
 ## Credits & Acknowledgements

@@ -226,7 +226,7 @@ QML 加载后，`Controller::startSetup` 调用 `UserSettings::setupNeeded`，�
 
 ## 术语表和关联语境
 
-[桌面端](src/ui/qml/GlossaryPanel.qml)和[移动端](src/ui/qml/MobileGlossary.qml)共用 [GlossaryView](src/ui/qml/GlossaryView.qml) 的筛选、状态和文件对话框。Android 通过系统文件选择器授权的 `content://` URI 直接读写单个文档，不需要访问整个存储目录。结果页收词只预填编辑器，原词已存在时打开已有词条，不自动覆盖译法。
+[桌面端](src/ui/qml/GlossaryPanel.qml)和[移动端](src/ui/qml/MobileGlossary.qml)共用 [GlossaryView](src/ui/qml/GlossaryView.qml) 的筛选、状态、导入预览和导出反馈。桌面端用 `QtQuick.Dialogs` 选择文件；Android 通过 `AndroidInput` 调用系统文档选择器，直接读写获授权的单个 `content://` URI，不需要访问整个存储目录。结果页收词只预填编辑器，原词已存在时打开已有词条，不自动覆盖译法。
 
 [GlossaryFile](src/storage/glossaryfile.cpp) 读写独立的 `underlined.glossary` 版本 1 JSON 文件。[示例文件](examples/glossary.json) 展示了可分享字段。导出按原词条 ID 升序读取活动表的所有语言，保留自动译法冲突时的优先顺序，用 `QSaveFile` 原子保存。导入先检查文件版本、字段、长度、目标语言和重复词条。预览期间由控制器暂存已解析的词条，取消时释放。确认后，在同一个 SQLite 事务中创建新表、写入词条并切换活动表。与新建术语表一样，成功后会取消过期的推理任务。
 

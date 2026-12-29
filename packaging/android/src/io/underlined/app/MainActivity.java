@@ -31,6 +31,7 @@ import java.util.concurrent.Executors;
 
 public final class MainActivity extends QtActivity {
     private static final int PICK = 6011, CAMERA = 6012;
+    private static final int OPEN_GLOSSARY = 6013, SAVE_GLOSSARY = 6014;
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private Runnable pending;
     private volatile boolean launchingLink;
@@ -41,6 +42,7 @@ public final class MainActivity extends QtActivity {
 
     private static native void receivedInput(String text, int token, String preview, boolean external);
     private static native void receivedLink(String link);
+    private static native void documentPicked(boolean saving, String uri);
     private static native void inputFailed(boolean camera);
     private static native void complete(long id, String text, byte[] jpeg);
 
@@ -147,7 +149,29 @@ public final class MainActivity extends QtActivity {
         });
     }
 
+    public void pickGlossary(String name) {
+        runOnUiThread(() -> {
+            boolean saving = !name.isEmpty();
+            Intent intent = new Intent(saving ? Intent.ACTION_CREATE_DOCUMENT : Intent.ACTION_OPEN_DOCUMENT)
+                .addCategory(Intent.CATEGORY_OPENABLE).setType("application/json");
+            if (saving) intent.putExtra(Intent.EXTRA_TITLE, name);
+            try {
+                startActivityForResult(intent, saving ? SAVE_GLOSSARY : OPEN_GLOSSARY);
+            } catch (RuntimeException error) {
+                documentPicked(saving, "");
+            }
+        });
+    }
+
     @Override protected void onActivityResult(int request, int result, Intent data) {
+        if (request == OPEN_GLOSSARY || request == SAVE_GLOSSARY) {
+            // Never replay a document write after a restart or a cancelled picker.
+            if (attached && result == RESULT_OK) {
+                Uri uri = data == null ? null : data.getData();
+                documentPicked(request == SAVE_GLOSSARY, uri == null ? "" : uri.toString());
+            }
+            return;
+        }
         if (request != CAMERA && request != PICK) {
             super.onActivityResult(request, result, data);
             return;

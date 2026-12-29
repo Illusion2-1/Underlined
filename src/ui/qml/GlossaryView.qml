@@ -1,6 +1,5 @@
 pragma ComponentBehavior: Bound
 import QtQuick
-import QtQuick.Dialogs
 
 Item {
     id: page
@@ -41,30 +40,8 @@ Item {
         if (!preview.error)
             previewReady(preview)
     }
-    function chooseImport() { openFile.open() }
-    function chooseExport() {
-        saveFile.selectedFile = controller.glossaryExportUrl()
-        saveFile.open()
-    }
-    FileDialog {
-        id: openFile
-        objectName: "openGlossaryFile"
-        title: qsTrId("glossary.importTitle")
-        fileMode: FileDialog.OpenFile
-        nameFilters: [qsTrId("glossary.fileFilter")]
-        onAccepted: page.previewImport(selectedFile)
-    }
-    FileDialog {
-        id: saveFile
-        objectName: "saveGlossaryFile"
-        title: qsTrId("glossary.exportTitle")
-        fileMode: FileDialog.SaveFile
-        nameFilters: [qsTrId("glossary.fileFilter")]
-        // Android returns an opaque document URI, not a filename to append an extension to.
-        defaultSuffix: Qt.platform.os === "android" ? "" : "json"
-        onAccepted: {
-            const error = page.controller.exportGlossary(selectedFile)
-            page.feedbackMessage(error || qsTrId("glossary.exported"), !!error)
-        }
+    function exportTo(file: url) {
+        const error = controller.exportGlossary(file)
+        feedbackMessage(error || qsTrId("glossary.exported"), !!error)
     }
 }

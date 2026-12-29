@@ -330,6 +330,7 @@ ApplicationWindow {
         active: root.tool === "glossary"
         sourceComponent: MobileGlossary {
             controller: root.controller
+            mobile: root.mobile
             onBack: root.back()
         }
     }

@@ -23,7 +23,10 @@ set(mobile_views
 )
 if(ANDROID)
     list(APPEND views ${mobile_views})
+    # The only mobile image asset is the setup logo. PNG is built into QtGui.
+    set(icon underlined.png)
 else()
+    set(icon underlined.svg)
     set(UNDERLINED_MOBILE_VIEWS "${mobile_views}" PARENT_SCOPE)
     list(APPEND views qml/Main.qml qml/Dashboard.qml qml/GlossaryPanel.qml qml/HistoryPanel.qml
         qml/ShortcutSettings.qml qml/Selection.qml qml/Result.qml)
@@ -36,7 +39,7 @@ qt_add_qml_module(underlined_ui STATIC
     URI Underlined
     VERSION 1.0
     QML_FILES ${views}
-    RESOURCES underlined.svg
+    RESOURCES ${icon}
     SOURCES
         controller.h controller.cpp resultmodel.h
         translationtext.h translationtext.cpp

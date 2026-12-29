@@ -2,6 +2,7 @@
 
 #include "core/ports/capture.h"
 #include <QRectF>
+#include <QUrl>
 
 // Java owns the decoded bitmap. A preview token binds a crop to that exact image.
 class AndroidInput final : public Capture
@@ -13,6 +14,7 @@ public:
     void cancel() override { activeRequest = 0; }
 
     Q_INVOKABLE void pick(bool camera);
+    Q_INVOKABLE void pickGlossary(const QUrl &suggestion);
     Q_INVOKABLE void clearImage();
     Q_INVOKABLE void returnToSource();
     Q_INVOKABLE void translate(const QString &text);
@@ -20,6 +22,7 @@ public:
 
 signals:
     void importLink(QString link);
+    void glossaryDocument(bool saving, QUrl file);
     void requested(CaptureMode mode);
     void received(QString text, int token, QString preview, bool external);
     void problem(QString message);

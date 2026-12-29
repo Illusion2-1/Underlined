@@ -1,6 +1,7 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls.Basic
+import QtQuick.Dialogs
 import QtQuick.Layouts
 
 GlossaryView {
@@ -9,6 +10,24 @@ GlossaryView {
     pendingOnly: pending.checked
     onPreviewReady: preview => editor.edit(preview)
     onFeedbackMessage: (message, error) => feedback.show(message, error)
+
+    FileDialog {
+        id: openFile
+        objectName: "openGlossaryFile"
+        title: qsTrId("glossary.importTitle")
+        fileMode: FileDialog.OpenFile
+        nameFilters: [qsTrId("glossary.fileFilter")]
+        onAccepted: page.previewImport(selectedFile)
+    }
+    FileDialog {
+        id: saveFile
+        objectName: "saveGlossaryFile"
+        title: qsTrId("glossary.exportTitle")
+        fileMode: FileDialog.SaveFile
+        nameFilters: [qsTrId("glossary.fileFilter")]
+        defaultSuffix: "json"
+        onAccepted: page.exportTo(selectedFile)
+    }
 
     component Caption: Text {
         color: "#5e6b85"; font.pixelSize: 13
@@ -107,12 +126,15 @@ GlossaryView {
                         ToolTip.visible: hovered
                         ToolTip.delay: 400
                         ToolTip.text: qsTrId("glossary.shareDetails")
-                        onClicked: page.chooseExport()
+                        onClicked: {
+                            saveFile.selectedFile = page.controller.glossaryExportUrl()
+                            saveFile.open()
+                        }
                     }
                     Action {
                         objectName: "importGlossary"
                         text: qsTrId("glossary.import")
-                        onClicked: page.chooseImport()
+                        onClicked: openFile.open()
                     }
                     Action {
                         objectName: "newGlossary"

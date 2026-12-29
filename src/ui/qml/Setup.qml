@@ -260,7 +260,8 @@ Popup {
                 Image {
                     visible: wizard.mobile
                     Layout.leftMargin: MobileStyle.gutter; Layout.bottomMargin: 16
-                    source: "underlined.svg"; sourceSize: Qt.size(56, 56)
+                    source: Qt.platform.os === "android" ? "underlined.png" : "underlined.svg"
+                    sourceSize: Qt.size(56, 56)
                 }
                 Text {
                     visible: wizard.mobile

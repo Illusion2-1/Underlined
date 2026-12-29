@@ -5,6 +5,8 @@ import QtQuick.Layouts
 
 GlossaryView {
     id: page
+    required property var mobile
+    property int documentBook: -1
     signal back()
     property var candidate: null
     property var draft: null
@@ -20,6 +22,24 @@ GlossaryView {
         Qt.callLater(list.positionViewAtBeginning)
     }
 
+    function chooseDocument(saving: bool) {
+        documentBook = dataSet.active
+        mobile.pickGlossary(saving ? controller.glossaryExportUrl() : "")
+    }
+    Connections {
+        target: page.mobile
+        function onGlossaryDocument(saving: bool, file: url) {
+            // A share intent can close this page while the system picker is open.
+            const book = page.documentBook
+            page.documentBook = -1
+            if (book !== page.dataSet.active)
+                return
+            if (saving)
+                page.exportTo(file)
+            else
+                page.previewImport(file)
+        }
+    }
     function edit(whole: bool, item: var) {
         InputMethod.hide()
         draft = {whole, item}
@@ -186,7 +206,7 @@ GlossaryView {
                     objectName: "importGlossary"
                     visible: !page.active
                     glyph: ""; text: qsTrId("glossary.importTitle"); labeled: true
-                    onClicked: page.chooseImport()
+                    onClicked: page.chooseDocument(false)
                 }
                 Note {
                     visible: page.active
@@ -260,10 +280,8 @@ GlossaryView {
         onChosen: id => {
             if (id === "new")
                 page.edit(true, {})
-            else if (id === "import")
-                page.chooseImport()
-            else if (id === "export")
-                page.chooseExport()
+            else if (id === "import" || id === "export")
+                page.chooseDocument(id === "export")
             else if (id !== current && page.controller.activateGlossary(Number(id)))
                 page.switched()
         }
