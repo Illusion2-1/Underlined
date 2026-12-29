@@ -1,6 +1,19 @@
-<vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="48dp" android:height="48dp" android:viewportWidth="48" android:viewportHeight="48">
-    <path android:fillColor="#5149DD" android:pathData="M12,0 H36 Q48,0 48,12 V36 Q48,48 36,48 H12 Q0,48 0,36 V12 Q0,0 12,0" />
-    <path android:fillColor="#FFFFFF" android:pathData="M13,9 H19 V22 C19,29 29,29 29,22 V9 H35 V22 C35,36 13,36 13,22 Z" />
-    <path android:fillColor="#7DF3D1" android:pathData="M13,36 H35 V40 H13 Z" />
-</vector>
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt">
+    <background>
+        <vector android:width="108dp" android:height="108dp"
+            android:viewportWidth="144" android:viewportHeight="144">
+            <path android:pathData="M0 0H144V144H0Z">
+                <aapt:attr name="android:fillColor">
+                    <gradient android:startX="24" android:startY="24" android:endX="93" android:endY="120">
+                        <item android:offset="0" android:color="#7766FF" />
+                        <item android:offset="0.48" android:color="#4B42D4" />
+                        <item android:offset="1" android:color="#17174E" />
+                    </gradient>
+                </aapt:attr>
+            </path>
+        </vector>
+    </background>
+    <foreground android:drawable="@drawable/underlined_foreground" />
+    <monochrome android:drawable="@drawable/underlined_foreground" />
+</adaptive-icon>

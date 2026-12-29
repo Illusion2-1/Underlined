@@ -17,6 +17,7 @@
 #else
 #include "desktop/importlinks.h"
 #include "desktopactions.h"
+#include <QIcon>
 namespace {
 int readRange(int &argc, char **argv)
 {
@@ -49,6 +50,7 @@ int main(int argc, char *argv[])
     if (smokeTest)
         QStandardPaths::setTestModeEnabled(true);
 #ifndef Q_OS_ANDROID
+    app.setWindowIcon(QIcon(QStringLiteral(":/qt/qml/Underlined/underlined.svg")));
     ImportLinks links;
     QString link;
     for (const auto &argument : app.arguments())

@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 96 96" role="img" aria-labelledby="title">
+  <title id="title">Underlined</title>
+  <defs>
+    <linearGradient id="sky" gradientUnits="userSpaceOnUse" x2="69" y2="96">
+      <stop stop-color="#7766ff"/>
+      <stop offset=".48" stop-color="#4b42d4"/>
+      <stop offset="1" stop-color="#17174e"/>
+    </linearGradient>
+    <linearGradient id="trail" gradientUnits="userSpaceOnUse" x1="11" x2="87">
+      <stop stop-color="#60cbff"/>
+      <stop offset=".52" stop-color="#7df3d1"/>
+      <stop offset="1" stop-color="#c0ffef"/>
+    </linearGradient>
+  </defs>
+  <rect width="96" height="96" rx="25" fill="url(#sky)"/>
+  <!-- The crossbar of A continues into the left-falling stroke of 文. -->
+  <g fill="none" stroke="#fff" stroke-linecap="round" stroke-linejoin="round">
+    <path stroke-width="8.5" d="M14 65L29 26H30L45 63"/>
+    <path stroke-width="7.5" d="M20 54C41 54 65 51 72 24M46 24H80M62 16V24M53 34Q61 46 77 48"/>
+  </g>
+  <path fill="url(#trail)" d="M11 78C30 78 50 74 64 68C70 65.5 72 63 74 55C76 64 78 67 87 69C78 71 76 74 74 83C72 75 70 73 65 74.5C45 81 27 83 11 78Z"/>
+</svg>

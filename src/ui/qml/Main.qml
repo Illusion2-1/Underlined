@@ -35,16 +35,9 @@ ApplicationWindow {
         Row {
             anchors { left: parent.left; leftMargin: 36; verticalCenter: parent.verticalCenter }
             spacing: 12
-            Rectangle {
-                width: 38; height: 38; radius: 11; color: "#5149dd"
-                Text {
-                    anchors { horizontalCenter: parent.horizontalCenter; top: parent.top; topMargin: 2 }
-                    text: "U"; color: "white"; font.bold: true; font.pixelSize: 22
-                }
-                Rectangle {
-                    anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: 6 }
-                    width: 17; height: 3; radius: 1.5; color: "#7df3d1"
-                }
+            Image {
+                source: "underlined.svg"
+                sourceSize: Qt.size(38, 38)
             }
             Text {
                 anchors.verticalCenter: parent.verticalCenter

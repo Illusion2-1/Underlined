@@ -55,6 +55,14 @@ set_target_properties(Underlined PROPERTIES
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     install(TARGETS Underlined RUNTIME DESTINATION bin)
     install(FILES packaging/io.underlined.Underlined.desktop DESTINATION share/applications)
+    install(FILES src/ui/underlined.svg DESTINATION share/icons/hicolor/scalable/apps
+            RENAME io.underlined.Underlined.svg)
+elseif(WIN32)
+    target_sources(Underlined PRIVATE packaging/underlined.rc)
+    set_source_files_properties(packaging/underlined.rc PROPERTIES OBJECT_DEPENDS "${PROJECT_SOURCE_DIR}/packaging/underlined.ico")
+elseif(APPLE)
+    target_sources(Underlined PRIVATE packaging/underlined.icns)
+    set_source_files_properties(packaging/underlined.icns PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
 endif()
 
 if(NOT CMAKE_CROSSCOMPILING)

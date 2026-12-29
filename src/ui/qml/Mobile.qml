@@ -98,18 +98,11 @@ ApplicationWindow {
         spacing: root.wide ? 6 : 12
         RowLayout {
             spacing: 6
-            Rectangle {
+            Image {
                 visible: !backButton.visible
-                implicitWidth: 34; implicitHeight: 34; radius: 10; color: "#5149dd"
                 Layout.rightMargin: 4
-                Text {
-                    anchors { horizontalCenter: parent.horizontalCenter; top: parent.top; topMargin: 1 }
-                    text: "U"; color: "white"; font.bold: true; font.pixelSize: 21
-                }
-                Rectangle {
-                    anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: 5 }
-                    width: 16; height: 3; radius: 1.5; color: "#7df3d1"
-                }
+                source: "underlined.svg"
+                sourceSize: Qt.size(34, 34)
             }
             MobileButton {
                 id: backButton

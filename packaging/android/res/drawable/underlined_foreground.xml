@@ -1,0 +1,23 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="168" android:viewportHeight="168">
+    <!-- Keep the full trail from src/ui/underlined.svg inside the 66dp safe circle. -->
+    <group android:translateX="36" android:translateY="36">
+        <path android:strokeColor="#FFFFFF" android:strokeWidth="8.5"
+            android:strokeLineCap="round" android:strokeLineJoin="round"
+            android:pathData="M14 65L29 26H30L45 63" />
+        <path android:strokeColor="#FFFFFF" android:strokeWidth="7.5"
+            android:strokeLineCap="round" android:strokeLineJoin="round"
+            android:pathData="M20 54C41 54 65 51 72 24M46 24H80M62 16V24M53 34Q61 46 77 48" />
+        <path android:pathData="M11 78C30 78 50 74 64 68C70 65.5 72 63 74 55C76 64 78 67 87 69C78 71 76 74 74 83C72 75 70 73 65 74.5C45 81 27 83 11 78Z">
+            <aapt:attr name="android:fillColor">
+                <gradient android:startX="11" android:endX="87">
+                    <item android:offset="0" android:color="#60CBFF" />
+                    <item android:offset="0.52" android:color="#7DF3D1" />
+                    <item android:offset="1" android:color="#C0FFEF" />
+                </gradient>
+            </aapt:attr>
+        </path>
+    </group>
+</vector>

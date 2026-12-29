@@ -41,7 +41,7 @@
 <details>
 <summary>开发与构建</summary>
 
-Linux 构建需要 C++17 编译器、Qt 6.5+、CMake 3.21+、Ninja、Conan 2、pkg-config 及 AT-SPI 2 和 GObject 开发包。用 `make run` 启动应用，`make test` 运行测试。参见[构建预设](CMakePresets.json)和[架构说明](ARCHITECTURE.md)。
+Linux 构建需要 C++17 编译器、Qt 6.5+（含 SVG 图像插件）、CMake 3.21+、Ninja、Conan 2、pkg-config 及 AT-SPI 2 和 GObject 开发包。用 `make run` 启动应用，`make test` 运行测试。参见[构建预设](CMakePresets.json)和[架构说明](ARCHITECTURE.md)。
 
 </details>
 

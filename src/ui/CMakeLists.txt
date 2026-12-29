@@ -28,6 +28,7 @@ qt_add_qml_module(underlined_ui STATIC
     URI Underlined
     VERSION 1.0
     QML_FILES ${views}
+    RESOURCES underlined.svg
     SOURCES
         controller.h controller.cpp resultmodel.h
         translationtext.h translationtext.cpp
