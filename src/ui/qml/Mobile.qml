@@ -8,16 +8,18 @@ ApplicationWindow {
     required property Controller controller
     required property var mobile
     visible: true
-    color: "#f4f6fb"
+    color: setupFlow.visible && !setupFlow.options ? MobileStyle.paper : MobileStyle.ground
+    palette.toolTipBase: MobileStyle.ink
+    palette.toolTipText: MobileStyle.paper
     title: "Underlined"
-    font.pixelSize: 15
+    font.pixelSize: MobileStyle.body
 
     readonly property var config: controller.preferences
     readonly property string uiLanguage: config.uiLanguage
     onUiLanguageChanged: Qt.uiLanguage = uiLanguage
     readonly property var service: config.translators.find(item => item.id === config.translationId)
     readonly property bool supportsImages: !!service?.imageInput
-    readonly property string serviceName: config.offline ? qsTrId("mobile.offline") : service?.label || ""
+    readonly property string serviceName: MobileStyle.serviceName(service)
     readonly property string target: config.offline
         ? config.offlineModels.find(item => item.id === config.offlineModel)?.label || ""
         : config.targets.find(item => item.id === config.language)?.label || ""
@@ -28,14 +30,18 @@ ApplicationWindow {
     readonly property bool showing: flow.showing
     readonly property bool typing: !settings && !showing && !flow.imageToken && InputMethod.visible
     readonly property bool wide: width > 560 && height < 580
+    readonly property bool cramped: typing && contentItem.height < 300
+    readonly property bool cropping: !showing && flow.imageToken > 0
+    readonly property bool targetEnabled: !busy && !(config.offline && controller.offline.active)
+    readonly property int gutter: Math.max(MobileStyle.gutter, (width - 760) / 2)
     readonly property Preferences preferences: settingsLoader.item as Preferences
 
     MobileFlow {
         id: flow
         controller: root.controller
         mobile: root.mobile
-        editor: source
-        selection: picture
+        editor: home.editor
+        selection: crop.selection
         busy: root.busy
         ready: root.ready
         onReceiving: {
@@ -58,7 +64,9 @@ ApplicationWindow {
         } else if (settings) {
             if (controller.keyringBusy)
                 return
-            if (preferences.dirty)
+            if (preferences.advanced)
+                preferences.advanced = false
+            else if (preferences.dirty)
                 sheet.askDiscard()
             else
                 settings = false
@@ -76,104 +84,106 @@ ApplicationWindow {
         target: root.controller
         function onChatGptWelcome() {
             sheet.mode = "info"
-            sheet.show(qsTrId("chatgpt.using"), [{ label: qsTrId("chatgpt.welcome") },
+            sheet.show(qsTrId("chatgpt.using"), [{ label: qsTrId("mobile.welcome") },
                        {id: "ok", label: qsTrId("chatgpt.gotIt"), glyph: "check"}], "")
         }
     }
 
-    component Note: Text {
-        Layout.fillWidth: true
-        textFormat: Text.PlainText; wrapMode: Text.Wrap
-        lineHeight: 1.18; color: "#566583"; font.pixelSize: 14
+    Rectangle {
+        visible: !root.settings && !root.cropping && !setupFlow.visible
+        x: -root.contentItem.x; y: -root.contentItem.y
+        width: root.width; height: root.contentItem.y + (header.visible ? header.height : 0)
+        color: MobileStyle.paper
     }
-    component Panel: Rectangle {
-        Layout.fillWidth: true
-        radius: 20; color: "white"; border.color: "#e0e5f0"
-    }
-
     ColumnLayout {
-        id: page
-        anchors { top: parent.top; bottom: parent.bottom; horizontalCenter: parent.horizontalCenter
-                  topMargin: 4; bottomMargin: 12 }
-        width: Math.min(root.wide ? 880 : 620, parent.width - (parent.width < 360 ? 24 : 32))
-        spacing: root.wide ? 6 : 12
-        RowLayout {
-            spacing: 6
-            Image {
-                id: logo
-                visible: !root.settings && !root.showing && !flow.imageToken
-                Layout.rightMargin: 4
-                source: "underlined.svg"
-                sourceSize: Qt.size(34, 34)
-            }
-            ColumnLayout {
-                Layout.fillWidth: true
-                visible: !root.wide || root.settings || root.showing || page.width > 710
+        anchors.fill: parent
+        spacing: 0
+        ColumnLayout {
+            id: header
+            visible: !root.cramped && (root.settings || !root.showing || !!flow.problem)
+            Layout.fillWidth: true; Layout.fillHeight: false
+            Layout.leftMargin: root.gutter - 12; Layout.rightMargin: root.gutter - 12
+            spacing: 0
+            RowLayout {
+                visible: root.settings || !root.showing
+                Layout.fillWidth: true; Layout.preferredHeight: root.wide ? 48 : 56
                 spacing: 0
-                Text {
-                    Layout.fillWidth: true
-                    text: root.settings ? qsTrId("nav.settings") : flow.imageToken ? qsTrId("mobile.image")
-                        : root.showing ? qsTrId("mobile.text") : "Underlined"
-                    font.pixelSize: logo.visible ? 22 : 20; font.bold: true
-                    font.letterSpacing: -0.5; color: "#1a2035"; elide: Text.ElideRight
+                AbstractButton {
+                    id: serviceTitle
+                    objectName: "serviceTitle"
+                    visible: !root.settings
+                    enabled: !root.busy
+                    implicitHeight: 48
+                    implicitWidth: contentItem.implicitWidth + leftPadding + rightPadding
+                    Layout.maximumWidth: header.width - 96
+                    horizontalPadding: 12
+                    text: root.serviceName
+                    contentItem: RowLayout {
+                        spacing: 4
+                        Text {
+                            Layout.fillWidth: true
+                            text: serviceTitle.text; textFormat: Text.PlainText; elide: Text.ElideRight
+                            font.pixelSize: MobileStyle.title; font.weight: Font.DemiBold
+                            color: root.busy ? MobileStyle.faint : MobileStyle.ink
+                        }
+                        MobileIcon { name: "down"; size: 18; color: MobileStyle.soft }
+                    }
+                    background: Rectangle {
+                        radius: 24
+                        color: serviceTitle.down || serviceTitle.visualFocus ? MobileStyle.pressed : "transparent"
+                    }
+                    onClicked: sheet.services()
                 }
                 Text {
-                    visible: !root.settings && root.showing
-                    Layout.fillWidth: true
-                    text: root.serviceName + "  ·  " + root.target
-                    textFormat: Text.PlainText; elide: Text.ElideRight
-                    font.pixelSize: 13; color: "#65738e"
+                    visible: root.settings
+                    Layout.leftMargin: 12
+                    text: root.preferences?.advanced ? qsTrId("mobile.advanced") : qsTrId("nav.settings")
+                    font.pixelSize: MobileStyle.title; font.weight: Font.DemiBold; color: MobileStyle.ink
+                }
+                Item { Layout.fillWidth: true }
+                MobileButton {
+                    visible: !root.settings && !root.cropping
+                    glyph: "help"; text: qsTrId("mobile.help")
+                    onClicked: sheet.help()
+                }
+                MobileButton {
+                    visible: !root.settings && root.cropping && crop.selection.cropped
+                    glyph: "expand"; text: qsTrId("mobile.full")
+                    onClicked: crop.selection.reset()
+                }
+                MobileButton {
+                    visible: !root.settings
+                    glyph: "settings"; text: qsTrId("nav.settings")
+                    onClicked: root.openSettings("", "")
+                }
+                MobileButton {
+                    objectName: "saveSettings"
+                    visible: root.settings
+                    enabled: root.preferences?.dirty ? root.preferences.canSave : !root.controller.keyringBusy
+                    glyph: ""; labeled: true
+                    text: root.preferences?.dirty ? qsTrId("mobile.save") : qsTrId("mobile.close")
+                    onClicked: {
+                        InputMethod.hide()
+                        if (root.preferences.dirty)
+                            root.preferences.saveChanges()
+                        else
+                            root.back()
+                    }
                 }
             }
-            Switcher {
-                visible: root.wide && !root.settings && !root.showing
-                Layout.preferredWidth: 400; Layout.maximumWidth: 470
+            Text {
+                visible: !!text
+                Layout.fillWidth: true; Layout.leftMargin: 12; Layout.rightMargin: 12; Layout.bottomMargin: 8
+                text: root.settings ? root.preferences?.error || "" : flow.problem
+                textFormat: Text.PlainText; wrapMode: Text.Wrap
+                color: MobileStyle.danger; font.pixelSize: MobileStyle.body
             }
-            MobileButton {
-                visible: !root.settings && !root.showing && !flow.imageToken
-                glyph: "help"; text: qsTrId("mobile.help")
-                onClicked: sheet.help()
-            }
-            MobileButton {
-                visible: !root.settings && flow.imageToken > 0 && !root.showing
-                enabled: picture.cropped
-                glyph: "retry"; text: qsTrId("mobile.full")
-                onClicked: picture.reset()
-            }
-            MobileButton {
-                // Shared text returns to the source app on system Back.
-                visible: !root.settings && root.showing && flow.external && !flow.imageToken && !!source.length
-                glyph: "edit"; text: qsTrId("mobile.edit")
-                onClicked: flow.dismiss()
-            }
-            MobileButton {
-                visible: !root.settings
-                Layout.rightMargin: -8
-                glyph: "settings"; text: qsTrId("nav.settings")
-                onClicked: root.openSettings("", "")
-            }
-            MobileButton {
-                visible: root.settings
-                enabled: !!root.preferences?.canSave
-                glyph: "check"; primary: true; text: qsTrId("settings.save")
-                onClicked: {
-                    InputMethod.hide()
-                    if (root.preferences.dirty)
-                        root.preferences.saveChanges()
-                    else
-                        root.settings = false
-                }
-            }
-        }
-        Note {
-            visible: !!text
-            text: root.settings ? root.preferences?.error || "" : flow.problem
-            color: "#a13d28"
         }
         Flickable {
             id: preferencesScroll
             visible: root.settings
             Layout.fillWidth: true; Layout.fillHeight: true
+            Layout.maximumWidth: 800; Layout.alignment: Qt.AlignHCenter
             contentHeight: settingsLoader.height + 12
             clip: true
             boundsBehavior: Flickable.StopAtBounds
@@ -193,214 +203,59 @@ ApplicationWindow {
                 }
             }
         }
-        component Switcher: Panel {
-            id: chooser
-            readonly property bool compact: width < 350
-            implicitHeight: 52; radius: 16
-            RowLayout {
-                anchors { fill: parent; margins: 2 }
-                spacing: 0
-                MobileButton {
-                    Layout.fillWidth: true; Layout.preferredWidth: root.config.offline ? 140 : 200
-                    glyph: chooser.compact ? "" : "service"; iconSize: 19; labeled: true; trailing: "down"
-                    leftPadding: chooser.compact ? 8 : 10; text: root.serviceName
-                    enabled: !root.busy
-                    onClicked: sheet.services()
-                }
-                Rectangle { implicitWidth: 1; implicitHeight: 22; color: "#dee2ed" }
-                MobileButton {
-                    Layout.fillWidth: true; Layout.preferredWidth: root.config.offline ? 200 : 140
-                    glyph: chooser.compact ? "" : "translate"; iconSize: 19; labeled: true; trailing: "down"
-                    leftPadding: chooser.compact ? 8 : 10; text: root.target; ink: "#5149dd"
-                    enabled: !root.busy && !(root.config.offline && root.controller.offline.active)
-                    onClicked: sheet.targets()
-                }
-            }
-        }
-        Switcher { visible: !root.settings && !root.showing && !root.wide && !(root.typing && page.height < 420) }
-        Flickable {
+        MobileHome {
             id: home
-            visible: !root.settings && !root.showing && !flow.imageToken
+            visible: !root.settings && !root.showing && !root.cropping
             Layout.fillWidth: true; Layout.fillHeight: true
-            clip: true
-            contentHeight: input.implicitHeight
-            boundsBehavior: Flickable.StopAtBounds
-            GridLayout {
-                id: input
-                width: home.width
-                columns: root.wide ? 2 : 1
-                rowSpacing: 12; columnSpacing: 12
-                Panel {
-                    Layout.preferredWidth: 380
-                    implicitHeight: root.typing && home.height < 215 ? Math.max(132, home.height - 4)
-                                      : root.wide ? Math.max(162, home.height - 6)
-                                      : Math.max(190, Math.min(360, home.height * 0.44))
-                    border.color: source.activeFocus ? "#8f89e9" : "#dfe4ee"
-                    ScrollView {
-                        anchors { fill: parent; margins: 14; bottomMargin: 66 }
-                        TextArea {
-                            id: source
-                            objectName: "mobileSource"
-                            placeholderText: qsTrId("mobile.placeholder")
-                            font.pixelSize: 20; wrapMode: TextEdit.Wrap
-                            textFormat: TextEdit.PlainText
-                            color: "#19233f"; placeholderTextColor: "#7c879e"
-                            background: Item {}
-                        }
-                    }
-                    RowLayout {
-                        anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: 12 }
-                        spacing: 4
-                        MobileButton {
-                            visible: !source.length
-                            glyph: "paste"; text: qsTrId("mobile.paste")
-                            labeled: true; ink: "#5149dd"; fill: "#efefff"
-                            onClicked: {
-                                source.paste()
-                                if (!source.length)
-                                    ToolTip.show(qsTrId("mobile.emptyClipboard"), 1600)
-                            }
-                        }
-                        MobileButton {
-                            visible: source.length > 0
-                            glyph: "close"; text: qsTrId("mobile.clear")
-                            onClicked: source.clear()
-                        }
-                        Text {
-                            visible: source.length > 0
-                            Layout.fillWidth: true
-                            text: source.length + " / 8000"; elide: Text.ElideRight
-                            color: source.length > 8000 ? "#b25038" : "#68758f"; font.pixelSize: 13
-                        }
-                        Item { Layout.fillWidth: true; visible: !source.length }
-                        MobileButton {
-                            glyph: "forward"; text: qsTrId("mobile.translate")
-                            primary: true; labeled: true
-                            enabled: !!source.text.trim() && source.length <= 8000 && !root.busy
-                            onClicked: {
-                                InputMethod.hide()
-                                if (!root.ready)
-                                    return root.openSettings("", "")
-                                flow.translate()
-                            }
-                        }
-                    }
-                }
-                ColumnLayout {
-                    Layout.fillWidth: !root.wide
-                    Layout.preferredWidth: root.wide ? Math.min(308, input.width * 0.45) : 360
-                    Layout.alignment: Qt.AlignTop
-                    spacing: 12
-                    RowLayout {
-                        Layout.fillWidth: true
-                        spacing: 12
-                        MobileButton {
-                            Layout.fillWidth: true; Layout.preferredWidth: 1
-                            implicitHeight: 62
-                            labeled: true; raised: true; glyph: "photo"; text: qsTrId("mobile.pick")
-                            onClicked: { InputMethod.hide(); root.mobile.pick(false) }
-                        }
-                        MobileButton {
-                            Layout.fillWidth: true; Layout.preferredWidth: 1
-                            implicitHeight: 62
-                            labeled: true; raised: true; glyph: "camera"; text: qsTrId("mobile.camera")
-                            ink: "#117665"
-                            onClicked: { InputMethod.hide(); root.mobile.pick(true) }
-                        }
-                    }
-                    AbstractButton {
-                        id: setup
-                        visible: !root.ready && !root.busy
-                        Layout.fillWidth: true
-                        implicitHeight: contentItem.implicitHeight + 28
-                        padding: 14
-                        text: root.config.offline
-                            ? (root.controller.offline.active ? qsTrId("mobile.downloading").arg(root.controller.offline.progress)
-                                                              : qsTrId("offline.missing"))
-                            : root.config.translationChatGpt ? qsTrId("chatgpt.setup") : qsTrId("mobile.setup")
-                        background: Rectangle { radius: 16; color: setup.down ? "#dcdafa" : "#eaeafd" }
-                        contentItem: RowLayout {
-                            spacing: 12
-                            MobileIcon { name: root.config.offline ? "service" : "key"; color: "#5149dd"; size: 20 }
-                            Note { text: setup.text; color: "#464293" }
-                            MobileIcon { name: "next"; size: 18; color: "#5149dd" }
-                        }
-                        onClicked: root.openSettings("", "")
-                    }
-                }
+            gutter: root.gutter
+            compact: root.wide || root.cramped
+            typing: root.typing
+            busy: root.busy
+            ready: root.ready
+            target: root.target
+            targetEnabled: root.targetEnabled
+            setupText: root.config.offline
+                ? (root.controller.offline.active ? qsTrId("mobile.downloading").arg(root.controller.offline.progress)
+                                                  : qsTrId("mobile.setupOffline"))
+                : root.config.translationChatGpt ? qsTrId("mobile.setupChatGpt") : qsTrId("mobile.setup")
+            onConfigure: root.openSettings("", "")
+            onPick: camera => { InputMethod.hide(); root.mobile.pick(camera) }
+            onTargets: sheet.targets()
+            onTranslate: {
+                InputMethod.hide()
+                if (root.ready)
+                    flow.translate()
+                else
+                    root.openSettings("", "")
             }
         }
-        GridLayout {
-            visible: !root.settings && !root.showing && flow.imageToken > 0
+        MobileCrop {
+            id: crop
+            visible: !root.settings && root.cropping
             Layout.fillWidth: true; Layout.fillHeight: true
-            columns: root.wide ? 2 : 1
-            columnSpacing: 16; rowSpacing: 12
-            Rectangle {
-                Layout.fillWidth: true; Layout.fillHeight: true
-                Layout.preferredWidth: 1; Layout.preferredHeight: 1
-                color: "#1e263a"; radius: 16
-                ImageSelection {
-                    id: picture
-                    objectName: "imageSelection"
-                    anchors { fill: parent; margins: 8 }
-                }
-            }
-            ColumnLayout {
-                Layout.preferredWidth: root.wide ? 290 : 360
-                Layout.fillWidth: !root.wide
-                spacing: 8
-                RowLayout {
-                    Layout.fillWidth: true
-                    spacing: 6
-                    MobileIcon { name: "crop"; size: 18; color: "#5149dd" }
-                    Note {
-                        text: picture.cropped ? qsTrId("mobile.adjust") : qsTrId("mobile.drag")
-                        color: "#242d47"; font.weight: Font.Medium
-                    }
-                    MobileButton {
-                        visible: root.ready && root.supportsImages
-                        enabled: picture.status === Image.Ready && !root.busy
-                        objectName: root.supportsImages ? "scanSelection" : ""
-                        glyph: ""; labeled: true; text: qsTrId("mobile.ocr")
-                        font.pixelSize: 13; leftPadding: 8; ink: "#5149dd"
-                        onClicked: flow.process(false)
-                    }
-                }
-                Note {
-                    visible: root.ready
-                    text: root.supportsImages
-                        ? (picture.cropped ? qsTrId("mobile.directHint") : qsTrId("mobile.fullHint")).arg(root.serviceName)
-                        : root.config.offline ? qsTrId("mobile.offlineHint") : qsTrId("mobile.ocrHint")
-                    font.pixelSize: 13
-                }
-                MobileButton {
-                    visible: !root.ready
-                    enabled: !root.busy
-                    Layout.fillWidth: true
-                    glyph: "settings"; labeled: true; primary: true
-                    text: qsTrId("mobile.configure")
-                    onClicked: root.openSettings("", "")
-                }
-                MobileButton {
-                    visible: root.ready
-                    enabled: picture.status === Image.Ready && !root.busy
-                    Layout.fillWidth: true
-                    objectName: root.supportsImages ? "sendSelection" : "scanSelection"
-                    glyph: root.supportsImages ? "photo" : "scan"
-                    labeled: true; primary: true
-                    text: !root.supportsImages ? qsTrId("mobile.ocrTranslate")
-                        : picture.cropped ? qsTrId("mobile.directSelection") : qsTrId("mobile.direct")
-                    onClicked: flow.process(root.supportsImages)
-                }
-            }
+            gutter: root.gutter
+            wide: root.wide
+            ready: root.ready
+            busy: root.busy
+            supportsImages: root.supportsImages
+            target: root.target
+            targetEnabled: root.targetEnabled
+            onConfigure: root.openSettings("", "")
+            onTargets: sheet.targets()
+            onProcess: direct => flow.process(direct)
         }
         MobileResult {
             visible: !root.settings && root.showing
             Layout.fillHeight: true; Layout.fillWidth: true
+            gutter: root.gutter
+            compact: root.wide || root.cramped
+            image: !!flow.imageToken
             controller: root.controller
             answer: root.controller.result
-            original: flow.imageToken ? flow.recognized : source.text
+            original: flow.imageToken ? flow.recognized : home.editor.text
             processingLabel: !flow.processing ? "" : flow.direct ? qsTrId("mobile.preparing") : qsTrId("mobile.recognizing")
+            // Shared text returns to the source app on system Back.
+            onAdjust: flow.dismiss()
         }
     }
 
@@ -418,13 +273,12 @@ ApplicationWindow {
         id: selectOption
         MobileSheet {
             required property var field
-            parent: root.contentItem
             title: field.heading
             options: field.model
             current: field.currentValue || ""
             onAboutToShow: InputMethod.hide()
             onChosen: id => {
-                if (id !== current) {
+                if (id !== current || field.reselect) {
                     field.currentIndex = field.indexOfValue(id)
                     field.activated(field.currentIndex)
                 }
@@ -440,7 +294,8 @@ ApplicationWindow {
             InputMethod.hide()
             mode = "service"
             root.controller.prepareOnline()
-            show(qsTrId("settings.translator"), root.config.translators, root.config.translationId)
+            show(qsTrId("settings.translator"), root.config.translators.map(item =>
+                 ({id: item.id, label: MobileStyle.serviceName(item)})), root.config.translationId)
         }
         function targets() {
             InputMethod.hide()
@@ -454,9 +309,8 @@ ApplicationWindow {
             InputMethod.hide()
             mode = "info"
             show(qsTrId("mobile.help"), [
-                { label: qsTrId("capture.text"), detail: qsTrId("mobile.selectHint"), glyph: "translate" },
-                { label: qsTrId("capture.ocr"), detail: qsTrId("mobile.shareHint"), glyph: "scan" },
-                { label: qsTrId("mobile.camera"), detail: qsTrId("mobile.cameraHint"), glyph: "camera" }
+                { label: qsTrId("mobile.selectHint"), glyph: "translate" },
+                { label: qsTrId("mobile.shareHint"), glyph: "scan" }
             ], "")
         }
         function askDiscard() {

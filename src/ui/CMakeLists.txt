@@ -1,4 +1,6 @@
+set_source_files_properties(qml/MobileStyle.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 set(views
+    qml/MobileStyle.qml
     qml/Preferences.qml
     qml/SettingsDraft.qml qml/SettingsControls.qml
     qml/ServiceSelection.qml qml/CredentialSettings.qml qml/TranslationSettings.qml
@@ -11,6 +13,7 @@ set(views
 )
 set(mobile_views
     qml/Mobile.qml qml/MobileFlow.qml qml/MobileButton.qml qml/MobileIcon.qml qml/MobileSheet.qml
+    qml/MobilePaper.qml qml/MobileTarget.qml qml/MobileHome.qml qml/MobileCrop.qml
     qml/MobileResult.qml qml/ImageSelection.qml
 )
 if(ANDROID)

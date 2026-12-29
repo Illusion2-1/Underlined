@@ -13,14 +13,15 @@ ColumnLayout {
         }
     }
 
-    visible: !!policy.editor.translator?.inference
+    visible: !!editor.translator?.inference && (!editor.mobile || editor.advanced)
     Layout.fillWidth: true
-    spacing: 7
-    SettingsControls.Divider {}
-    SettingsControls.Caption { text: qsTrId("settings.glossaryStrategy") }
+    spacing: editor.mobile ? 0 : 7
+    SettingsControls.Divider { visible: !policy.editor.mobile }
+    SettingsControls.Caption { visible: !policy.editor.mobile; text: qsTrId("settings.glossaryStrategy") }
     SettingsControls.Choice {
         editor: policy.editor
         id: strategy
+        visible: !policy.editor.mobile
         objectName: "glossaryStrategy"
         heading: qsTrId("settings.glossaryStrategy")
         selectedId: policy.editor.config.glossaryStrategy
@@ -29,14 +30,16 @@ ColumnLayout {
                 {id: "innovator", label: qsTrId("strategy.innovator")}]
     }
     SettingsControls.Hint {
+        visible: !policy.editor.mobile
         text: strategy.currentValue === "reader" ? qsTrId("strategy.readerHint")
               : strategy.currentValue === "innovator" ? qsTrId("strategy.innovatorHint")
               : qsTrId("strategy.translatorHint")
     }
-    SettingsControls.Caption { text: qsTrId("settings.sourceTolerance"); Layout.topMargin: 6 }
+    SettingsControls.Caption { visible: !policy.editor.mobile; text: qsTrId("settings.sourceTolerance"); Layout.topMargin: 6 }
     SettingsControls.Choice {
         editor: policy.editor
         id: tolerance
+        visible: !policy.editor.mobile
         objectName: "sourceTolerance"
         heading: qsTrId("settings.sourceTolerance")
         selectedId: policy.editor.config.sourceTolerance
@@ -45,6 +48,7 @@ ColumnLayout {
                 {id: "unchecked", label: qsTrId("tolerance.unchecked")}]
     }
     SettingsControls.Hint {
+        visible: !policy.editor.mobile
         text: tolerance.currentValue === "strict" ? qsTrId("tolerance.strictHint")
               : tolerance.currentValue === "unchecked" ? qsTrId("tolerance.uncheckedHint")
               : qsTrId("tolerance.namesHint")
@@ -53,15 +57,23 @@ ColumnLayout {
         editor: policy.editor
         id: thinking
         objectName: "sequentialThinking"
-        text: qsTrId("settings.sequentialThinking")
+        text: policy.editor.mobile ? qsTrId("mobile.think") : qsTrId("settings.sequentialThinking")
         checked: policy.editor.config.sequentialThinking
     }
     SettingsControls.Option {
         editor: policy.editor
         id: review
         objectName: "loopConfirm"
-        text: qsTrId("settings.loopConfirm")
+        text: policy.editor.mobile ? qsTrId("mobile.proofread") : qsTrId("settings.loopConfirm")
         checked: policy.editor.config.loopConfirm
     }
-    SettingsControls.Hint { text: qsTrId("settings.reviewHint") }
+    SettingsControls.Option {
+        editor: policy.editor
+        objectName: "allowOriginal"
+        visible: policy.editor.mobile
+        text: qsTrId("mobile.allowOriginal")
+        checked: tolerance.currentValue === "unchecked"
+        onToggled: tolerance.currentIndex = tolerance.indexOfValue(checked ? "unchecked" : "names")
+    }
+    SettingsControls.Hint { visible: !policy.editor.mobile; text: qsTrId("settings.reviewHint") }
 }

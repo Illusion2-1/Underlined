@@ -1615,6 +1615,8 @@ private slots:
         QVERIFY(root && QTest::qWaitForWindowExposed(root));
         auto *source = findItem(root->contentItem(), "mobileSource");
         QVERIFY(source);
+        auto *title = findItem(root->contentItem(), "serviceTitle");
+        QVERIFY(title && title->isEnabled() && title->isVisible());
         emit input.received("train", 0, {}, true);
         QCOMPARE(input.selected, "train");
         const QStringList lines{"思考中… Refining the wording", "工具调用 #1 · write_translation"};
@@ -1649,17 +1651,36 @@ private slots:
         QTRY_COMPARE(progress->height(), 0);
         QCOMPARE(resultScroll->property("contentY").toInt(), 50);
         QCOMPARE(body->mapToItem(resultScroll, QPointF()).y(), -50);
-        QTRY_VERIFY(resultScroll->mapToScene({0, resultScroll->height()}).y() > root->height() - 45);
+        QTRY_VERIFY(resultScroll->mapToScene({0, resultScroll->height()}).y() > root->height() - 100);
         emit session.present({{}, View::Translation, "火车", ResultState::Complete, true});
         QCOMPARE(body->property("text").toString(), "火车");
         QCOMPARE(resultScroll->property("contentY").toInt(), 0);
         QVERIFY(root->property("showing").toBool());
+        QVERIFY(!title->isVisible());
+        auto *adjust = findItem(root->contentItem(), "adjustInput");
+        QVERIFY(adjust && adjust->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(adjust, "clicked"));
+        QVERIFY(!root->property("showing").toBool());
+        QCOMPARE(source->property("text").toString(), "train");
+        QVERIFY(!input.returned);
+        QVERIFY(title->isEnabled() && title->isVisible());
+        emit input.received("train", 0, {}, true);
+        emit session.present({{}, View::Translation, "火车", ResultState::Complete, true});
+        QVERIFY(QMetaObject::invokeMethod(root, "openSettings", Q_ARG(QString, QString()), Q_ARG(QString, QString())));
+        auto *save = findItem(root->contentItem(), "saveSettings");
+        QVERIFY(save && save->isEnabled() && save->isVisible());
+        QCOMPARE(save->property("text").toString(), qtTrId("mobile.close"));
+        QVERIFY(QMetaObject::invokeMethod(save, "clicked"));
+        QVERIFY(!root->property("settings").toBool());
         QVERIFY(QMetaObject::invokeMethod(root, "openSettings", Q_ARG(QString, QString()), Q_ARG(QString, QString())));
         auto *provider = findItem(root->contentItem(), "provider");
         QVERIFY(provider);
         QCOMPARE(provider->property("currentValue").toString(), "openai-responses");
         auto *loop = findItem(root->contentItem(), "loopConfirm");
         auto *thinking = findItem(root->contentItem(), "sequentialThinking");
+        QVERIFY(loop && !loop->isVisible() && thinking && !thinking->isVisible());
+        auto *preferences = root->property("preferences").value<QObject *>();
+        QVERIFY(preferences && preferences->setProperty("advanced", true));
         QVERIFY(loop && loop->isVisible() && thinking && thinking->isVisible());
         if (qEnvironmentVariableIsSet("UNDERLINED_PREVIEW")) {
             auto *scroll = loop->parentItem();
@@ -1671,6 +1692,10 @@ private slots:
             QTest::qWait(80);
             root->grabWindow().save("mobile-policy.png");
         }
+        QVERIFY(QMetaObject::invokeMethod(root, "back"));
+        QVERIFY(root->property("settings").toBool());
+        QVERIFY(!preferences->property("advanced").toBool());
+        QVERIFY(!loop->isVisible() && !thinking->isVisible());
         auto *language = findItem(root->contentItem(), "language");
         QVERIFY(language);
         QCOMPARE(language->property("currentValue").toString(), "ZH-HANS");
@@ -1694,6 +1719,100 @@ private slots:
         expected["language"] = "JA";
         QCOMPARE(controller.preferences(), expected);
         QCOMPARE(AppSettings().value("language").toString(), "JA");
+        QVERIFY(QMetaObject::invokeMethod(root, "openSettings", Q_ARG(QString, QString()), Q_ARG(QString, QString())));
+        language = findItem(root->contentItem(), "language");
+        QVERIFY(language);
+        const int next = language->property("currentIndex").toInt() == 0 ? 1 : 0;
+        language->setProperty("currentIndex", next);
+        QVERIFY(QMetaObject::invokeMethod(language, "activated", Q_ARG(int, next)));
+        QCOMPARE(save->property("text").toString(), qtTrId("mobile.save"));
+    }
+
+    void mobileAdvancedSettings()
+    {
+        AppSettings store;
+        store.setValue("glossaryStrategy", "reader");
+        store.setValue("sourceTolerance", "strict");
+        store.setValue("loopConfirm", true);
+        store.setValue("reasoningEffort/openai-responses", "high");
+        FakeCapture capture;
+        FakeFactory factory;
+        SqliteGlossary repository;
+        GlossaryService glossary(factory, repository);
+        Session session(capture, factory, &glossary);
+        FakeNetwork network;
+        auto vault = std::make_shared<TestVault>();
+        Controller controller(session, glossary, makeApiFactory(network).catalog(), vault);
+        QTRY_VERIFY(!controller.keyringBusy());
+        MobileInput input;
+        QQmlApplicationEngine engine;
+        loadMobile(engine, controller, input);
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *root = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(root && QTest::qWaitForWindowExposed(root));
+        QVERIFY(QMetaObject::invokeMethod(root, "openSettings", Q_ARG(QString, QString()), Q_ARG(QString, QString())));
+        auto *language = findItem(root->contentItem(), "language");
+        auto *save = findItem(root->contentItem(), "saveSettings");
+        QVERIFY(language && language->isVisible() && save);
+        const int next = language->property("currentIndex").toInt() == 0 ? 1 : 0;
+        language->setProperty("currentIndex", next);
+        QVERIFY(QMetaObject::invokeMethod(language, "activated", Q_ARG(int, next)));
+        const auto chosen = language->property("currentValue").toString();
+        QVERIFY(QMetaObject::invokeMethod(save, "clicked"));
+        QTRY_VERIFY(!root->property("settings").toBool());
+        QCOMPARE(store.value("language").toString(), chosen);
+        QCOMPARE(store.value("glossaryStrategy").toString(), "reader");
+        QCOMPARE(store.value("sourceTolerance").toString(), "strict");
+        QVERIFY(store.value("loopConfirm").toBool());
+        QCOMPARE(store.value("reasoningEffort/openai-responses").toString(), "high");
+
+        QVERIFY(QMetaObject::invokeMethod(root, "openSettings", Q_ARG(QString, QString()), Q_ARG(QString, QString())));
+        auto *key = findItem(root->contentItem(), "OPENAI_API_KEY");
+        QVERIFY(key && key->isVisible());
+        key->setProperty("text", "new-test-key");
+        QVERIFY(QMetaObject::invokeMethod(key, "textEdited"));
+        QVERIFY(QMetaObject::invokeMethod(save, "clicked"));
+        QTRY_VERIFY(!root->property("settings").toBool());
+        QVERIFY(vault->data && vault->data->contains("new-test-key"));
+    }
+
+    void mobileSheet()
+    {
+        FakeCapture capture;
+        FakeFactory factory;
+        SqliteGlossary repository;
+        GlossaryService glossary(factory, repository);
+        Session session(capture, factory, &glossary);
+        FakeNetwork network;
+        Controller controller(session, glossary, makeApiFactory(network).catalog());
+        MobileInput input;
+        QQmlApplicationEngine engine;
+        loadMobile(engine, controller, input);
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *root = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(root && QTest::qWaitForWindowExposed(root));
+        auto *sheet = root->findChild<QObject *>("quickChoices");
+        QVERIFY(sheet);
+        const auto before = controller.preferences();
+        const auto bottom = [&] { return sheet->property("y").toReal() + sheet->property("height").toReal(); };
+        const auto drag = [&](int distance) {
+            QVERIFY(QMetaObject::invokeMethod(sheet, "targets"));
+            QTRY_VERIFY(sheet->property("opened").toBool());
+            QCOMPARE(bottom(), qreal(root->height()));
+            const QPoint start(root->width() / 2, sheet->property("y").toInt() + 36);
+            const auto end = start + QPoint(0, distance);
+            QTest::mousePress(root, Qt::LeftButton, {}, start);
+            QTest::mouseMove(root, end);
+            QCOMPARE(bottom(), qreal(root->height() + distance));
+            QTest::mouseRelease(root, Qt::LeftButton, {}, end);
+        };
+        drag(120);
+        QTRY_VERIFY(!sheet->property("visible").toBool());
+        QCOMPARE(controller.preferences(), before);
+        drag(30);
+        QTRY_COMPARE(bottom(), qreal(root->height()));
+        QVERIFY(sheet->property("opened").toBool());
+        QCOMPARE(controller.preferences(), before);
     }
 
     void mobileImageNavigation()
@@ -1733,7 +1852,7 @@ private slots:
         QTRY_VERIFY(scan->isVisible() && scan->isEnabled());
         QTRY_VERIFY(direct->width() > scan->width() && scan->height() >= 48);
         QVERIFY(direct->property("primary").toBool());
-        QVERIFY(!scan->property("primary").toBool() && !scan->property("raised").toBool());
+        QVERIFY(!scan->property("primary").toBool());
         const auto fullImage = direct->property("text").toString();
         const QRectF area(0.2, 0.1, 0.6, 0.4);
         picture->setProperty("area", area);

@@ -1,10 +1,12 @@
 pragma ComponentBehavior: Bound
 import QtQuick
+import QtQuick.Layouts
 
 Column {
     id: root
     objectName: "dictionaryView"
     property var entries: []
+    property bool mobile: false
     spacing: 20
 
     function plainText() {
@@ -40,16 +42,55 @@ Column {
 
             Line {
                 text: entry.modelData.term
-                font.pixelSize: 21
+                font.pixelSize: root.mobile ? MobileStyle.reading : 21
+                color: root.mobile ? MobileStyle.ink : "#19233f"
                 font.bold: true
             }
             Line {
                 text: entry.modelData.pronunciation
-                font.pixelSize: 14
-                color: "#68738a"
+                font.pixelSize: root.mobile ? MobileStyle.body : 14
+                color: root.mobile ? MobileStyle.soft : "#68738a"
             }
             Repeater {
-                model: entry.modelData.senses
+                model: root.mobile ? entry.modelData.senses : []
+                delegate: ColumnLayout {
+                    id: meaning
+                    required property var modelData
+                    required property int index
+                    width: entry.width
+                    spacing: 4
+                    RowLayout {
+                        Layout.fillWidth: true; Layout.topMargin: 12
+                        spacing: 0
+                        Text {
+                            Layout.preferredWidth: 28; Layout.alignment: Qt.AlignBaseline
+                            text: (meaning.index + 1) + "."; color: MobileStyle.soft; font.pixelSize: MobileStyle.body
+                        }
+                        Text {
+                            Layout.fillWidth: true; Layout.alignment: Qt.AlignBaseline
+                            text: meaning.modelData.definition; textFormat: Text.PlainText; wrapMode: Text.Wrap
+                            color: MobileStyle.ink; font.pixelSize: MobileStyle.title
+                        }
+                        Text {
+                            Layout.leftMargin: 8; Layout.alignment: Qt.AlignBaseline
+                            text: meaning.modelData.partOfSpeech; textFormat: Text.PlainText
+                            color: MobileStyle.soft; font.pixelSize: MobileStyle.body
+                        }
+                    }
+                    Text {
+                        visible: !!text; Layout.fillWidth: true; Layout.leftMargin: 28
+                        text: meaning.modelData.example; textFormat: Text.PlainText; wrapMode: Text.Wrap
+                        color: MobileStyle.soft; font.pixelSize: MobileStyle.body
+                    }
+                    Text {
+                        visible: !!text; Layout.fillWidth: true; Layout.leftMargin: 28
+                        text: meaning.modelData.exampleTranslation; textFormat: Text.PlainText; wrapMode: Text.Wrap
+                        color: MobileStyle.hint; font.pixelSize: MobileStyle.body
+                    }
+                }
+            }
+            Repeater {
+                model: root.mobile ? [] : entry.modelData.senses
                 delegate: Column {
                     id: sense
                     required property var modelData
@@ -67,10 +108,15 @@ Column {
                     Line { text: sense.modelData.exampleTranslation; color: "#68738a"; font.pixelSize: 14 }
                 }
             }
+            Item {
+                visible: root.mobile && entry.modelData.collocations.length > 0
+                width: entry.width; height: 13
+                Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: MobileStyle.line }
+            }
             Line {
                 text: entry.modelData.collocations.join("  ·  ")
-                color: "#107966"
-                font.pixelSize: 14
+                color: root.mobile ? MobileStyle.soft : "#107966"
+                font.pixelSize: root.mobile ? MobileStyle.body : 14
             }
         }
     }

@@ -17,7 +17,6 @@ Image {
         height: preview.paintedHeight
         anchors.centerIn: parent
         visible: preview.status === Image.Ready
-        clip: true
         Rectangle {
             id: box
             z: 1
@@ -26,23 +25,26 @@ Image {
             width: preview.area.width * pixels.width
             height: preview.area.height * pixels.height
             color: "transparent"
-            border.color: "#47e4bc"
-            border.width: preview.cropped ? 2 : 0
+            border.color: MobileStyle.paper
+            border.width: preview.cropped ? 1 : 0
             Repeater {
                 model: preview.cropped ? 4 : 0
-                Rectangle {
+                Item {
                     required property int index
-                    x: (index % 2 ? box.width : 0) - radius
-                    y: (index >= 2 ? box.height : 0) - radius
-                    width: 11; height: 11; radius: 5.5
-                    color: "white"; border.color: "#138875"; border.width: 2
+                    x: index % 2 ? box.width + 3 - width : -3
+                    y: index >= 2 ? box.height + 3 - height : -3
+                    width: 22; height: 22
+                    rotation: [0, 90, 270, 180][index]
+                    Rectangle { width: 22; height: 3; color: MobileStyle.mark }
+                    Rectangle { width: 3; height: 22; color: MobileStyle.mark }
                 }
             }
         }
-        Rectangle { width: pixels.width; height: box.y; color: "#88061228" }
-        Rectangle { y: box.y + box.height; width: pixels.width; height: pixels.height - y; color: "#88061228" }
-        Rectangle { y: box.y; width: box.x; height: box.height; color: "#88061228" }
-        Rectangle { x: box.x + box.width; y: box.y; width: pixels.width - x; height: box.height; color: "#88061228" }
+        component Shade: Rectangle { color: Qt.alpha(MobileStyle.canvas, 0.53) }
+        Shade { width: pixels.width; height: box.y }
+        Shade { y: box.y + box.height; width: pixels.width; height: pixels.height - y }
+        Shade { y: box.y; width: box.x; height: box.height }
+        Shade { x: box.x + box.width; y: box.y; width: pixels.width - x; height: box.height }
         MouseArea {
             anchors.fill: parent
             property bool moving

@@ -7,6 +7,8 @@ QtObject {
     required property Controller controller
     required property var preset
     required property bool mobile
+    required property bool advancedPage
+    readonly property bool advanced: mobile && advancedPage
     required property bool compact
     required property Component choicePopup
     required property var translator
@@ -20,13 +22,19 @@ QtObject {
     property string modelName: config.model
     property var efforts: ({})
     signal reveal(Item field)
+    signal switchPage()
 
     readonly property var config: {
         const saved = controller.preferences
-        if (!preset)
-            return saved
-        return Object.assign({}, saved, preset, {
+        const options = !preset ? saved : Object.assign({}, saved, preset, {
             baseUrls: Object.assign({}, saved.baseUrls, preset.baseUrls || {})
+        })
+        if (!mobile)
+            return options
+        const named = service => Object.assign({}, service, {label: MobileStyle.serviceName(service)})
+        return Object.assign({}, options, {
+            translators: options.translators.map(named),
+            dictionaries: options.dictionaries.map(named)
         })
     }
     readonly property bool offline: translator?.offline === true
@@ -34,6 +42,8 @@ QtObject {
                                        service?.key && service.inference)
     readonly property bool usesKeys: !!translator?.key || !!lexicon?.key
     readonly property bool usesChatGpt: !!translator?.chatgpt || !!lexicon?.chatgpt
+    readonly property bool multipleGroups: usesKeys && (usesChatGpt ||
+        (!!translator?.key && !!lexicon?.key && translator.key !== lexicon.key))
 
     function edit() {
         error = ""
@@ -42,6 +52,8 @@ QtObject {
     function issue(message: string, field: Item) {
         if (!error) {
             error = message
+            if (mobile && !field.visible)
+                switchPage()
             Qt.callLater(reveal, field)
         }
     }

@@ -9,7 +9,14 @@ ColumnLayout {
     property Component shortcutPanel
     property Component choicePopup
     property bool mobile: false
+    property bool advanced: false
     property Flickable mobileScroll
+    onAdvancedChanged: {
+        if (mobileScroll) {
+            mobileScroll.cancelFlick()
+            mobileScroll.contentY = 0
+        }
+    }
     property var preset: null
     readonly property alias dirty: draft.dirty
     readonly property alias error: draft.error
@@ -19,6 +26,8 @@ ColumnLayout {
         id: draft
         controller: page.controller
         mobile: page.mobile
+        advancedPage: page.advanced
+        onSwitchPage: page.advanced = !page.advanced
         compact: selection.compact
         choicePopup: page.choicePopup
         preset: page.preset
@@ -68,9 +77,10 @@ ColumnLayout {
         draft.error = ""
         const options = Object.assign({}, selection.values(), policy.values(), {
             model: draft.inference ? draft.modelName.trim() : draft.config.model,
-            baseUrls: {}, keys: {}, removeKeys: [], remember: remember.visible && remember.checked
+            baseUrls: {}, keys: {}, removeKeys: [],
+            remember: mobile ? draft.usesKeys && draft.config.storeAvailable : remember.visible && remember.checked
         })
-        if (chatEffort.visible)
+        if (chatEffort.applies)
             options.reasoningEffort = chatEffort.value
         for (let i = 0; i < credentials.count; ++i) {
             const entry = (credentials.itemAt(i) as CredentialSettings).changes()
@@ -97,7 +107,7 @@ ColumnLayout {
     property int section: Preferences.General
     readonly property bool general: section === Preferences.General
     Component.onCompleted: if (preset && draft.usesKeys) controller.prepareOnline()
-    spacing: 14
+    spacing: mobile ? 0 : 14
 
     Connections {
         target: page.controller
@@ -119,7 +129,8 @@ ColumnLayout {
 
     component Card: Rectangle {
         Layout.fillHeight: true
-        radius: 17; color: "white"; border.color: "#dfe4ee"
+        radius: page.mobile ? 0 : 17; color: page.mobile ? "transparent" : "white"
+        border.color: "#dfe4ee"; border.width: page.mobile ? 0 : 1
     }
     component SectionLink: AbstractButton {
         id: link
@@ -176,11 +187,12 @@ ColumnLayout {
         }
     }
     GridLayout {
+        id: generalForm
         columns: page.mobile ? 1 : 2
         visible: page.general
         enabled: !page.controller.keyringBusy
-        columnSpacing: 16
-        rowSpacing: 14
+        columnSpacing: page.mobile ? 0 : 16
+        rowSpacing: page.mobile ? 0 : 14
         Layout.fillHeight: true
         Layout.fillWidth: true
         ServiceSelection {
@@ -188,13 +200,15 @@ ColumnLayout {
             editor: draft
         }
         Card {
+            parent: page.mobile ? selection.credentialSlot : generalForm
             Layout.fillWidth: true
-            implicitHeight: page.mobile ? services.implicitHeight + 40 : 0
+            // A zero implicit height lets the layout reuse the previous download row's height.
+            Layout.preferredHeight: page.mobile ? services.implicitHeight : -1
             Flickable {
                 id: scroll
                 objectName: "serviceSettings"
                 interactive: !page.mobile
-                anchors { fill: parent; margins: 20 }
+                anchors { fill: parent; margins: page.mobile ? 0 : 20 }
                 contentHeight: services.implicitHeight
                 // On mobile the outer page already clips and scrolls the entire form.
                 clip: interactive
@@ -208,9 +222,16 @@ ColumnLayout {
                 ColumnLayout {
                     id: services
                     width: scroll.width
-                    spacing: 10
+                    spacing: page.mobile ? 0 : 10
+                    SettingsControls.Divider {
+                        visible: page.mobile && !page.advanced && !draft.multipleGroups &&
+                                 (!draft.offline || !offline.installed || offline.downloading)
+                        mobile: true
+                    }
                     OfflinePanel {
+                        id: offline
                         mobile: page.mobile
+                        advanced: draft.advanced
                         Layout.fillWidth: true
                         visible: draft.offline
                         controller: page.controller
@@ -219,10 +240,12 @@ ColumnLayout {
                     ChatGptPanel {
                         id: chatPanel
                         mobile: page.mobile
+                        multipleGroups: draft.multipleGroups
+                        choicePopup: page.choicePopup
                         staging: !!page.preset
                         preferredModel: page.preset?.chatgptModel || ""
                         Layout.fillWidth: true
-                        visible: draft.usesChatGpt
+                        visible: draft.usesChatGpt && !draft.advanced
                         controller: page.controller
                         translates: !!draft.translator?.chatgpt
                         defines: !!draft.lexicon?.chatgpt
@@ -230,27 +253,38 @@ ColumnLayout {
                     SettingsControls.ReasoningChoice {
                         id: chatEffort
                         editor: draft
-                        visible: !!draft.translator?.chatgpt && !!draft.translator?.supportsEffort
+                        applies: !!draft.translator?.chatgpt && !!draft.translator?.supportsEffort
                                  && !!page.controller.chatgpt.models?.length
                     }
                     Repeater {
                         id: credentials
                         model: draft.config.credentials.slice().reverse()
-                        delegate: CredentialSettings { editor: draft }
+                        delegate: CredentialSettings { editor: draft; actions: removals }
                     }
-                    Text {
-                        visible: draft.usesKeys
-                        Layout.fillWidth: true
-                        wrapMode: Text.Wrap; color: "#68738a"; font.pixelSize: 12; lineHeight: 1.2
-                        text: page.mobile ? qsTrId("mobile.urlHint") : qsTrId("settings.urlHint")
+                    SettingsControls.Hint {
+                        visible: draft.usesKeys && (!page.mobile || (!draft.config.storeAvailable && !draft.advanced))
+                        mobile: page.mobile
+                        lineHeight: 1.2
+                        text: page.mobile ? qsTrId("mobile.noStore") : qsTrId("settings.urlHint")
                     }
                     TranslationSettings {
                         id: policy
                         editor: draft
                     }
-                    SettingsControls.Divider { visible: draft.lexicon?.id === "free-dictionary" }
+                    SettingsControls.Action {
+                        visible: draft.advanced && draft.usesChatGpt && !!chatPanel.connection.enabled && !chatPanel.needsReload
+                        enabled: !chatPanel.connection.busy
+                        text: qsTrId("mobile.reloadModels")
+                        onClicked: page.controller.reloadChatGptModels()
+                    }
+                    ColumnLayout {
+                        id: removals
+                        visible: draft.advanced
+                        Layout.fillWidth: true; spacing: 0
+                    }
+                    SettingsControls.Divider { visible: !page.mobile && draft.lexicon?.id === "free-dictionary" }
                     Text {
-                        visible: draft.lexicon?.id === "free-dictionary"
+                        visible: !page.mobile && draft.lexicon?.id === "free-dictionary"
                         Layout.fillWidth: true
                         wrapMode: Text.Wrap; color: "#475571"; font.pixelSize: 13
                         text: qsTrId("settings.free").arg(draft.lexicon?.label || "")
@@ -260,8 +294,8 @@ ColumnLayout {
         }
     }
     GridLayout {
-        columns: page.mobile ? 1 : 3
-        visible: page.general
+        columns: 3
+        visible: page.general && !page.mobile
         Layout.fillWidth: true
         columnSpacing: 12
         rowSpacing: 10
@@ -280,7 +314,7 @@ ColumnLayout {
                   : draft.offline ? qsTrId("offline.saveHint")
                   : !draft.usesKeys ? qsTrId("chatgpt.saveHint")
                   : !draft.config.storeAvailable ? qsTrId("settings.unavailable")
-                  : remember.checked ? (page.mobile ? qsTrId("mobile.keys") : qsTrId("settings.privacy")) : qsTrId("settings.session"))
+                  : remember.checked ? qsTrId("settings.privacy") : qsTrId("settings.session"))
             color: !page.mobile && page.error ? "#bd4f30" : "#68738a"; font.pixelSize: 13
         }
         Button {
@@ -299,13 +333,19 @@ ColumnLayout {
             onClicked: page.saveChanges()
         }
     }
-    Button {
-        visible: page.mobile && !page.preset
-        Layout.fillWidth: true
-        implicitHeight: 48
-        flat: true
+    SettingsControls.Divider { visible: advancedLink.visible || (importLink.visible && services.implicitHeight > 0); mobile: true }
+    SettingsControls.Action {
+        id: advancedLink
+        objectName: "advancedSettings"
+        visible: page.mobile && !draft.advanced && (!page.preset || !draft.offline || offline.installed)
+        text: qsTrId("mobile.advanced"); navigation: true
+        onClicked: page.advanced = true
+    }
+    SettingsControls.Action {
+        id: importLink
+        visible: draft.advanced && !page.preset
         text: qsTrId("setup.import")
-        palette.buttonText: "#5149dd"
         onClicked: page.importLink()
     }
+    SettingsControls.Divider { visible: page.mobile; mobile: true }
 }

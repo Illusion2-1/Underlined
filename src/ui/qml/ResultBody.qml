@@ -6,6 +6,8 @@ Item {
     id: result
     required property resultModel answer
     property bool mobile: false
+    property int readingSize: MobileStyle.reading
+    readonly property bool scrolled: scroll.contentY > 0
     property string fallback: ""
     property bool hadDraft: false
     readonly property real deviceScale: body.deviceScale
@@ -43,6 +45,7 @@ Item {
         ScrollBar.vertical: ScrollBar { interactive: !result.mobile }
         DictionaryView {
             id: words
+            mobile: result.mobile
             width: body.width
             entries: result.answer.entries
             visible: entries.length > 0
@@ -82,9 +85,10 @@ Item {
             textFormat: Text.PlainText; wrapMode: Text.Wrap
             Accessible.role: Accessible.StaticText
             Accessible.name: text
-            font.pixelSize: result.mobile && !result.answer.error ? 21 : 16
-            lineHeight: result.mobile ? 1.28 : 1.35
-            color: result.mobile && result.answer.error ? "#ae412f" : "#19233f"
+            font.pixelSize: !result.mobile ? 16 : result.answer.error ? MobileStyle.title : result.readingSize
+            lineHeight: result.mobile ? 1.45 : 1.35
+            color: !result.mobile ? "#19233f" : result.answer.error ? MobileStyle.danger
+                 : result.answer.complete || result.answer.preview ? MobileStyle.ink : MobileStyle.hint
         }
     }
     Column {

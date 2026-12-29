@@ -8,6 +8,8 @@ ColumnLayout {
     required property Controller controller
     required property var pair
     property bool mobile: false
+    required property bool advanced
+    onAdvancedChanged: confirming = false
     readonly property var transfer: controller.offline
     readonly property bool installed: !!transfer.installed?.includes(pair?.id)
     readonly property bool downloading: !!transfer.active
@@ -16,20 +18,53 @@ ColumnLayout {
     property bool confirming: false
     onPairChanged: confirming = false
     onVisibleChanged: confirming = false
-    spacing: 12
+    spacing: mobile ? 0 : 12
+    Layout.preferredHeight: mobile ? implicitHeight : -1
 
-    component Note: Text {
-        Layout.fillWidth: true
-        color: "#68738a"; font.pixelSize: 13; lineHeight: 1.25
-        wrapMode: Text.Wrap; textFormat: Text.PlainText
+    component Note: SettingsControls.Hint {
+        mobile: panel.mobile
+        font.pixelSize: mobile ? MobileStyle.body : 13; lineHeight: 1.25
+        textFormat: Text.PlainText
     }
 
+    SettingsControls.Action {
+        visible: panel.mobile && panel.advanced === (panel.installed && !panel.downloading)
+        objectName: panel.mobile ? "modelAction" : ""
+        enabled: !!panel.current
+        text: action.text
+        value: panel.downloading
+            ? (panel.current?.id !== panel.pair?.id ? panel.current?.label + " · " : "") + panel.transfer.progress + "%"
+            : Number((panel.current?.bytes || 0) / 1000000).toFixed(1) + " MB"
+        danger: panel.installed && !panel.downloading
+        onClicked: panel.modelAction()
+        Rectangle {
+            visible: panel.downloading
+            anchors.bottom: parent.bottom
+            width: parent.width * (panel.transfer.progress || 0) / 100; height: 2; color: MobileStyle.accent
+        }
+    }
+    function modelAction() {
+        if (downloading)
+            controller.cancelDownload()
+        else if (!installed)
+            controller.downloadModel(pair.id)
+        else if (!confirming) {
+            confirming = true
+            reset.restart()
+        } else {
+            confirming = false
+            controller.removeModel(pair.id)
+        }
+    }
+    Timer { id: reset; interval: 4000; onTriggered: panel.confirming = false }
     Text {
+        visible: !panel.mobile
         text: qsTrId("offline.title")
         color: "#202a42"; font.pixelSize: 18; font.bold: true
     }
-    Note { text: qsTrId("offline.description") }
+    Note { visible: !panel.mobile; text: qsTrId("offline.description") }
     Rectangle {
+        visible: !panel.mobile
         Layout.fillWidth: true
         implicitHeight: details.implicitHeight + 32
         color: "#f7f8fe"; radius: 12; border.color: "#e1e5f0"
@@ -38,7 +73,7 @@ ColumnLayout {
             anchors { left: parent.left; right: parent.right; top: parent.top; margins: 16 }
             spacing: 12
             GridLayout {
-                columns: panel.mobile && panel.width < 340 ? 1 : 2
+                columns: 2
                 columnSpacing: 10; rowSpacing: 10
                 ColumnLayout {
                     Layout.fillWidth: true
@@ -58,11 +93,10 @@ ColumnLayout {
                 }
                 Button {
                     id: action
-                    objectName: "modelAction"
+                    objectName: panel.mobile ? "" : "modelAction"
                     enabled: !!panel.current
                     implicitWidth: Math.max(92, contentItem.implicitWidth + 24)
-                    implicitHeight: panel.mobile ? 48 : 36
-                    Layout.fillWidth: panel.mobile && panel.width < 340
+                    implicitHeight: 36
                     text: panel.downloading ? qsTrId("offline.cancel")
                         : !panel.installed ? qsTrId("offline.download")
                         : panel.confirming ? qsTrId("offline.confirm") : qsTrId("offline.remove")
@@ -76,20 +110,7 @@ ColumnLayout {
                              : panel.installed || panel.downloading || action.down ? "#5149dd" : "white"
                         horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter
                     }
-                    onClicked: {
-                        if (panel.downloading)
-                            panel.controller.cancelDownload()
-                        else if (!panel.installed)
-                            panel.controller.downloadModel(panel.pair.id)
-                        else if (!panel.confirming) {
-                            panel.confirming = true
-                            reset.start()
-                        } else {
-                            panel.confirming = false
-                            panel.controller.removeModel(panel.pair.id)
-                        }
-                    }
-                    Timer { id: reset; interval: 4000; onTriggered: panel.confirming = false }
+                    onClicked: panel.modelAction()
                 }
             }
             Rectangle {
@@ -106,9 +127,9 @@ ColumnLayout {
     Note {
         visible: !!panel.transfer.error
         text: panel.transfer.error || ""
-        color: "#b25038"
+        color: panel.mobile ? MobileStyle.danger : "#b25038"
     }
-    Note { text: qsTrId("offline.noDictionary") }
+    Note { visible: !panel.mobile; text: qsTrId("offline.noDictionary") }
     Rectangle {
         visible: !panel.mobile
         Layout.fillWidth: true; Layout.topMargin: 6; Layout.bottomMargin: 4

@@ -61,11 +61,11 @@ Log::write(Log::Debug, "capture.reading", {{"session", sessionId}});
 
 [ReceiveActivity](packaging/android/src/io/underlined/app/ReceiveActivity.java) 接收 [PROCESS_TEXT](https://developer.android.com/reference/android/content/Intent#ACTION_PROCESS_TEXT) 和 [SEND](https://developer.android.com/training/sharing/receive)。系统文本控件可能要求返回结果，接收页只提取文字或单张图片的 `content://` URI，转发到应用自己的任务并结束，不回写选区。这样能复用已有 Qt 实例。[MainActivity](packaging/android/src/io/underlined/app/MainActivity.java) 在冷启动时保留最新输入，等 QML 和 JNI 就绪后交付，热启动由 `onNewIntent` 交付。
 
-[Mobile.qml](src/ui/qml/Mobile.qml) 负责页面布局、弹层与键盘。[MobileFlow](src/ui/qml/MobileFlow.qml) 接收输入、等待凭据加载并提交文字，协调图片预览、设置覆盖和返回动作。分享、系统选图和系统相机共用后台解码与 [框选预览](src/ui/qml/ImageSelection.qml)。框选坐标相对于实际绘制区域归一化，旋转时保留选区。Java 在裁剪前核对图片编号 `imageToken`。同一张图可以多次框选，每次都有新的会话请求序号。[AndroidInput](src/android/androidinput.cpp) 在 Qt 线程核对 `activeRequest` 后才通知页面识别文本，`Session` 再检查序号和取词阶段。原始位图只留在 Java 侧，预览不进入服务请求。
+[Mobile.qml](src/ui/qml/Mobile.qml) 负责标题栏、页面切换、弹层与键盘。[输入页](src/ui/qml/MobileHome.qml)、[图片页](src/ui/qml/MobileCrop.qml)和[结果页](src/ui/qml/MobileResult.qml) 通过属性取得数据，用信号上报操作。三页都由[纸面](src/ui/qml/MobilePaper.qml)和底部操作栏组成，纸面只放内容，按钮集中在操作栏。颜色、字号和间距统一定义在单例 [MobileStyle](src/ui/qml/MobileStyle.qml) 中，桌面与移动共用的设置组件只能引用这一个移动端类型。[MobileFlow](src/ui/qml/MobileFlow.qml) 接收输入、等待凭据加载并提交文字，协调图片预览、设置覆盖和返回动作。分享、系统选图和系统相机共用后台解码与 [框选预览](src/ui/qml/ImageSelection.qml)。框选坐标相对于实际绘制区域归一化，旋转时保留选区。Java 在裁剪前核对图片编号 `imageToken`。同一张图可以多次框选，每次都有新的会话请求序号。[AndroidInput](src/android/androidinput.cpp) 在 Qt 线程核对 `activeRequest` 后才通知页面识别文本，`Session` 再检查序号和取词阶段。原始位图只留在 Java 侧，预览不进入服务请求。
 
 [MobileSheet](src/ui/qml/MobileSheet.qml) 提供首页快捷选择和设置页的触控菜单，滚动时复用列表项。设置页由 Loader 按需创建，返回时销毁表单草稿。只打开设置不会结束已有会话，提交配置时由 `SettingsFlow::commit` 结束会话。
 
-图片预览根据服务能力展示主操作。支持图片时，主按钮标明发送整图还是选区，旁边保留本机 OCR 入口。其他服务只提供识别后翻译。结果页使用系统返回键和边缘手势。图片结果返回预览时保留框选范围，关闭预览时释放位图。手动输入的文字返回编辑页，外部分享的文字直接返回来源应用，分享的图片在关闭预览时返回来源应用。Activity 重新获得焦点时显示系统栏，以免沿用相机的沉浸模式，导致第一次侧滑只唤出系统栏。
+移动端界面文字只用于操作名称、当前取值、用户内容和需要处理的问题，不解释实现方式。图片页的主按钮标明翻译整图还是选区。服务支持图片时直接发送图片，旁边的图标按钮改用本机 OCR。其他服务由主按钮先识别再翻译。结果页不显示标题栏，使用系统返回键和边缘手势。图片结果返回预览时保留框选范围，关闭预览时释放位图。手动输入的文字返回编辑页，外部分享的文字直接返回来源应用，分享的图片在关闭预览时返回来源应用。Activity 重新获得焦点时显示系统栏，以免沿用相机的沉浸模式，导致第一次侧滑只唤出系统栏。
 
 本机 OCR 走 `Capture::finished`，复用文本校验、词典和翻译。直传走 `Capture::imageReady`，仅接受显式声明 `ImageInput` 的翻译服务。会话保留裁剪后的 JPEG 供重试，结束会话时释放。请求工厂拒绝将图片交给词典、术语定译或纯文本适配器。[Responses 编码器](src/services/inference/openai/codec.cpp) 把 JPEG 转成 [input_image](https://developers.openai.com/api/docs/guides/images-vision)。默认只提供 `write_translation`，启用分步记录或循环检查时会按阶段开放相应工具，并在历史中保留原图。图片直传计入成功翻译次数，原文字符数记为零。
 
@@ -100,7 +100,7 @@ Log::write(Log::Debug, "capture.reading", {{"session", sessionId}});
 
 [Languages](src/ui/languages.cpp) 从 Qt 资源加载 JSON 文案，用 `QTranslator` 为 QML 的 `qsTrId` 和 C++ 的 `qtTrId` 提供翻译，缺失条目回退到默认语言。新增界面语言时，复制 [en.json](src/ui/i18n/en.json) 为 `<语言 ID>.json`，翻译各项并保留占位符，在语言目录中添加选项，并将文件加入 [qt_add_resources](src/ui/CMakeLists.txt) 后重新构建。服务名称可用 `service.<服务 ID>` 覆盖注册名称。
 
-[设置页](src/ui/qml/Preferences.qml) 的每个实例各有一份 [SettingsDraft](src/ui/qml/SettingsDraft.qml)。保存时统一读取[服务选择](src/ui/qml/ServiceSelection.qml)、[翻译策略](src/ui/qml/TranslationSettings.qml)和[凭据与地址](src/ui/qml/CredentialSettings.qml)。凭据按所选服务的 `keyEnv` 分组，只提交活动表单。密钥文本留在密码框内，提交时按需读取，成功或放弃草稿后清除。ChatGPT 使用独立的[账号面板](src/ui/qml/ChatGptPanel.qml)，翻译和词典共用登录状态。切换服务会保留未提交的输入。主窗口的导航指示器和三个页面共用 `Main.slide` 动画进度，切换时保留页面实例。
+[设置页](src/ui/qml/Preferences.qml) 的每个实例各有一份 [SettingsDraft](src/ui/qml/SettingsDraft.qml)。保存时统一读取[服务选择](src/ui/qml/ServiceSelection.qml)、[翻译策略](src/ui/qml/TranslationSettings.qml)和[凭据与地址](src/ui/qml/CredentialSettings.qml)。凭据按所选服务的 `keyEnv` 分组，只提交活动表单。密钥文本留在密码框内，提交时按需读取，成功或放弃草稿后清除。ChatGPT 使用独立的[账号面板](src/ui/qml/ChatGptPanel.qml)，翻译和词典共用登录状态。切换服务会保留未提交的输入。移动端把同一份表单分成主页和高级页，`advanced` 只切换行的可见性，草稿保持不变。是否提交某项设置取决于服务是否支持，与该行当前是否可见无关。Android 没有术语表入口，因此不显示收词策略，保存时沿用原值。主窗口的导航指示器和三个页面共用 `Main.slide` 动画进度，切换时保留页面实例。
 
 [AppSettings](src/storage/appsettings.cpp) 将 [设置读写](src/ui/settings.cpp) 和用量统计统一到 `QStandardPaths::GenericConfigLocation` 下的 `.Underlined/settings.ini`。文件首次创建时，按白名单导入旧 QSettings 的服务、语言、模型、合法基础地址和每日数值，保留原存储。测试模式使用临时目录。
 
