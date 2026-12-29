@@ -116,9 +116,11 @@ QML 加载后，`Controller::startSetup` 调用 `UserSettings::setupNeeded`，�
 
 [Setup.qml](src/ui/qml/Setup.qml) 为选中的模式或有效链接单独创建设置表单。预设覆盖表单初值，返回时销毁草稿。已有未保存修改时拒绝用链接覆盖。基础地址变动需单独确认，编辑地址会撤销先前的确认。保存沿用 `Controller::apply` 和现有密钥管理流程，普通保存成功后无需额外写入首次完成标记。ChatGPT 登录和离线模型下载仍由用户在对应面板中主动执行。
 
-## 桌面翻译历史
+## 翻译历史
 
-[Controller](src/ui/controller.cpp) 仅在桌面创建 [SqliteHistory](src/storage/sqlitehistory.cpp)，监听会话首次接受最终译文的 `translated` 信号。相同语言方向、原文和译文复用一条记录，重复翻译更新翻译时间并计一次访问。历史页按翻译时间倒序展示，点击、复制和返回给模型的记录更新访问序号和计数，浏览列表本身不计访问。FIFO 按首次插入顺序淘汰，LRU 按访问序号淘汰，LFU 按次数淘汰、同次数先淘汰更久未访问的记录。写入和淘汰使用同一事务。
+[Controller](src/ui/controller.cpp) 在桌面和 Android 上创建 [SqliteHistory](src/storage/sqlitehistory.cpp)，监听会话首次接受最终译文的 `translated` 信号。记录文本和 OCR 的成功翻译，不保存直传图片。相同语言方向、原文和译文复用一条记录，重复翻译更新翻译时间并计一次访问。历史页按翻译时间倒序展示，点击、复制和返回给模型的记录更新访问序号和计数，浏览列表本身不计访问。FIFO 按首次插入顺序淘汰，LRU 按访问序号淘汰，LFU 按次数淘汰、同次数先淘汰更久未访问的记录。写入和淘汰使用同一事务。
+
+[桌面历史页](src/ui/qml/HistoryPanel.qml)与[移动历史页](src/ui/qml/MobileHistory.qml)共用 [HistoryView](src/ui/qml/HistoryView.qml) 的快照、筛选和语言名称。Android 输入页底部的时钟按钮打开历史列表，返回列表时保留搜索词和滚动位置。历史设置单独保存，降低上限需要删除记录时先确认。模型访问默认关闭，向量和重排序模型在翻译服务的高级设置中配置。
 
 用户授权后，仅在前台大模型文本翻译的写入阶段额外开放历史工具。可以不查，也可以单独选一个调用一次。查询与其他工具混用会被拒绝。`Codec` 校验 `call_id` 并暂存调用，[HistoryLookup](src/services/inference/historylookup.cpp) 读取同目标语言的记录，在工作线程计算字符二元组词频向量的余弦相似度和关键词子串得分，通过 RRF 合并排名。语义检索取前 24 条候选（不足用最近记录补充），与查询一并向量化，取余弦相似度前 10 条送重排。接口失败回退本地结果。每次最多返回 5 组原文和译文，各截取 500 个 UTF-16 单元。后续轮次不再声明历史工具。取消翻译、撤销授权、删除历史时一并取消未完成的检索。
 

@@ -10,6 +10,7 @@ set(views
     qml/OfflinePanel.qml
     qml/SystemSettings.qml
     qml/UsagePanel.qml qml/QuotaPanel.qml qml/GlossaryView.qml
+    qml/HistoryView.qml qml/HistoryPreview.qml
     qml/DictionaryView.qml
     qml/ResultBody.qml
 )
@@ -18,13 +19,14 @@ set(mobile_views
     qml/MobilePaper.qml qml/MobileTarget.qml qml/MobileHome.qml qml/MobileCrop.qml
     qml/MobileResult.qml qml/ImageSelection.qml
     qml/MobileDashboard.qml qml/MobileGlossary.qml qml/MobileGlossaryEditor.qml
+    qml/MobileHistory.qml qml/MobileHistorySettings.qml
 )
 if(ANDROID)
     list(APPEND views ${mobile_views})
 else()
     set(UNDERLINED_MOBILE_VIEWS "${mobile_views}" PARENT_SCOPE)
     list(APPEND views qml/Main.qml qml/Dashboard.qml qml/GlossaryPanel.qml qml/HistoryPanel.qml
-        qml/HistoryPreview.qml qml/ShortcutSettings.qml qml/Selection.qml qml/Result.qml)
+        qml/ShortcutSettings.qml qml/Selection.qml qml/Result.qml)
 endif()
 foreach(view IN LISTS views)
     get_filename_component(name "${view}" NAME)

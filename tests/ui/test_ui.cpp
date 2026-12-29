@@ -1890,6 +1890,121 @@ private slots:
     }
 
 #if QT_VERSION >= QT_VERSION_CHECK(6, 6, 0)
+    void mobileHistory()
+    {
+        FakeCapture capture;
+        FakeFactory factory;
+        factory.features = ApiFactory::defaultInference;
+        SqliteGlossary repository;
+        GlossaryService glossary(factory, repository);
+        Session session(capture, factory, &glossary);
+        FakeNetwork network;
+        Controller controller(session, glossary, makeApiFactory(network).catalog());
+        controller.begin(CaptureMode::Text);
+        capture.select("Eos sent one last signal.");
+        QVERIFY(!factory.calls.last().history);
+        emit factory.current->finished(LookupOutput{"曙光号发出了最后一个信号。"});
+        controller.begin(CaptureMode::Ocr);
+        capture.select("A misty morning by the lake.");
+        emit factory.current->finished(LookupOutput{"湖畔的清晨，薄雾弥漫。"});
+        controller.dismiss();
+        const auto entries = controller.historyEntries();
+        QCOMPARE(entries.size(), 2);
+
+        MobileInput input;
+        QQmlApplicationEngine engine;
+        loadMobile(engine, controller, input);
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *root = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(root && QTest::qWaitForWindowExposed(root));
+        const auto item = [root](const QString &name) { return findItem(root->contentItem(), name); };
+        const auto click = [&](const QString &name) {
+            auto *button = item(name);
+            QVERIFY2(button && button->isVisible() && button->isEnabled(), qPrintable(name));
+            QVERIFY(QMetaObject::invokeMethod(button, "clicked"));
+        };
+        const auto back = [root] { QVERIFY(QMetaObject::invokeMethod(root, "back")); };
+        const auto choose = [root](const QString &sheet, const QString &option) {
+            auto *actions = root->findChild<QObject *>(sheet);
+            QVERIFY(actions && actions->property("visible").toBool());
+            QVERIFY(QMetaObject::invokeMethod(actions, "close"));
+            QVERIFY(QMetaObject::invokeMethod(actions, "chosen", Q_ARG(QString, option)));
+        };
+        const auto preview = [root](const QString &name) {
+            if (qEnvironmentVariableIsSet("UNDERLINED_PREVIEW")) {
+                QTest::qWait(200);
+                root->grabWindow().save(name);
+            }
+        };
+        item("mobileSource")->setProperty("text", "Unfinished draft");
+        click("openHistory");
+        QTRY_VERIFY(item("historyList"));
+        QCOMPARE(item("historyList")->property("count").toInt(), 2);
+        preview("mobile-history.png");
+        item("historySearch")->setProperty("text", "SIGNAL");
+        QTRY_COMPARE(item("historyList")->property("count").toInt(), 1);
+        const auto first = "historyRow-" + entries.last().toMap()["id"].toString();
+        QTRY_VERIFY(item(first));
+        click(first);
+        QCOMPARE(item("historyTranslation")->property("text").toString(), "曙光号发出了最后一个信号。");
+        preview("mobile-history-detail.png");
+        click("copyHistory");
+        QCOMPARE(QGuiApplication::clipboard()->text(), "曙光号发出了最后一个信号。");
+        back();
+        QCOMPARE(item("historySearch")->property("text").toString(), "SIGNAL");
+        click("historyPreview");
+        QTRY_VERIFY(item("historyHit-0"));
+        preview("mobile-history-preview.png");
+        click("historyRecent");
+        QVERIFY(!item("historyHit-0"));
+        back();
+        click("historySettings");
+        QVERIFY(item("historyLimit"));
+        item("historyLimit")->setProperty("text", "9999");
+        QVERIFY(!item("historySave")->isEnabled());
+        item("historyLimit")->setProperty("text", "20");
+        click("historyEviction");
+        choose("historyActions", "LFU");
+        item("historyAllowModel")->setProperty("checked", true);
+        preview("mobile-history-settings.png");
+        click("historySave");
+        QCOMPARE(controller.historySettings()["limit"].toInt(), 20);
+        QCOMPARE(controller.historySettings()["eviction"].toString(), "LFU");
+        back();
+        QCOMPARE(item("mobileSource")->property("text").toString(), "Unfinished draft");
+        controller.begin(CaptureMode::Text);
+        capture.select("signal");
+        QVERIFY(factory.calls.last().history);
+        emit factory.current->historySearched({"vector_similarity_rrf", "signal", "ZH-HANS",
+                                              {{1, "signal", "信号", 0.7, 3, 0.032}}});
+        controller.dismiss();
+        controller.apply({{"uiLanguage", "en"}});
+        click("openHistory");
+        click("historyPreview");
+        click("historyRecent");
+        QTRY_VERIFY(item("historyHit-0"));
+        QVERIFY(item("historyToolQuery")->property("text").toString().contains("signal"));
+        preview("mobile-history-recent-en.png");
+        root->resize(720, 360);
+        QTRY_VERIFY(item("historyHit-0")->width() > 500);
+        back();
+        QTRY_VERIFY(item(first));
+        click(first);
+        click("deleteHistory");
+        choose("historyDeleteConfirm", "delete");
+        QCOMPARE(controller.historyEntries().size(), 1);
+        click("historySettings");
+        item("historyLimit")->setProperty("text", "0");
+        click("historySave");
+        QCOMPARE(controller.historyEntries().size(), 1);
+        choose("historyActions", "trim");
+        QVERIFY(controller.historyEntries().isEmpty());
+        QVERIFY(!controller.historySettings()["allowModel"].toBool());
+        emit input.received("new selection", 0, {}, true);
+        QVERIFY(root->property("tool").toString().isEmpty());
+        QCOMPARE(item("mobileSource")->property("text").toString(), "new selection");
+    }
+
     void mobileDashboard()
     {
         FakeCapture capture;
@@ -2233,14 +2348,24 @@ private slots:
         QVERIFY(strategy && strategy->isVisible() && tolerance && tolerance->isVisible());
         QCOMPARE(strategy->property("currentValue").toString(), "reader");
         QCOMPARE(tolerance->property("currentValue").toString(), "strict");
+        auto *embedding = findItem(root->contentItem(), "embeddingModel");
+        auto *rerank = findItem(root->contentItem(), "rerankModel");
+        QVERIFY(embedding && embedding->isVisible() && rerank && rerank->isVisible());
+        embedding->setProperty("text", "embed");
+        rerank->setProperty("text", "rank");
+        QVERIFY(QMetaObject::invokeMethod(embedding, "textEdited"));
         strategy->setProperty("currentIndex", 2);
         tolerance->setProperty("currentIndex", 1);
         QVERIFY(QMetaObject::invokeMethod(strategy, "activated", Q_ARG(int, 2)));
         QVERIFY(QMetaObject::invokeMethod(tolerance, "activated", Q_ARG(int, 1)));
+        QVERIFY(QMetaObject::invokeMethod(root, "back"));
+        QVERIFY(!embedding->isVisible() && !rerank->isVisible());
         QVERIFY(QMetaObject::invokeMethod(save, "clicked"));
         QTRY_VERIFY(!root->property("settings").toBool());
         QCOMPARE(store.value("glossaryStrategy").toString(), "innovator");
         QCOMPARE(store.value("sourceTolerance").toString(), "names");
+        QCOMPARE(store.value("history/embeddingModel").toString(), "embed");
+        QCOMPARE(store.value("history/rerankModel").toString(), "rank");
         QVERIFY(vault->data && vault->data->contains("new-test-key"));
     }
 

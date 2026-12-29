@@ -12,7 +12,7 @@ ColumnLayout {
             glossaryStrategy: strategy.currentValue, sourceTolerance: tolerance.currentValue,
             sequentialThinking: thinking.checked, loopConfirm: review.checked
         }
-        if (models.visible) {
+        if (models.applies) {
             options.embeddingModel = embedding.text.trim()
             options.rerankModel = rerank.text.trim()
         }
@@ -75,34 +75,51 @@ ColumnLayout {
     SettingsControls.Hint { visible: !policy.editor.mobile; text: qsTrId("settings.reviewHint") }
     component ModelField: TextField {
         Layout.fillWidth: true
-        implicitHeight: 40
-        leftPadding: 12; rightPadding: 12
-        font.pixelSize: 14; color: "#1e2841"; placeholderTextColor: "#8490a7"
+        Layout.preferredWidth: 1
+        implicitHeight: policy.editor.mobile ? 52 : 40
+        leftPadding: policy.editor.mobile ? MobileStyle.gutter : 12; rightPadding: leftPadding
+        font.pixelSize: policy.editor.mobile ? MobileStyle.body : 14
+        color: policy.editor.mobile ? MobileStyle.ink : "#1e2841"
+        placeholderTextColor: policy.editor.mobile ? MobileStyle.hint : "#8490a7"
         placeholderText: qsTrId("settings.modelId")
         selectByMouse: true
+        inputMethodHints: Qt.ImhNoAutoUppercase | Qt.ImhNoPredictiveText
         onTextEdited: policy.editor.edit()
+        onActiveFocusChanged: if (activeFocus && policy.editor.mobile) Qt.callLater(policy.editor.reveal, this)
         background: Rectangle {
-            radius: 9; color: "#f9fafe"; border.color: parent.activeFocus ? "#5149dd" : "#dfe4ef"
+            radius: policy.editor.mobile ? 0 : 9
+            color: policy.editor.mobile ? MobileStyle.paper : "#f9fafe"
+            border.width: policy.editor.mobile ? 0 : 1
+            border.color: parent.activeFocus ? "#5149dd" : "#dfe4ef"
         }
     }
     ColumnLayout {
         id: models
+        readonly property bool applies: !policy.editor.preset && !!policy.editor.translator?.inference
+                                        && !!policy.editor.translator?.key
         Layout.fillWidth: true
-        visible: !policy.editor.mobile && !policy.editor.preset && !!policy.editor.translator?.key
-        spacing: 7
-        SettingsControls.Divider {}
-        SettingsControls.Caption { text: qsTrId("history.embedding") }
+        visible: applies
+        spacing: policy.editor.mobile ? 0 : 7
+        SettingsControls.Divider { visible: !policy.editor.mobile }
+        SettingsControls.Caption { visible: !policy.editor.mobile; text: qsTrId("history.embedding") }
+        SettingsControls.Header { visible: policy.editor.mobile; text: qsTrId("history.embedding") }
         ModelField {
             id: embedding
             objectName: "embeddingModel"
+            Accessible.name: qsTrId("history.embedding")
             text: policy.editor.config.embeddingModel
         }
-        SettingsControls.Caption { text: qsTrId("history.rerank") }
+        SettingsControls.Caption { visible: !policy.editor.mobile; text: qsTrId("history.rerank") }
+        SettingsControls.Header { visible: policy.editor.mobile; text: qsTrId("history.rerank") }
         ModelField {
             id: rerank
             objectName: "rerankModel"
+            Accessible.name: qsTrId("history.rerank")
             text: policy.editor.config.rerankModel
         }
-        SettingsControls.Hint { text: qsTrId("history.apiHint") }
+        SettingsControls.Hint {
+            mobile: policy.editor.mobile
+            text: mobile ? qsTrId("mobile.historyModels") : qsTrId("history.apiHint")
+        }
     }
 }

@@ -146,10 +146,9 @@ QtObject {
             radius: 9; color: "#f9fafe"; border.color: choice.activeFocus ? "#5149dd" : "#dfe4ef"
         }
     }
-    component Option: CheckBox {
+    component Toggle: CheckBox {
         id: option
-        required property SettingsDraft editor
-        readonly property bool mobile: editor.mobile
+        required property bool mobile
         font.pixelSize: mobile ? MobileStyle.body : 13
         leftPadding: mobile ? MobileStyle.gutter : 0; spacing: 8
         Layout.fillWidth: mobile
@@ -183,8 +182,12 @@ QtObject {
             text: option.text; color: option.mobile ? (option.enabled ? MobileStyle.ink : MobileStyle.faint) : "#475571"
             font.pixelSize: option.mobile ? MobileStyle.body : 13
         }
-        onToggled: editor.edit()
         Layout.minimumHeight: mobile ? 56 : 0
+    }
+    component Option: Toggle {
+        required property SettingsDraft editor
+        mobile: editor.mobile
+        onToggled: editor.edit()
     }
     component ReasoningChoice: ColumnLayout {
         id: reasoning

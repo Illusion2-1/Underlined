@@ -27,6 +27,7 @@ ApplicationWindow {
     property alias settings: flow.settingsOpen
     property string tool: ""
     readonly property MobileGlossary glossary: glossaryLoader.item as MobileGlossary
+    readonly property MobileHistory history: historyLoader.item as MobileHistory
     readonly property bool showing: flow.showing
     readonly property bool typing: !tool && !settings && !showing && !flow.imageToken && InputMethod.visible
     readonly property bool wide: width > 560 && height < 580
@@ -69,7 +70,7 @@ ApplicationWindow {
         } else if (sheet.visible) {
             sheet.close()
         } else if (tool) {
-            if (!glossary || !glossary.goBack())
+            if (!glossary?.goBack() && !history?.goBack())
                 tool = ""
         } else if (settings) {
             if (controller.keyringBusy)
@@ -260,6 +261,7 @@ ApplicationWindow {
                                                   : qsTrId("mobile.setupOffline"))
                 : root.config.translationChatGpt ? qsTrId("mobile.setupChatGpt") : qsTrId("mobile.setup")
             onConfigure: root.openSettings("", "")
+            onHistory: root.openTool("history")
             onPick: camera => { InputMethod.hide(); root.mobile.pick(camera) }
             onTranslate: {
                 InputMethod.hide()
@@ -312,6 +314,16 @@ ApplicationWindow {
         }
     }
     Loader {
+        id: historyLoader
+        anchors.centerIn: parent
+        width: Math.min(parent.width, 800); height: parent.height
+        active: root.tool === "history"
+        sourceComponent: MobileHistory {
+            controller: root.controller
+            onBack: root.back()
+        }
+    }
+    Loader {
         id: glossaryLoader
         anchors.centerIn: parent
         width: Math.min(parent.width, 800); height: parent.height
@@ -329,7 +341,7 @@ ApplicationWindow {
         controller: root.controller
         mobile: true
         choicePopup: selectOption
-        unsaved: !!root.preferences?.dirty || !!root.glossary?.editing
+        unsaved: !!root.preferences?.dirty || !!root.glossary?.editing || !!root.history?.dirty
         onSaved: root.settings = false
     }
     Component {

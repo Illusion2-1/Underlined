@@ -34,7 +34,6 @@ UserSettings::UserSettings(const ApiCatalog &catalog, const QHash<QString, QStri
     const auto oldDictionary = store.value("english", false).toBool() ? "free-dictionary" : "openai-responses";
     active.dictionary = store.value("dictionaryId", oldDictionary).toString();
     active.model = store.value("model", active.model).toString();
-#ifndef Q_OS_ANDROID
     auto &history = active.history;
     bool ok;
     const auto limit = store.value("history/limit").toInt(&ok);
@@ -46,7 +45,6 @@ UserSettings::UserSettings(const ApiCatalog &catalog, const QHash<QString, QStri
     history.allowModel = store.value("history/allowModel").toBool();
     history.embeddingModel = store.value("history/embeddingModel").toString().trimmed();
     history.rerankModel = store.value("history/rerankModel").toString().trimmed();
-#endif
     SettingsPatch policy;
     policy.glossaryStrategy = store.value("glossaryStrategy").toString();
     policy.sourceTolerance = store.value("sourceTolerance").toString();
@@ -195,10 +193,8 @@ QString UserSettings::save()
     store.setValue("language", active.language);
     store.setValue("ocr", active.ocrLanguages);
     store.setValue("model", active.model);
-#ifndef Q_OS_ANDROID
     store.setValue("history/embeddingModel", active.history.embeddingModel);
     store.setValue("history/rerankModel", active.history.rerankModel);
-#endif
     store.setValue("glossaryStrategy", active.translationPolicy.strategy);
     store.setValue("sourceTolerance", active.translationPolicy.sourceTolerance);
     store.setValue("sequentialThinking", active.translationPolicy.sequentialThinking);

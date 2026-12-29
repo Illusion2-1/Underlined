@@ -3,30 +3,11 @@ import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
 
-Item {
+HistoryView {
     id: page
-    required property Controller controller
-    readonly property var config: controller.historySettings
-    property var rows: []
-    readonly property var filtered: {
-        const term = search.text.trim().toLowerCase()
-        return term ? rows.filter(row => row.source.toLowerCase().includes(term)
-                                     || row.translation.toLowerCase().includes(term)) : rows
-    }
+    searchText: search.text
     readonly property var entry: filtered[list.currentIndex] || null
-    property bool failed: false
-    function reload() {
-        rows = visible ? controller.historyEntries() : []
-    }
-    function language(code: string): string {
-        return controller.preferences.sources.find(option => option.id === code)?.label || code
-    }
-    onVisibleChanged: reload()
     onEntryChanged: detail.contentY = 0
-    Connections {
-        target: page.controller
-        function onHistoryChanged() { page.reload() }
-    }
 
     component LabelText: Text {
         color: "#68738a"; font.pixelSize: 13
@@ -163,8 +144,7 @@ Item {
             LabelText {
                 visible: !page.entry
                 anchors.centerIn: parent
-                text: !page.config.limit ? qsTrId("history.off")
-                      : page.rows.length ? qsTrId("history.noMatches") : qsTrId("history.empty")
+                text: page.emptyText
             }
             ColumnLayout {
                 visible: !!page.entry

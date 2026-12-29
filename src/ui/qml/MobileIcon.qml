@@ -25,6 +25,8 @@ Shape {
                 case "forward": return "M5 12H19M12.5 5.5L19 12L12.5 18.5"
                 case "back": return "M19 12H5M11.5 5.5L5 12L11.5 18.5"
                 case "chart": return "M4 4V20H21M9 15V10M14 15V5M19 15V8"
+                case "history": return "M3 4V9H8M3.4 9A9 9 0 1 1 3.5 15M12 7V12L15.5 14.5"
+                case "delete": return "M4 6H20M9 6V3H15V6M6 6L7 21H17L18 6M10 10V17M14 10V17"
                 case "book": return "M5 19V6Q5 3 8 3H19V21H7.5A2 2 0 0 1 7.5 17H19M10 3V11L12.5 9L15 11V3"
                 case "add": return "M5 12H19M12 5V19"
                 case "more": return "M5 12V12.2M12 12V12.2M19 12V12.2"

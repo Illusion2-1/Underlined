@@ -13,6 +13,7 @@ ColumnLayout {
     required property string setupText
     property alias editor: source
     signal configure()
+    signal history()
     signal pick(bool camera)
     signal translate()
     spacing: 0
@@ -93,6 +94,11 @@ ColumnLayout {
             visible: source.length > 0
             glyph: "close"; text: qsTrId("mobile.clear"); ink: MobileStyle.soft
             onClicked: source.clear()
+        }
+        MobileButton {
+            objectName: "openHistory"
+            glyph: "history"; text: qsTrId("nav.history"); ink: MobileStyle.soft
+            onClicked: home.history()
         }
         Item { Layout.fillWidth: true }
         MobileButton {

@@ -21,11 +21,9 @@ Controller::Controller(Session &session, GlossaryService &terms,
       credentials(this->catalog, std::move(vault)), config(this->catalog, credentials.initialKeys()),
       tracker(this->catalog), settingsFlow(config, credentials, session, terms, tracker)
 {
-#ifndef Q_OS_ANDROID
     history = std::make_shared<SqliteHistory>();
     if (!history->configure(config.current().history))
         Log::write(Log::Warning, "history.open_failed");
-#endif
     for (const auto &info : catalog.services) {
         if (info.chatgpt) {
             account = info.chatgpt;
