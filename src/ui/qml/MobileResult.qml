@@ -13,6 +13,7 @@ ColumnLayout {
     required property bool compact
     required property bool image
     signal adjust()
+    signal collect(string source, string translation)
     onAnswerChanged: copied.stop()
     spacing: 0
 
@@ -130,6 +131,12 @@ ColumnLayout {
             glyph: "retry"; text: qsTrId("result.retry")
             primary: true; labeled: !result.answer.switchable || result.width >= 400
             onClicked: result.controller.retry()
+        }
+        MobileButton {
+            objectName: "collectTerm"
+            visible: result.answer.complete && !!result.original.trim()
+            glyph: "book"; text: qsTrId("mobile.collect")
+            onClicked: result.collect(result.original.trim(), result.answer.dictionary ? "" : result.answer.content.trim())
         }
         MobileButton {
             objectName: "copyResult"

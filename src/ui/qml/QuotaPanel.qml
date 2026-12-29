@@ -6,7 +6,9 @@ import QtQuick.Layouts
 Rectangle {
     id: panel
     required property Controller controller
-    readonly property bool compact: height < 260
+    property bool mobile: false
+    implicitHeight: mobile ? body.implicitHeight + 34 : 0
+    readonly property bool compact: !mobile && height < 260
     readonly property var config: controller.preferences
     readonly property var services: config.quotaServices
     property string choice: ""
@@ -20,6 +22,7 @@ Rectangle {
     radius: 16; color: "white"; border.color: "#dfe4ee"
 
     ColumnLayout {
+        id: body
         anchors { fill: parent; margins: panel.compact ? 13 : 17 }
         spacing: panel.compact ? 5 : 9
         RowLayout {
@@ -34,7 +37,7 @@ Rectangle {
                 objectName: "refreshQuota"
                 visible: panel.ready && panel.refreshable
                 enabled: !panel.controller.keyringBusy && !panel.quota.loading
-                implicitHeight: 27; implicitWidth: contentItem.implicitWidth + 12
+                implicitHeight: panel.mobile ? 44 : 27; implicitWidth: contentItem.implicitWidth + 12
                 text: enabled ? qsTrId("quota.refresh") : qsTrId("quota.loading")
                 onClicked: panel.controller.refreshQuota()
                 contentItem: Text {
@@ -55,7 +58,7 @@ Rectangle {
                     readonly property bool multiple: panel.services.length > 1
                     enabled: multiple
                     text: modelData.label
-                    implicitHeight: 26
+                    implicitHeight: panel.mobile && multiple ? 44 : 26
                     Layout.fillWidth: true
                     Layout.preferredWidth: 1
                     onClicked: panel.choice = modelData.id
@@ -136,6 +139,7 @@ Rectangle {
         Item { Layout.fillHeight: true }
         Button {
             visible: panel.chatgpt
+            Layout.minimumHeight: panel.mobile ? 48 : 0
             text: qsTrId("chatgpt.manage")
             onClicked: panel.controller.manageChatGptUsage()
         }

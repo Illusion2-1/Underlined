@@ -21,16 +21,16 @@ ColumnLayout {
     SettingsControls.Choice {
         editor: policy.editor
         id: strategy
-        visible: !policy.editor.mobile
         objectName: "glossaryStrategy"
         heading: qsTrId("settings.glossaryStrategy")
+        displayText: mobile ? currentText.split(" · ")[0] : currentText
         selectedId: policy.editor.config.glossaryStrategy
         model: [{id: "reader", label: qsTrId("strategy.reader")},
                 {id: "translator", label: qsTrId("strategy.translator")},
                 {id: "innovator", label: qsTrId("strategy.innovator")}]
     }
     SettingsControls.Hint {
-        visible: !policy.editor.mobile
+        mobile: policy.editor.mobile
         text: strategy.currentValue === "reader" ? qsTrId("strategy.readerHint")
               : strategy.currentValue === "innovator" ? qsTrId("strategy.innovatorHint")
               : qsTrId("strategy.translatorHint")
@@ -39,7 +39,6 @@ ColumnLayout {
     SettingsControls.Choice {
         editor: policy.editor
         id: tolerance
-        visible: !policy.editor.mobile
         objectName: "sourceTolerance"
         heading: qsTrId("settings.sourceTolerance")
         selectedId: policy.editor.config.sourceTolerance
@@ -48,7 +47,7 @@ ColumnLayout {
                 {id: "unchecked", label: qsTrId("tolerance.unchecked")}]
     }
     SettingsControls.Hint {
-        visible: !policy.editor.mobile
+        mobile: policy.editor.mobile
         text: tolerance.currentValue === "strict" ? qsTrId("tolerance.strictHint")
               : tolerance.currentValue === "unchecked" ? qsTrId("tolerance.uncheckedHint")
               : qsTrId("tolerance.namesHint")
@@ -66,14 +65,6 @@ ColumnLayout {
         objectName: "loopConfirm"
         text: policy.editor.mobile ? qsTrId("mobile.proofread") : qsTrId("settings.loopConfirm")
         checked: policy.editor.config.loopConfirm
-    }
-    SettingsControls.Option {
-        editor: policy.editor
-        objectName: "allowOriginal"
-        visible: policy.editor.mobile
-        text: qsTrId("mobile.allowOriginal")
-        checked: tolerance.currentValue === "unchecked"
-        onToggled: tolerance.currentIndex = tolerance.indexOfValue(checked ? "unchecked" : "names")
     }
     SettingsControls.Hint { visible: !policy.editor.mobile; text: qsTrId("settings.reviewHint") }
 }

@@ -1694,6 +1694,169 @@ private slots:
     }
 
 #if QT_VERSION >= QT_VERSION_CHECK(6, 6, 0)
+    void mobileDashboard()
+    {
+        FakeCapture capture;
+        FakeNetwork network;
+        auto factory = makeApiFactory(network);
+        SqliteGlossary repository;
+        GlossaryService glossary(factory, repository);
+        Session session(capture, factory, &glossary);
+        Controller controller(session, glossary, factory.catalog());
+        MobileInput input;
+        QQmlApplicationEngine engine;
+        loadMobile(engine, controller, input);
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *root = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(root && QTest::qWaitForWindowExposed(root));
+        const auto item = [root](const QString &name) { return findItem(root->contentItem(), name); };
+        item("mobileSource")->setProperty("text", "Voyage");
+        RequestUsage usage;
+        usage.service = "openai-responses";
+        usage.characters = 27;
+        usage.tokens = 620;
+        usage.sent = 400;
+        usage.received = 2500;
+        usage.quotas.tokens = {7300, 12000};
+        Usage::record(usage, QDate::currentDate().addDays(-8));
+        QVERIFY(QMetaObject::invokeMethod(item("openDashboard"), "clicked"));
+        auto *panel = item("usagePanel");
+        auto *chart = item("usageChart");
+        QVERIFY(panel && chart);
+        QTRY_VERIFY(chart->width() > 180 && chart->height() > 80);
+        QCOMPARE(panel->property("peak").toInt(), 0);
+        emit session.measured(usage);
+        QCOMPARE(panel->property("peak").toInt(), 2900);
+        QVERIFY(QMetaObject::invokeMethod(item("metric-tokens"), "clicked"));
+        QCOMPARE(panel->property("peak").toInt(), 620);
+        QVERIFY(QMetaObject::invokeMethod(item("days-30"), "clicked"));
+        QCOMPARE(panel->property("period").toInt(), 30);
+        QCOMPARE(item("metric-tokens")->property("text").toString(), "Tokens " + QLocale(
+            controller.preferences()["uiLanguage"].toString()).toString(1240));
+        QTRY_VERIFY(chart->mapToScene({chart->width(), chart->height()}).y() < root->height());
+        QTest::mouseClick(root, Qt::LeftButton, {}, chart->mapToScene({chart->width() - 5, 12}).toPoint());
+        QTRY_COMPARE(panel->property("cursor").toInt(), 29);
+        if (qEnvironmentVariableIsSet("UNDERLINED_PREVIEW"))
+            root->grabWindow().save("mobile-dashboard.png");
+        QVERIFY(QMetaObject::invokeMethod(item("days-7"), "clicked"));
+        QCOMPARE(panel->property("cursor").toInt(), -1);
+        controller.apply({{"uiLanguage", "en"}});
+        if (qEnvironmentVariableIsSet("UNDERLINED_PREVIEW")) {
+            QTest::qWait(80);
+            root->grabWindow().save("mobile-dashboard-en.png");
+        }
+        root->resize(720, 360);
+        QTRY_VERIFY(chart->width() > 500);
+        QVERIFY(QMetaObject::invokeMethod(root, "back"));
+        QVERIFY(!item("usagePanel"));
+        QCOMPARE(item("mobileSource")->property("text").toString(), "Voyage");
+    }
+
+    void mobileGlossary()
+    {
+        FakeCapture capture;
+        FakeFactory factory;
+        factory.features = ApiFactory::defaultInference;
+        SqliteGlossary repository;
+        GlossaryService glossary(factory, repository);
+        Session session(capture, factory, &glossary);
+        FakeNetwork network;
+        Controller controller(session, glossary, makeApiFactory(network).catalog());
+        MobileInput input;
+        QQmlApplicationEngine engine;
+        loadMobile(engine, controller, input);
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *root = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(root && QTest::qWaitForWindowExposed(root));
+        const auto item = [root](const QString &name) { return findItem(root->contentItem(), name); };
+        const auto click = [&](const QString &name) {
+            auto *button = item(name);
+            QVERIFY2(button && button->isVisible() && button->isEnabled(), qPrintable(name));
+            QVERIFY(QMetaObject::invokeMethod(button, "clicked"));
+        };
+        const auto preview = [root](const QString &name) {
+            if (qEnvironmentVariableIsSet("UNDERLINED_PREVIEW")) {
+                QTest::qWait(100);
+                root->grabWindow().save(name);
+            }
+        };
+        preview("mobile-home-tools.png");
+        emit input.received("Nova", 0, {}, false);
+        emit session.present({{}, View::Translation, "新星号", ResultState::Complete, true});
+        preview("mobile-collect.png");
+        click("collectTerm");
+        QTRY_VERIFY(item("newGlossary"));
+        preview("mobile-glossary-empty.png");
+        click("newGlossary");
+        QVERIFY(item("glossaryName"));
+        item("glossaryName")->setProperty("text", "星海航行");
+        item("glossaryModel")->setProperty("text", "editor");
+        item("glossaryThreshold")->setProperty("value", 2);
+        preview("mobile-glossary-create.png");
+        click("saveGlossary");
+        QCOMPARE(glossary.snapshot().active.threshold, 2);
+        QCOMPARE(glossary.snapshot().active.models.value("openai-responses"), "editor");
+        QTRY_VERIFY(item("termSource"));
+        QCOMPARE(item("termSource")->property("text").toString(), "Nova");
+        QCOMPARE(item("termTranslation")->property("text").toString(), "新星号");
+        click("saveTerm");
+        QCOMPARE(glossary.lookup("Nova").matches.first().translation, "新星号");
+        glossary.record("Eos sails", {{"Eos", "领航员，与赫利俄斯同船。"}});
+        QTRY_COMPARE(item("termList")->property("count").toInt(), 2);
+        preview("mobile-glossary.png");
+        item("termSearch")->setProperty("text", "新星");
+        QCOMPARE(item("termList")->property("count").toInt(), 1);
+        item("termSearch")->setProperty("text", "");
+        item("onlyPending")->setProperty("checked", true);
+        QCOMPARE(item("termList")->property("count").toInt(), 1);
+        QTRY_VERIFY(item("term-2"));
+        click("term-2");
+        QVERIFY(item("termContexts"));
+        QCOMPARE(item("termContexts")->property("count").toInt(), 1);
+        preview("mobile-glossary-term.png");
+        item("termTranslation")->setProperty("text", "曙光号");
+        click("saveTerm");
+        QCOMPARE(item("termList")->property("count").toInt(), 0);
+        QCOMPARE(glossary.lookup("Eos").matches.first().translation, "曙光号");
+        click("newTerm");
+        item("termSource")->setProperty("text", "Eos");
+        click("saveTerm");
+        QCOMPARE(glossary.error(), qtTrId("glossary.duplicate"));
+        QVERIFY(QMetaObject::invokeMethod(root, "back"));
+        QTRY_COMPARE(root->findChildren<QObject *>("editorActions").size(), 1);
+        auto *actions = root->findChild<QObject *>("editorActions");
+        QVERIFY(actions->property("visible").toBool());
+        QVERIFY(QMetaObject::invokeMethod(actions, "chosen", Q_ARG(QString, "discard")));
+        QVERIFY(!item("termSource"));
+        QVERIFY(QMetaObject::invokeMethod(root, "back"));
+        QTRY_VERIFY(!root->findChild<QObject *>("openGlossaryFile"));
+        controller.apply({{"uiLanguage", "en"}});
+        click("openGlossary");
+        auto *openFile = root->findChild<QObject *>("openGlossaryFile");
+        QVERIFY(openFile);
+        const auto sample = QUrl::fromLocalFile(QFINDTESTDATA("../../examples/glossary.json"));
+        QVERIFY(openFile->setProperty("selectedFile", sample));
+        QVERIFY(QMetaObject::invokeMethod(openFile, "accepted"));
+        QVERIFY(item("glossaryImportSummary") && item("glossaryImportSummary")->isVisible());
+        preview("mobile-import-en.png");
+        click("saveGlossary");
+        QCOMPARE(glossary.snapshot().books.size(), 2);
+        QCOMPARE(glossary.snapshot().entries().size(), 3);
+        preview("mobile-glossary-en.png");
+        click("glossaryPicker");
+        auto *books = root->findChild<QObject *>("bookActions");
+        QVERIFY(books && books->property("visible").toBool());
+        QVERIFY(QMetaObject::invokeMethod(books, "close"));
+        QVERIFY(QMetaObject::invokeMethod(books, "chosen", Q_ARG(QString, "1")));
+        QCOMPARE(glossary.snapshot().active.id, 1);
+        QCOMPARE(item("termList")->property("count").toInt(), 2);
+        QVERIFY(QMetaObject::invokeMethod(openFile, "accepted"));
+        emit input.received("next", 0, {}, true);
+        QVERIFY(root->property("tool").toString().isEmpty());
+        QVERIFY(!controller.saveGlossary(0, "Cancelled", {}, 2, {}, "default", true));
+        QCOMPARE(glossary.snapshot().books.size(), 2);
+    }
+
     void mobileNavigation()
     {
         FakeCapture capture;
@@ -1868,8 +2031,20 @@ private slots:
         QVERIFY(key && key->isVisible());
         key->setProperty("text", "new-test-key");
         QVERIFY(QMetaObject::invokeMethod(key, "textEdited"));
+        QVERIFY(QMetaObject::invokeMethod(findItem(root->contentItem(), "advancedSettings"), "clicked"));
+        auto *strategy = findItem(root->contentItem(), "glossaryStrategy");
+        auto *tolerance = findItem(root->contentItem(), "sourceTolerance");
+        QVERIFY(strategy && strategy->isVisible() && tolerance && tolerance->isVisible());
+        QCOMPARE(strategy->property("currentValue").toString(), "reader");
+        QCOMPARE(tolerance->property("currentValue").toString(), "strict");
+        strategy->setProperty("currentIndex", 2);
+        tolerance->setProperty("currentIndex", 1);
+        QVERIFY(QMetaObject::invokeMethod(strategy, "activated", Q_ARG(int, 2)));
+        QVERIFY(QMetaObject::invokeMethod(tolerance, "activated", Q_ARG(int, 1)));
         QVERIFY(QMetaObject::invokeMethod(save, "clicked"));
         QTRY_VERIFY(!root->property("settings").toBool());
+        QCOMPARE(store.value("glossaryStrategy").toString(), "innovator");
+        QCOMPARE(store.value("sourceTolerance").toString(), "names");
         QVERIFY(vault->data && vault->data->contains("new-test-key"));
     }
 

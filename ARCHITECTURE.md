@@ -102,7 +102,7 @@ Log::write(Log::Debug, "capture.reading", {{"session", sessionId}});
 
 [Languages](src/ui/languages.cpp) 从 Qt 资源加载 JSON 文案，用 `QTranslator` 为 QML 的 `qsTrId` 和 C++ 的 `qtTrId` 提供翻译，缺失条目回退到默认语言。新增界面语言时，复制 [en.json](src/ui/i18n/en.json) 为 `<语言 ID>.json`，翻译各项并保留占位符，在语言目录中添加选项，并将文件加入 [qt_add_resources](src/ui/CMakeLists.txt) 后重新构建。服务名称可用 `service.<服务 ID>` 覆盖注册名称。
 
-[设置页](src/ui/qml/Preferences.qml) 的每个实例各有一份 [SettingsDraft](src/ui/qml/SettingsDraft.qml)。保存时统一读取[服务选择](src/ui/qml/ServiceSelection.qml)、[翻译策略](src/ui/qml/TranslationSettings.qml)和[凭据与地址](src/ui/qml/CredentialSettings.qml)。凭据按所选服务的 `keyEnv` 分组，只提交活动表单。密钥文本留在密码框内，提交时按需读取，成功或放弃草稿后清除。ChatGPT 使用独立的[账号面板](src/ui/qml/ChatGptPanel.qml)，翻译和词典共用登录状态。切换服务会保留未提交的输入。移动端把同一份表单分成主页和高级页，`advanced` 只切换行的可见性，草稿保持不变。是否提交某项设置取决于服务是否支持，与该行当前是否可见无关。Android 没有术语表入口，因此不显示收词策略，保存时沿用原值。主窗口的导航指示器和三个页面共用 `Main.slide` 动画进度，切换时保留页面实例。
+[设置页](src/ui/qml/Preferences.qml) 的每个实例各有一份 [SettingsDraft](src/ui/qml/SettingsDraft.qml)。保存时统一读取[服务选择](src/ui/qml/ServiceSelection.qml)、[翻译策略](src/ui/qml/TranslationSettings.qml)和[凭据与地址](src/ui/qml/CredentialSettings.qml)。凭据按所选服务的 `keyEnv` 分组，只提交活动表单。密钥文本留在密码框内，提交时按需读取，成功或放弃草稿后清除。ChatGPT 使用独立的[账号面板](src/ui/qml/ChatGptPanel.qml)，翻译和词典共用登录状态。切换服务会保留未提交的输入。移动端把同一份表单分成主页和高级页，`advanced` 只切换行的可见性，草稿保持不变。是否提交某项设置取决于服务是否支持，与该行当前是否可见无关。Android 高级页和桌面端共用收词策略和原文保留选项。桌面主窗口的导航指示器和三个页面共用 `Main.slide` 动画进度，切换时保留页面实例。
 
 [AppSettings](src/storage/appsettings.cpp) 将 [设置读写](src/ui/settings.cpp) 和用量统计统一到 `QStandardPaths::GenericConfigLocation` 下的 `.Underlined/settings.ini`。文件首次创建时，按白名单导入旧 QSettings 的服务、语言、模型、合法基础地址和每日数值，保留原存储。测试模式使用临时目录。
 
@@ -117,6 +117,8 @@ QML 加载后，`Controller::startSetup` 调用 `UserSettings::setupNeeded`，�
 [Setup.qml](src/ui/qml/Setup.qml) 为选中的模式或有效链接单独创建设置表单。预设覆盖表单初值，返回时销毁草稿。已有未保存修改时拒绝用链接覆盖。基础地址变动需单独确认，编辑地址会撤销先前的确认。保存沿用 `Controller::apply` 和现有密钥管理流程，普通保存成功后无需额外写入首次完成标记。ChatGPT 登录和离线模型下载仍由用户在对应面板中主动执行。
 
 ## 仪表盘与统计
+
+[Android 仪表盘](src/ui/qml/MobileDashboard.qml) 按需加载桌面端共用的用量图和配额面板。手机上纵向排列面板，点图表选中日期，再点同一天或更换时段返回汇总。
 
 [HttpRequester](src/services/network/httprequester.cpp) 和 [OpenAI 流请求器](src/services/inference/openai/stream.cpp) 统计请求体和响应体大小。流请求器累计各分片字节数，从终止事件读取 Token 用量，使用 API 密钥时还读取限额响应头。会话只对仍有效的已结束请求发出一次 `measured`，携带结果类型和成功翻译的原文码点数。取消、过期响应及缓存切换不会重复计数。
 
@@ -209,6 +211,8 @@ QML 加载后，`Controller::startSetup` 调用 `UserSettings::setupNeeded`，�
 - **循环检查**。首次只开放 `write_translation`，之后每轮从写入、查看、编辑和确认中调用一个工具。[DraftHistory](src/services/inference/drafthistory.cpp) 为每次写入和编辑生成不可变的 UUID 版本，并返回校验结果和剩余轮数。可从任意旧版继续分支。未知 UUID 或校验不通过时返回错误供下一轮修正。只有 `confirm-uuid` 命中有效版本才能返回译文和语境。含首稿和确认最多 12 轮，超限后返回可重试错误。词典在切换视图时单独查询。
 
 ## 术语表和关联语境
+
+[桌面端](src/ui/qml/GlossaryPanel.qml)和[移动端](src/ui/qml/MobileGlossary.qml)共用 [GlossaryView](src/ui/qml/GlossaryView.qml) 的筛选、状态和文件对话框。Android 通过系统文件选择器授权的 `content://` URI 直接读写单个文档，不需要访问整个存储目录。结果页收词只预填编辑器，原词已存在时打开已有词条，不自动覆盖译法。
 
 [GlossaryFile](src/storage/glossaryfile.cpp) 读写独立的 `underlined.glossary` 版本 1 JSON 文件。[示例文件](examples/glossary.json) 展示了可分享字段。导出按原词条 ID 升序读取活动表的所有语言，保留自动译法冲突时的优先顺序，用 `QSaveFile` 原子保存。导入先检查文件版本、字段、长度、目标语言和重复词条。预览期间由控制器暂存已解析的词条，取消时释放。确认后，在同一个 SQLite 事务中创建新表、写入词条并切换活动表。与新建术语表一样，成功后会取消过期的推理任务。
 

@@ -25,8 +25,10 @@ ApplicationWindow {
         : service?.chatgpt ? !!controller.chatgpt.ready : !!service?.ready
     readonly property bool busy: controller.keyringBusy || (config.translationChatGpt && !!controller.chatgpt.busy)
     property alias settings: flow.settingsOpen
+    property string tool: ""
+    readonly property MobileGlossary glossary: glossaryLoader.item as MobileGlossary
     readonly property bool showing: flow.showing
-    readonly property bool typing: !settings && !showing && !flow.imageToken && InputMethod.visible
+    readonly property bool typing: !tool && !settings && !showing && !flow.imageToken && InputMethod.visible
     readonly property bool wide: width > 560 && height < 580
     readonly property bool cramped: typing && contentItem.height < 300
     readonly property bool cropping: !showing && flow.imageToken > 0
@@ -44,7 +46,15 @@ ApplicationWindow {
         onReceiving: {
             InputMethod.hide()
             sheet.close()
+            if (root.glossary?.editing)
+                root.glossary.finish()
+            root.tool = ""
         }
+    }
+    function openTool(name: string) {
+        InputMethod.hide()
+        flow.pending = false
+        tool = name
     }
     function openSettings(serviceId: string, pair: string) {
         InputMethod.hide()
@@ -58,6 +68,9 @@ ApplicationWindow {
             setupFlow.back()
         } else if (sheet.visible) {
             sheet.close()
+        } else if (tool) {
+            if (!glossary || !glossary.goBack())
+                tool = ""
         } else if (settings) {
             if (controller.keyringBusy)
                 return
@@ -72,7 +85,7 @@ ApplicationWindow {
         }
     }
     onClosing: event => {
-        if (setupFlow.visible || sheet.visible || flow.canGoBack) {
+        if (setupFlow.visible || sheet.visible || tool || flow.canGoBack) {
             event.accepted = false
             root.back()
         }
@@ -87,13 +100,14 @@ ApplicationWindow {
     }
 
     Rectangle {
-        visible: !root.settings && !root.cropping && !setupFlow.visible
+        visible: !root.tool && !root.settings && !root.cropping && !setupFlow.visible
         x: -root.contentItem.x; y: -root.contentItem.y
         width: root.width; height: root.contentItem.y + (header.visible ? header.height : 0)
         color: MobileStyle.paper
     }
     ColumnLayout {
         anchors.fill: parent
+        visible: !root.tool
         spacing: 0
         ColumnLayout {
             id: header
@@ -112,7 +126,7 @@ ApplicationWindow {
                     enabled: !root.busy
                     implicitHeight: 48
                     implicitWidth: contentItem.implicitWidth + leftPadding + rightPadding
-                    Layout.maximumWidth: header.width - 96
+                    Layout.maximumWidth: header.width - (root.cropping ? 96 : 192)
                     horizontalPadding: 12
                     text: root.serviceName
                     contentItem: RowLayout {
@@ -138,6 +152,18 @@ ApplicationWindow {
                     font.pixelSize: MobileStyle.title; font.weight: Font.DemiBold; color: MobileStyle.ink
                 }
                 Item { Layout.fillWidth: true }
+                MobileButton {
+                    objectName: "openDashboard"
+                    visible: !root.settings && !root.cropping
+                    glyph: "chart"; text: qsTrId("nav.dashboard")
+                    onClicked: root.openTool("dashboard")
+                }
+                MobileButton {
+                    objectName: "openGlossary"
+                    visible: !root.settings && !root.cropping
+                    glyph: "book"; text: qsTrId("nav.glossary")
+                    onClicked: root.openTool("glossary")
+                }
                 MobileButton {
                     visible: !root.settings && !root.cropping
                     glyph: "help"; text: qsTrId("mobile.help")
@@ -267,6 +293,32 @@ ApplicationWindow {
             processingLabel: !flow.processing ? "" : flow.direct ? qsTrId("mobile.preparing") : qsTrId("mobile.recognizing")
             // Shared text returns to the source app on system Back.
             onAdjust: flow.dismiss()
+            onCollect: (source, translation) => {
+                root.openTool("glossary")
+                root.glossary.collect(source, translation)
+            }
+        }
+    }
+
+    Loader {
+        anchors.centerIn: parent
+        width: Math.min(parent.width, 800); height: parent.height
+        active: root.tool === "dashboard"
+        sourceComponent: MobileDashboard {
+            controller: root.controller
+            service: root.serviceName
+            pair: languages.sourceName + "  →  " + languages.targetName
+            onBack: root.back()
+        }
+    }
+    Loader {
+        id: glossaryLoader
+        anchors.centerIn: parent
+        width: Math.min(parent.width, 800); height: parent.height
+        active: root.tool === "glossary"
+        sourceComponent: MobileGlossary {
+            controller: root.controller
+            onBack: root.back()
         }
     }
 
@@ -277,7 +329,7 @@ ApplicationWindow {
         controller: root.controller
         mobile: true
         choicePopup: selectOption
-        unsaved: !!root.preferences?.dirty
+        unsaved: !!root.preferences?.dirty || !!root.glossary?.editing
         onSaved: root.settings = false
     }
     Component {

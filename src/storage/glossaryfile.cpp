@@ -12,12 +12,23 @@ namespace {
 constexpr int maxBytes = 16 * 1024 * 1024;
 constexpr auto format = "underlined.glossary";
 constexpr int version = 1;
+
+bool isDocument(const QUrl &url)
+{
+#ifdef Q_OS_ANDROID
+    return url.scheme() == "content" && !url.host().isEmpty();
+#else
+    Q_UNUSED(url)
+    return false;
+#endif
+}
 }
 
 tl::expected<Contents, QString> read(const QUrl &url)
 {
-    QFile file(url.toLocalFile());
-    if (!url.isLocalFile() || !QFileInfo(file).isFile() || !file.open(QIODevice::ReadOnly))
+    const bool document = isDocument(url);
+    QFile file(document ? url.toString(QUrl::FullyEncoded) : url.toLocalFile());
+    if ((!document && (!url.isLocalFile() || !QFileInfo(file).isFile())) || !file.open(QIODevice::ReadOnly))
         return tl::make_unexpected(qtTrId("glossary.readError"));
     const auto bytes = file.read(maxBytes + 1);
     if (file.error() != QFileDevice::NoError)
@@ -67,6 +78,14 @@ QString write(const QUrl &url, const GlossaryBook &book, const QList<SharedTerm>
     const auto bytes = document.toJson();
     if (bytes.size() > maxBytes)
         return qtTrId("glossary.tooLarge");
+    if (isDocument(url)) {
+        // Android document providers grant access to one URI, not a sibling temp file.
+        QFile file(url.toString(QUrl::FullyEncoded));
+        if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)
+            || file.write(bytes) != bytes.size() || !file.flush())
+            return qtTrId("glossary.writeError");
+        return {};
+    }
     QSaveFile file(url.toLocalFile());
     if (!url.isLocalFile() || !file.open(QIODevice::WriteOnly)
         || file.write(bytes) != bytes.size() || !file.commit())

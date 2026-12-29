@@ -23,6 +23,11 @@ Shape {
             path: {
                 switch (glyph.name) {
                 case "forward": return "M5 12H19M12.5 5.5L19 12L12.5 18.5"
+                case "back": return "M19 12H5M11.5 5.5L5 12L11.5 18.5"
+                case "chart": return "M4 4V20H21M9 15V10M14 15V5M19 15V8"
+                case "book": return "M5 19V6Q5 3 8 3H19V21H7.5A2 2 0 0 1 7.5 17H19M10 3V11L12.5 9L15 11V3"
+                case "add": return "M5 12H19M12 5V19"
+                case "more": return "M5 12V12.2M12 12V12.2M19 12V12.2"
                 case "next": return "M10 7L15 12L10 17"
                 case "down": return "M7 10L12 15L17 10"
                 case "close": return "M6.5 6.5L17.5 17.5M6.5 17.5L17.5 6.5"

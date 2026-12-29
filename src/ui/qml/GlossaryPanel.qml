@@ -1,58 +1,14 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls.Basic
-import QtQuick.Dialogs
 import QtQuick.Layouts
 
-Item {
+GlossaryView {
     id: page
-    required property Controller controller
-    readonly property var dataSet: controller.glossary
-    readonly property var status: controller.glossaryStatus
-    readonly property bool hasCandidates: dataSet.resolution && dataSet.entries.some(row =>
-        !row.translation && !row.inheritedFrom && row.contextCount >= book.threshold)
-    readonly property var book: dataSet.book
-    readonly property var config: controller.preferences
-    readonly property bool active: dataSet.active > 0
-    readonly property bool chat: config.translationChatGpt
-    readonly property string target: config.targets.find(item => item.id === dataSet.language)?.label || dataSet.language
-    readonly property string modelName: book.model || (chat ? controller.chatgpt.model || "ChatGPT" : config.model)
-    readonly property var options: [{id: 0, name: qsTrId("glossary.off")}].concat(dataSet.books)
-    readonly property var filtered: {
-        const key = search.text.trim().toLowerCase()
-        return dataSet.entries.filter(row => (!pending.checked || (!row.translation && !row.inheritedFrom)) &&
-            (!key || row.source.toLowerCase().includes(key) || row.translation.toLowerCase().includes(key)))
-    }
-
-    function previewImport(file: url) {
-        feedback.text = ""
-        const preview = controller.previewGlossary(file)
-        if (preview.error)
-            feedback.show(preview.error, true)
-        else
-            editor.edit(preview)
-    }
-
-    FileDialog {
-        id: openFile
-        objectName: "openGlossaryFile"
-        title: qsTrId("glossary.importTitle")
-        fileMode: FileDialog.OpenFile
-        nameFilters: [qsTrId("glossary.fileFilter")]
-        onAccepted: page.previewImport(selectedFile)
-    }
-    FileDialog {
-        id: saveFile
-        objectName: "saveGlossaryFile"
-        title: qsTrId("glossary.exportTitle")
-        fileMode: FileDialog.SaveFile
-        nameFilters: [qsTrId("glossary.fileFilter")]
-        defaultSuffix: "json"
-        onAccepted: {
-            const error = page.controller.exportGlossary(selectedFile)
-            feedback.show(error || qsTrId("glossary.exported"), !!error)
-        }
-    }
+    searchText: search.text
+    pendingOnly: pending.checked
+    onPreviewReady: preview => editor.edit(preview)
+    onFeedbackMessage: (message, error) => feedback.show(message, error)
 
     component Caption: Text {
         color: "#5e6b85"; font.pixelSize: 13
@@ -151,15 +107,12 @@ Item {
                         ToolTip.visible: hovered
                         ToolTip.delay: 400
                         ToolTip.text: qsTrId("glossary.shareDetails")
-                        onClicked: {
-                            saveFile.selectedFile = page.controller.glossaryExportUrl()
-                            saveFile.open()
-                        }
+                        onClicked: page.chooseExport()
                     }
                     Action {
                         objectName: "importGlossary"
                         text: qsTrId("glossary.import")
-                        onClicked: openFile.open()
+                        onClicked: page.chooseImport()
                     }
                     Action {
                         objectName: "newGlossary"
@@ -178,9 +131,7 @@ Item {
                     Caption {
                         Layout.fillWidth: true
                         color: "#5149dd"; font.weight: Font.Medium
-                        text: page.target + "    ·    " + (page.dataSet.resolution
-                            ? qsTrId("glossary.auto").arg(page.book.threshold || 3).arg(page.modelName)
-                            : page.dataSet.discovery ? qsTrId("glossary.collectOnly") : qsTrId("glossary.readOnly"))
+                        text: page.summary
                     }
                     Action {
                         visible: page.hasCandidates && !page.status.resolving
@@ -284,11 +235,7 @@ Item {
                     }
                     Caption {
                         Layout.preferredWidth: 116
-                        text: !parent.entry ? qsTrId("glossary.status")
-                              : parent.running ? qsTrId("glossary.working")
-                              : parent.entry.inheritedFrom ? qsTrId("glossary.uses").arg(parent.entry.inheritedFrom)
-                              : !parent.entry.translation ? qsTrId("glossary.pending")
-                              : parent.entry.automatic ? qsTrId("glossary.automatic") : qsTrId("glossary.manual")
+                        text: parent.entry ? page.termStatus(parent.entry) : qsTrId("glossary.status")
                         color: !parent.entry ? "#5e6b85" : parent.running ? "#5149dd"
                                : parent.entry.translation ? "#107865" : "#995811"
                     }

@@ -3,12 +3,14 @@ import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
 
-RowLayout {
+GridLayout {
     id: panel
     required property Controller controller
-    readonly property bool compact: height < 260
+    property bool mobile: false
+    readonly property bool compact: !mobile && height < 260
     readonly property var locale: Qt.locale(controller.preferences.uiLanguage)
-    spacing: 16
+    columns: mobile ? 1 : 2
+    columnSpacing: 16; rowSpacing: 12
     property int period: 7
     property int metric: 0
     readonly property var metrics: [
@@ -23,8 +25,13 @@ RowLayout {
     readonly property string field: metrics[metric].key
     readonly property var series: days.map(day => day[field])
     readonly property real peak: Math.max(...series)
-    readonly property int cursor: hover.hovered ? Math.max(0, Math.min(period - 1,
-        Math.round((hover.point.position.x - 5) * (period - 1) / (plot.width - 10)))) : -1
+    property int selectedDay: -1
+    readonly property int cursor: mobile ? selectedDay : hover.hovered ? dayAt(hover.point.position.x) : -1
+    onPeriodChanged: selectedDay = -1
+
+    function dayAt(x: real): int {
+        return Math.max(0, Math.min(period - 1, Math.round((x - 5) * (period - 1) / Math.max(1, plot.width - 10))))
+    }
 
     function total(key: string): real {
         return days.reduce((sum, day) => sum + day[key], 0)
@@ -50,10 +57,10 @@ RowLayout {
     Rectangle {
         Layout.fillHeight: true
         Layout.fillWidth: true
-        Layout.minimumHeight: 238
+        Layout.minimumHeight: panel.mobile ? 440 : 238
         radius: 16; color: "white"; border.color: "#dfe4ee"
         ColumnLayout {
-            anchors { fill: parent; margins: panel.compact ? 13 : 17 }
+            anchors { fill: parent; margins: panel.compact || panel.mobile ? 13 : 17 }
             spacing: panel.compact ? 6 : 10
             RowLayout {
                 Text { text: qsTrId("usage.title"); font.pixelSize: 17; font.bold: true; color: "#202a42" }
@@ -64,7 +71,7 @@ RowLayout {
                         id: range
                         required property int modelData
                         objectName: "days-" + modelData
-                        implicitHeight: 27; implicitWidth: 65
+                        implicitHeight: panel.mobile ? 44 : 27; implicitWidth: 65
                         text: qsTrId("usage.period").arg(modelData)
                         onClicked: panel.period = modelData
                         background: Rectangle {
@@ -80,8 +87,9 @@ RowLayout {
                     }
                 }
             }
-            RowLayout {
-                spacing: 2
+            GridLayout {
+                columns: panel.mobile && panel.width < 580 ? 3 : 6
+                columnSpacing: 2; rowSpacing: 2
                 Repeater {
                     model: panel.metrics
                     delegate: AbstractButton {
@@ -91,7 +99,7 @@ RowLayout {
                         readonly property bool selected: panel.metric === index
                         objectName: "metric-" + modelData.key
                         Layout.fillWidth: true
-                        Layout.preferredWidth: index === 0 ? 1.25 : 1
+                        Layout.preferredWidth: !panel.mobile && index === 0 ? 1.25 : 1
                         implicitHeight: 58
                         onClicked: panel.metric = index
                         text: modelData.label + " " + value.text
@@ -123,15 +131,20 @@ RowLayout {
                     }
                 }
             }
-            RowLayout {
+            GridLayout {
+                columns: panel.mobile ? 1 : 3
                 Layout.fillWidth: true
                 Text {
+                    Layout.fillWidth: true
+                    elide: Text.ElideRight
                     color: "#475571"; font.pixelSize: 12
                     text: panel.metrics[panel.metric].label + (panel.cursor < 0 ? "" :
                           "   " + panel.days[panel.cursor].date + "   " + panel.format(panel.field, panel.days[panel.cursor]))
                 }
-                Item { Layout.fillWidth: true }
+                Item { visible: !panel.mobile; Layout.fillWidth: true }
                 Text {
+                    Layout.fillWidth: panel.mobile
+                    elide: Text.ElideRight
                     readonly property var day: panel.cursor < 0 ? null : panel.days[panel.cursor]
                     font.pixelSize: 12; color: "#68738a"
                     text: panel.field === "traffic"
@@ -162,7 +175,14 @@ RowLayout {
                     anchors { right: axis.right; bottom: parent.bottom }
                     text: "0"; color: "#78849b"; font.pixelSize: 11
                 }
-                HoverHandler { id: hover }
+                HoverHandler { id: hover; enabled: !panel.mobile }
+                TapHandler {
+                    enabled: panel.mobile
+                    onTapped: eventPoint => {
+                        const index = panel.dayAt(eventPoint.position.x)
+                        panel.selectedDay = index === panel.selectedDay ? -1 : index
+                    }
+                }
                 Connections {
                     target: panel
                     function onSeriesChanged() { plot.requestPaint() }
@@ -214,10 +234,11 @@ RowLayout {
                 Layout.leftMargin: plot.Layout.leftMargin
                 implicitHeight: 16
                 Repeater {
-                    model: panel.period === 7 ? 7 : 6
+                    id: dates
+                    model: panel.mobile && plot.width < 270 ? 4 : panel.period === 7 ? 7 : 6
                     delegate: Text {
                         required property int index
-                        readonly property int dayIndex: Math.round(index * (panel.period - 1) / (panel.period === 7 ? 6 : 5))
+                        readonly property int dayIndex: Math.round(index * (panel.period - 1) / (dates.count - 1))
                         x: Math.max(0, Math.min(parent.width - width,
                             5 + (parent.width - 10) * dayIndex / (panel.period - 1) - width / 2))
                         text: panel.days[dayIndex]?.date || ""
@@ -229,8 +250,10 @@ RowLayout {
     }
 
     QuotaPanel {
-        Layout.fillHeight: true
-        Layout.preferredWidth: Math.max(214, panel.width * 0.31)
+        mobile: panel.mobile
+        Layout.fillHeight: !panel.mobile
+        Layout.fillWidth: panel.mobile
+        Layout.preferredWidth: panel.mobile ? 1 : Math.max(214, panel.width * 0.31)
         controller: panel.controller
     }
 }
