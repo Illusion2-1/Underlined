@@ -12,6 +12,7 @@ struct SettingsPatch {
     std::optional<QString> offlineModel;
     std::optional<QString> model;
     std::optional<QString> reasoningEffort;
+    std::optional<QString> sourceLanguage;
     std::optional<QString> language;
     std::optional<QString> ocr;
     std::optional<QString> uiLanguage;

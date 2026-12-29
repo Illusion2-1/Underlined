@@ -16,8 +16,7 @@ Flickable {
     readonly property bool compact: height < 625
     readonly property var config: controller.preferences
     readonly property var service: config.translators.find(option => option.id === config.translationId)
-    readonly property var target: config.targets.find(option => option.id === config.language)
-    readonly property var pair: config.offlineModels.find(item => item.id === config.offlineModel)
+    TranslationLanguages { id: languages; config: page.config }
     readonly property bool ready: config.offline ? !!controller.offline.installed?.includes(config.offlineModel)
                                                  : service?.chatgpt ? !!controller.chatgpt.ready : !!service?.ready
     readonly property string provider: service ? service.label : qsTrId("dashboard.unavailable")
@@ -85,8 +84,8 @@ Flickable {
                     width: parent.width
                     fontSizeMode: Text.HorizontalFit; minimumPixelSize: 15; elide: Text.ElideRight
                     color: "white"; font.pixelSize: page.compact ? 23 : 27; font.weight: Font.DemiBold
-                    text: page.config.offline ? "Bergamot  ·  " + (page.pair?.label || page.config.offlineModel)
-                          : page.provider + "  →  " + (page.target ? page.target.label : page.config.language)
+                    text: (page.config.offline ? "Bergamot" : page.provider) + "  ·  "
+                          + languages.sourceName + "  →  " + languages.targetName
                 }
                 Text {
                     width: parent.width

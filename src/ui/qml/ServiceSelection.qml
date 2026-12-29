@@ -8,16 +8,25 @@ Rectangle {
     required property SettingsDraft editor
     readonly property bool mobile: editor.mobile
     property alias credentialSlot: slot
-    readonly property bool compact: !editor.mobile && choices.height < 410
+    readonly property bool compact: !editor.mobile && choices.height < 490
     readonly property var translator: editor.config.translators[provider.currentIndex]
     readonly property var lexicon: editor.offline ? null : editor.config.dictionaries[dictionary.currentIndex]
-    readonly property var pair: editor.config.offlineModels[pairChoice.currentIndex]
+    readonly property var pair: languages.pair
     readonly property bool valid: provider.currentIndex >= 0
-        && (editor.offline ? pairChoice.currentIndex >= 0 : dictionary.currentIndex >= 0)
+        && source.currentIndex >= 0 && language.currentIndex >= 0
+        && (editor.offline ? !!pair : dictionary.currentIndex >= 0)
+
+    TranslationLanguages {
+        id: languages
+        config: selection.editor.config
+        offline: selection.editor.offline
+        modelId: selection.editor.offlineModel || config.offlineModel
+    }
 
     function values(): var {
         return {
-            translationId: provider.currentValue, offlineModel: pairChoice.currentValue,
+            translationId: provider.currentValue, offlineModel: languages.modelId,
+            sourceLanguage: editor.offline ? editor.config.sourceLanguage : source.currentValue,
             language: editor.offline ? editor.config.language : language.currentValue,
             dictionaryId: editor.offline ? editor.config.dictionaryId : dictionary.currentValue,
             ocr: ocr.currentValue, uiLanguage: uiLanguage.currentValue,
@@ -95,29 +104,6 @@ Rectangle {
                         selection.editor.controller.prepareOnline()
                 }
             }
-            SettingsControls.Caption {
-                visible: !selection.mobile && selection.editor.offline
-                text: qsTrId("offline.pair")
-                Layout.topMargin: form.sectionMargin
-            }
-            SettingsControls.Choice {
-                editor: selection.editor
-                id: pairChoice
-                heading: selection.mobile ? qsTrId("mobile.pair") : qsTrId("offline.pair")
-                objectName: "offlinePair"
-                visible: !selection.editor.advanced && selection.editor.offline
-                enabled: !selection.editor.controller.offline.active
-                model: selection.editor.config.offlineModels
-                selectedId: selection.editor.offlineModel || selection.editor.config.offlineModel
-                onActivated: selection.editor.offlineModel = currentValue
-            }
-            ColumnLayout {
-                id: slot
-                visible: selection.mobile
-                Layout.fillWidth: true
-                Layout.preferredHeight: implicitHeight
-                spacing: 0
-            }
             SettingsControls.Divider {
                 visible: !selection.editor.advanced
                 mobile: selection.mobile
@@ -126,17 +112,57 @@ Rectangle {
                 Layout.bottomMargin: form.sectionMargin
             }
             SettingsControls.Caption {
-                visible: !selection.mobile && !selection.editor.offline
-                text: qsTrId("settings.target")
+                visible: !selection.mobile
+                text: qsTrId("settings.source")
             }
-            SettingsControls.Choice {
+            LanguageChoice {
+                id: source
+                editor: selection.editor
+                objectName: "sourceLanguage"
+                heading: selection.mobile ? qsTrId("mobile.source") : qsTrId("settings.source")
+                visible: !editor.advanced
+                enabled: !editor.offline || !editor.controller.offline.active
+                model: languages.sources
+                selectedId: editor.offline ? languages.source : editor.sourceLanguage || languages.source
+                onActivated: index => {
+                    if (editor.offline)
+                        editor.offlineModel = languages.modelFor(true, model[index].id)
+                    else
+                        editor.sourceLanguage = model[index].id
+                }
+            }
+            SettingsControls.Caption {
+                visible: !selection.mobile
+                text: qsTrId("settings.target")
+                Layout.topMargin: form.sectionMargin
+            }
+            LanguageChoice {
                 editor: selection.editor
                 id: language
                 heading: selection.mobile ? qsTrId("mobile.target") : qsTrId("settings.target")
-                visible: !selection.editor.advanced && !selection.editor.offline
+                visible: !editor.advanced
+                enabled: !editor.offline || !editor.controller.offline.active
                 objectName: "language"
-                model: selection.editor.config.targets
-                selectedId: selection.editor.config.language
+                model: languages.targets
+                selectedId: editor.offline ? languages.target : editor.language || languages.target
+                onActivated: index => {
+                    if (editor.offline)
+                        editor.offlineModel = languages.modelFor(false, model[index].id)
+                    else
+                        editor.language = model[index].id
+                }
+            }
+            SettingsControls.Hint {
+                visible: selection.editor.offline && !selection.editor.advanced
+                mobile: selection.mobile
+                text: qsTrId("offline.languages")
+            }
+            ColumnLayout {
+                id: slot
+                visible: selection.mobile
+                Layout.fillWidth: true
+                Layout.preferredHeight: implicitHeight
+                spacing: 0
             }
             SettingsControls.Caption {
                 visible: !selection.mobile

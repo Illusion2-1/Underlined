@@ -10,6 +10,13 @@ bool TranslationConstraints::foreignScript(const QString &text) const
     const bool chinese = language.startsWith("ZH");
     const bool japanese = language == "JA";
     const bool korean = language == "KO";
+    auto alphabet = QChar::Script_Latin;
+    if (language == "RU" || language == "UK" || language == "BG")
+        alphabet = QChar::Script_Cyrillic;
+    else if (language == "AR")
+        alphabet = QChar::Script_Arabic;
+    else if (language == "EL")
+        alphabet = QChar::Script_Greek;
     const auto codepoints = text.toUcs4();
     for (const auto ch : codepoints) {
         if (!QChar::isLetter(ch))
@@ -22,7 +29,7 @@ bool TranslationConstraints::foreignScript(const QString &text) const
             continue;
         if (korean && script == QChar::Script_Hangul)
             continue;
-        if (!chinese && !japanese && !korean && script == QChar::Script_Latin)
+        if (!chinese && !japanese && !korean && script == alphabet)
             continue;
         return true;
     }

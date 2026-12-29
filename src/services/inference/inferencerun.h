@@ -37,6 +37,7 @@ private:
     Outcome finish(QList<ToolValue> values);
 
     TranslationConstraints constraints;
+    QString sourceInstruction;
     InferencePlan current;
     InferencePlan writing;
     GlossaryDiscovery discovery;

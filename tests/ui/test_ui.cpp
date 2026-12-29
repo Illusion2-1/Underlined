@@ -153,7 +153,8 @@ private slots:
         const QString prefix = "underlined://import?translationId=";
         const auto fields = parse(prefix + "deepl-free&dictionaryId=openai-responses&model=custom%2Bmini"
             "&baseUrl=https%3A%2F%2Fgateway.example%2Fv2&dictionaryBaseUrl=http://localhost:8080/v1"
-            "&ocr=eng%2Bchi_sim&language=KO&uiLanguage=en&closeOnClickOutside=false");
+            "&ocr=eng%2Bchi_sim&sourceLanguage=ES&language=KO&uiLanguage=en&closeOnClickOutside=false");
+        QCOMPARE(fields["sourceLanguage"].toString(), "ES");
         QCOMPARE(fields["model"].toString(), "custom+mini");
         QCOMPARE(fields["ocr"].toString(), "eng+chi_sim");
         QCOMPARE(fields["closeOnClickOutside"].typeId(), QMetaType::Bool);
@@ -170,6 +171,8 @@ private slots:
                  "underlined://other?translationId=chatgpt", prefix + "chatgpt#fragment",
                  prefix + "free-dictionary", prefix + "chatgpt&translationId=bergamot",
                  prefix + "bergamot&offlineModel=bad", prefix + "bergamot&dictionaryId=chatgpt",
+                 prefix + "bergamot&sourceLanguage=AUTO", prefix + "deepl-pro&sourceLanguage=bad",
+                 prefix + "chatgpt&language=AUTO",
                  prefix + "deepl-free&dictionaryId=deepl-pro", prefix + "chatgpt&baseUrl=https://example.org",
                  prefix + "deepl-free&reasoningEffort=low", prefix + "chatgpt&reasoningEffort=bad",
                  prefix + "deepl-pro&baseUrl=http://example.org", prefix + "deepl-free&baseUrl=https://user@host",
@@ -1142,8 +1145,89 @@ private slots:
         QVERIFY(!save->isEnabled());
     }
 
+    void languagePickers_data() { platformRows(); }
+
+    void languagePickers()
+    {
+        QFETCH(bool, mobile);
+        ScreenCapture screen;
+        FakeNetwork network;
+        auto factory = makeApiFactory(network);
+        SqliteGlossary repository;
+        GlossaryService glossary(factory, repository);
+        Session session(screen, factory, &glossary);
+        Controller controller(session, glossary, factory.catalog());
+        TestShortcuts keys;
+        DesktopActions desktop(controller, screen, keys);
+        MobileInput input;
+        QQmlApplicationEngine engine;
+        if (mobile)
+            loadMobile(engine, controller, input);
+        else
+            loadDesktop(engine, controller, desktop);
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *root = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(root && QTest::qWaitForWindowExposed(root));
+        if (mobile) {
+            QVERIFY(QMetaObject::invokeMethod(root, "openSettings", Q_ARG(QString, QString()), Q_ARG(QString, QString())));
+        } else {
+            root->setProperty("editing", true);
+            QTRY_COMPARE(root->property("slide").toDouble(), 1.0);
+        }
+        const auto item = [root](const QString &name) { return findItem(root->contentItem(), name); };
+        const auto choose = [&](const QString &field, const QString &query, const QString &id) {
+            auto *picker = item(field);
+            QVERIFY(picker);
+            QTRY_VERIFY(picker->width() > 10);
+            QTest::mouseClick(root, Qt::LeftButton, {}, picker->mapToScene(picker->boundingRect().center()).toPoint());
+            QTRY_VERIFY_WITH_TIMEOUT(item("languageSearch"), 1000);
+            auto *search = item("languageSearch");
+            QVERIFY(search->property("text").toString().isEmpty());
+            if (mobile)
+                search->forceActiveFocus();
+            QTRY_VERIFY_WITH_TIMEOUT(search->hasActiveFocus(), 1000);
+            search->setProperty("text", "no such language");
+            QTest::keyClick(root, Qt::Key_Return);
+            QVERIFY(search->isVisible());
+            search->setProperty("text", query);
+            if (qEnvironmentVariableIsSet("UNDERLINED_PREVIEW")) {
+                QTest::qWait(300);
+                root->grabWindow().save((mobile ? "mobile-" : "desktop-") + field + ".png");
+            }
+            if (field == "language") {
+                QTRY_VERIFY(search->mapToScene({0, search->height() + 32}).y() < root->height());
+                const auto result = search->mapToScene({search->width() / 2, search->height() + 28});
+                QTest::mouseClick(root, Qt::LeftButton, {}, result.toPoint());
+            } else {
+                QTest::keyClick(root, Qt::Key_Return);
+            }
+            QTRY_COMPARE_WITH_TIMEOUT(picker->property("currentValue").toString(), id, 1000);
+            QTRY_VERIFY_WITH_TIMEOUT(!item("languageSearch"), 1000);
+        };
+        QCOMPARE(item("sourceLanguage")->property("currentValue").toString(), "AUTO");
+        choose("sourceLanguage", "JPnS", "JA");
+        choose("language", "xbyy", "ES");
+        QCOMPARE(controller.preferences()["sourceLanguage"].toString(), "AUTO");
+        QVERIFY(QMetaObject::invokeMethod(item(mobile ? "saveSettings" : "save"), "clicked"));
+        QCOMPARE(AppSettings().value("sourceLanguage").toString(), "JA");
+        QCOMPARE(AppSettings().value("language").toString(), "ES");
+        if (mobile) {
+            auto *link = item("sourceLink");
+            QVERIFY(link && link->isVisible());
+            QVERIFY(QMetaObject::invokeMethod(link, "clicked"));
+            QTRY_VERIFY(item("languageSearch"));
+            auto *search = item("languageSearch");
+            search->setProperty("text", "自动");
+            QVERIFY(QMetaObject::invokeMethod(search, "accepted"));
+            QCOMPARE(controller.preferences()["sourceLanguage"].toString(), "AUTO");
+            QCOMPARE(controller.preferences()["language"].toString(), "ES");
+        }
+    }
+
     void offlinePreferences()
     {
+        AppSettings().setValue("sourceLanguage", "FR");
+        AppSettings().setValue("language", "ES");
         ScreenCapture screen;
         FakeNetwork network;
         auto factory = makeApiFactory(network);
@@ -1163,18 +1247,22 @@ private slots:
             QTRY_COMPARE(root->property("slide").toDouble(), 1.0);
             const auto item = [&](const char *name) { return findItem(root->contentItem(), name); };
             auto *provider = item("provider");
-            auto *pair = item("offlinePair");
+            auto *source = item("sourceLanguage");
+            auto *target = item("language");
             auto *action = item("modelAction");
             auto *save = item("save");
             auto *closeOutside = item("closeOnClickOutside");
-            QVERIFY(provider && pair && action && save && closeOutside);
+            QVERIFY(provider && source && target && action && save && closeOutside);
             QVERIFY(!closeOutside->property("checked").toBool());
-            QVERIFY(!pair->isVisible() && !action->isVisible());
+            QCOMPARE(source->property("currentValue").toString(), "FR");
+            QVERIFY(!action->isVisible());
             provider->setProperty("currentIndex", 4);
             QCOMPARE(provider->property("currentValue").toString(), "bergamot");
-            QVERIFY(pair->isVisible() && action->isVisible() && save->isEnabled());
+            QVERIFY(source->isVisible() && target->isVisible() && action->isVisible() && save->isEnabled());
             QVERIFY(!item("OPENAI_API_KEY")->isVisible() && !item("dictionary")->isVisible());
-            QCOMPARE(pair->property("currentValue").toString(), "en_zh-Hans");
+            QCOMPARE(source->property("currentValue").toString(), "EN-US");
+            QCOMPARE(target->property("currentValue").toString(), "ZH-HANS");
+            QCOMPARE(source->property("count"), target->property("count"));
             QCOMPARE(action->property("text").toString(), "下载模型");
             QTRY_VERIFY(closeOutside->isVisible());
             QTest::mouseClick(root, Qt::LeftButton, {}, closeOutside->mapToScene({10, 10}).toPoint());
@@ -1186,7 +1274,12 @@ private slots:
                 QTest::qWait(120);
                 root->grabWindow().save("settings-offline-small.png");
             }
-            pair->setProperty("currentIndex", 1);
+            QVERIFY(QMetaObject::invokeMethod(target, "activated", Q_ARG(int, 3)));
+            QCOMPARE(target->property("currentValue").toString(), "JA");
+            QCOMPARE(source->property("currentValue").toString(), "EN-US");
+            QVERIFY(QMetaObject::invokeMethod(source, "activated", Q_ARG(int, 0)));
+            QCOMPARE(source->property("currentValue").toString(), "ZH-HANS");
+            QCOMPARE(target->property("currentValue").toString(), "EN-US");
             QVERIFY(!network.reply);
             QVERIFY(QMetaObject::invokeMethod(action, "clicked"));
             QVERIFY(network.reply);
@@ -1194,7 +1287,7 @@ private slots:
             QCOMPARE(action->property("text").toString(), "取消下载");
             QVERIFY(QMetaObject::invokeMethod(action, "clicked"));
             QVERIFY(network.reply->aborted);
-            QCOMPARE(pair->property("currentValue").toString(), "zh-Hans_en");
+            QCOMPARE(source->property("currentValue").toString(), "ZH-HANS");
             QVERIFY(QMetaObject::invokeMethod(save, "clicked"));
             QVERIFY(!root->property("editing").toBool());
             QVERIFY(!item("dashboard")->property("ready").toBool());
@@ -1211,6 +1304,8 @@ private slots:
         QVERIFY(!restored.keyringBusy());
         QCOMPARE(restored.preferences()["translationId"].toString(), "bergamot");
         QCOMPARE(restored.preferences()["offlineModel"].toString(), "zh-Hans_en");
+        QCOMPARE(restored.preferences()["sourceLanguage"].toString(), "FR");
+        QCOMPARE(restored.preferences()["language"].toString(), "ES");
         QVERIFY(restored.preferences()["closeOnClickOutside"].toBool());
         restored.refreshQuota();
         QVERIFY(!disconnected.reply);
@@ -1232,6 +1327,8 @@ private slots:
         QTRY_VERIFY(!restored.keyringBusy());
         QCOMPARE(vault->reads, 1);
         QCOMPARE(provider->property("currentValue").toString(), "openai-responses");
+        QCOMPARE(findItem(root->contentItem(), "sourceLanguage")->property("currentValue").toString(), "FR");
+        QCOMPARE(findItem(root->contentItem(), "language")->property("currentValue").toString(), "ES");
         QVERIFY(restored.preferences()["translators"].toList().first().toMap()["ready"].toBool());
         QVERIFY(!disconnected.reply);
     }

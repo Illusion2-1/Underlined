@@ -145,6 +145,9 @@ void registerDeepL(ApiFactory &factory, QNetworkAccessManager &network)
 {
     const auto adapter = [&network](const TranslationInput &input) {
         QJsonObject payload{{"text", QJsonArray{input.text}}, {"target_lang", input.language}};
+        // DeepL accepts region/script variants for targets, but only base codes for sources.
+        if (input.sourceLanguage != "AUTO")
+            payload["source_lang"] = input.sourceLanguage.section('-', 0, 0);
         if (!input.matches.isEmpty()) {
             payload["text"] = QJsonArray{protectTerms(input)};
             payload["tag_handling"] = "xml";

@@ -5,7 +5,7 @@
 
 namespace Inference {
 InferenceRun::InferenceRun(const InferenceInput &input)
-    : constraints{input.language, input.policy.sourceTolerance},
+    : constraints{input.language, input.policy.sourceTolerance}, sourceInstruction(Prompts::source(input.sourceLanguage)),
       sequential(input.policy.sequentialThinking), loop(input.policy.loopConfirm)
 {
     const bool combined = input.task == InferenceTask::Both && !loop;
@@ -43,7 +43,7 @@ InferenceRun::InferenceRun(const InferenceInput &input)
         current.tools = {{&lookupGlossary()}};
         current.preview = PreviewMode::None;
         current.jpeg.clear();
-        current.instructions = Prompts::discovery(discovery.strategy);
+        current.instructions = Prompts::discovery(discovery.strategy) + sourceInstruction;
     } else {
         prepareTranslation(false);
     }
@@ -59,7 +59,7 @@ void InferenceRun::prepareTranslation(bool hasMatches)
     current.stage = Stage::Thinking;
     current.tools = {{&sequentialThinking()}};
     current.preview = PreviewMode::None;
-    current.instructions = Prompts::thinking(constraints, hasMatches);
+    current.instructions = Prompts::thinking(constraints, hasMatches) + sourceInstruction;
 }
 
 Outcome InferenceRun::discover(const Candidates &candidates)

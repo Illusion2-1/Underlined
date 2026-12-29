@@ -50,6 +50,7 @@ UserSettings::UserSettings(const ApiCatalog &catalog, const QHash<QString, QStri
     }
     active.offlineModel = store.value("offlineModel", active.offlineModel).toString();
     active.closeOnClickOutside = store.value("closeOnClickOutside", active.closeOnClickOutside).toBool();
+    active.sourceLanguage = languageCatalog.supportedId("sources", store.value("sourceLanguage").toString());
     active.language = languageCatalog.supportedId("targets", store.value("language").toString());
     active.ocrLanguages = languageCatalog.supportedId("ocr", store.value("ocr").toString());
     Log::write(Log::Info, "settings.loaded", logFields());
@@ -65,6 +66,7 @@ QJsonObject UserSettings::logFields() const
                        {"translator", registered(View::Translation, active.translator)}};
     if (!catalog.offline(active)) {
         fields["dictionary"] = registered(View::Dictionary, active.dictionary);
+        fields["source"] = active.sourceLanguage;
         fields["target"] = active.language;
     }
     return fields;
@@ -130,6 +132,7 @@ tl::expected<Settings, QString> UserSettings::edited(const SettingsPatch &patch,
         else
             next.reasoningEfforts.remove(next.translator);
     }
+    next.sourceLanguage = languageCatalog.supportedId("sources", patch.sourceLanguage.value_or(active.sourceLanguage));
     next.language = languageCatalog.supportedId("targets", patch.language.value_or(active.language));
     next.ocrLanguages = languageCatalog.supportedId("ocr", patch.ocr.value_or(active.ocrLanguages));
     next.closeOnClickOutside = patch.closeOnClickOutside.value_or(active.closeOnClickOutside);
@@ -156,6 +159,7 @@ QString UserSettings::save()
     store.setValue("uiLanguage", languageCatalog.uiLanguage());
     store.setValue("translationId", active.translator);
     store.setValue("dictionaryId", active.dictionary);
+    store.setValue("sourceLanguage", active.sourceLanguage);
     store.setValue("language", active.language);
     store.setValue("ocr", active.ocrLanguages);
     store.setValue("model", active.model);

@@ -3,6 +3,7 @@ set(views
     qml/MobileStyle.qml
     qml/Preferences.qml
     qml/SettingsDraft.qml qml/SettingsControls.qml
+    qml/TranslationLanguages.qml qml/LanguageChoice.qml qml/LanguageSearch.qml
     qml/ServiceSelection.qml qml/CredentialSettings.qml qml/TranslationSettings.qml
     qml/Setup.qml
     qml/ChatGptPanel.qml

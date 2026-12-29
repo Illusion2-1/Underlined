@@ -12,6 +12,7 @@ struct TranslationInput {
     QUrl baseUrl;
     QString offlineModel;
     QList<TermMatch> matches;
+    QString sourceLanguage = "AUTO";
 };
 
 struct DictionaryInput {

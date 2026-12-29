@@ -6,7 +6,7 @@ if(NOT kind STREQUAL "ARRAY")
     message(FATAL_ERROR "UNDERLINED_SETUP_PRESETS must contain an array")
 endif()
 set(fields name description translationId dictionaryId baseUrl dictionaryBaseUrl model chatgptModel
-    reasoningEffort glossaryStrategy sourceTolerance language ocr uiLanguage offlineModel)
+    reasoningEffort glossaryStrategy sourceTolerance sourceLanguage language ocr uiLanguage offlineModel)
 set(flags sequentialThinking loopConfirm closeOnClickOutside)
 string(JSON count LENGTH "${presets}")
 if(count GREATER 0)

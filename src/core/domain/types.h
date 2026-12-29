@@ -31,6 +31,7 @@ Q_DECLARE_OPERATORS_FOR_FLAGS(Capabilities)
 struct Settings {
     QString translator;
     QString dictionary;
+    QString sourceLanguage = "AUTO";
     QString language = "ZH-HANS";
     QString model = "gpt-4.1-mini";
     QString ocrLanguages = "eng+chi_sim";

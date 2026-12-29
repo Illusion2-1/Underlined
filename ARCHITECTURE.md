@@ -96,7 +96,9 @@ Log::write(Log::Debug, "capture.reading", {{"session", sessionId}});
 
 ## 语言资源与用户设置
 
-[语言目录](src/ui/i18n/languages.json) 定义界面语言（`ui`）、翻译目标（`targets`）和 OCR 语言包（`ocr`）。每组首项是默认值。界面语言使用本地名称，其他两组的 `id` 是实际传给服务或 Tesseract 的代码，`labelId` 对应文案资源。设置页和仪表盘共用这些选项。
+[语言目录](src/ui/i18n/languages.json) 定义界面语言（`ui`）、翻译语言（`targets`）和 OCR 语言包（`ocr`）。在线源语言列表（`sources`）在翻译语言前加上 `AUTO`，每组首项是默认值。`sourceLanguage` 和 `language` 分别保存在线源语言和目标语言。DeepL 自动检测时省略 `source_lang`，手动指定时使用不带地区和文字变体的语言代码；大模型在提示中接收源语言或自动检测指令。OCR 语言包独立选择。
+
+[TranslationLanguages](src/ui/qml/TranslationLanguages.qml) 为多端设置和移动快捷入口提供统一的语言选择。离线模式根据模型清单分别列出源语言和目标语言，优先保留另一端，不支持时优先反转原方向，再回退到匹配所选语言的首个模型。[LanguageSearch](src/ui/qml/LanguageSearch.qml) 对语言代码、名称和 `aliases` 中的拼音、原生名称等做模糊匹配。
 
 [Languages](src/ui/languages.cpp) 从 Qt 资源加载 JSON 文案，用 `QTranslator` 为 QML 的 `qsTrId` 和 C++ 的 `qtTrId` 提供翻译，缺失条目回退到默认语言。新增界面语言时，复制 [en.json](src/ui/i18n/en.json) 为 `<语言 ID>.json`，翻译各项并保留占位符，在语言目录中添加选项，并将文件加入 [qt_add_resources](src/ui/CMakeLists.txt) 后重新构建。服务名称可用 `service.<服务 ID>` 覆盖注册名称。
 
@@ -126,8 +128,8 @@ QML 加载后，`Controller::startSetup` 调用 `UserSettings::setupNeeded`，�
 
 | 注册方法 | 可用视图 | 适配器输入 | 内置实现 |
 | --- | --- | --- | --- |
-| `addTranslation` | 译文 | 原文、目标语言、密钥、基础地址、离线方向 | [DeepL Free / Pro](src/services/translation/deepl.cpp)、[Bergamot / Marian](src/services/translation/bergamot/models.cpp) |
-| `addInference` | 译文、词典或两者 | 原文、目标语言、模型、密钥、任务类型、基础地址、可选的推理强度和术语信息 | [OpenAI Responses](src/services/inference/openai/responses.cpp)、[ChatGPT](src/services/inference/chatgpt/responses.cpp) |
+| `addTranslation` | 译文 | 原文、源语言、目标语言、密钥、基础地址、离线方向 | [DeepL Free / Pro](src/services/translation/deepl.cpp)、[Bergamot / Marian](src/services/translation/bergamot/models.cpp) |
+| `addInference` | 译文、词典或两者 | 原文、源语言、目标语言、模型、密钥、任务类型、基础地址、可选的推理强度和术语信息 | [OpenAI Responses](src/services/inference/openai/responses.cpp)、[ChatGPT](src/services/inference/chatgpt/responses.cpp) |
 | `addDictionary` | 词典 | 词条、密钥 | [Free Dictionary](src/services/dictionary/freedictionary.cpp) |
 
 `addInference` 的第三个参数声明服务能力。省略时使用 `defaultInference`，只支持文本输入。处理图像的翻译适配器需另行声明 `Capability::ImageInput`。传入显式集合时，至少要有 `Translation` 或 `Dictionary`，工厂自动标记 `Inference`。例如，支持流式翻译和独立查词的适配器可传入 `Capability::Translation | Capability::Dictionary | Capability::Streaming`。

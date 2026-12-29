@@ -18,6 +18,7 @@ public:
 private:
     const QJsonObject catalog;
     const QJsonObject fallback;
+    const QJsonObject english;
     QJsonObject messages;
     QString current;
 };

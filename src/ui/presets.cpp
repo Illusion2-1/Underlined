@@ -22,7 +22,7 @@ QVariantMap draft(QVariantMap values, const ApiCatalog &catalog, const Languages
 {
     // Untrusted presets have a closed schema. Check types before applying
     // the same conversion used by the editable form and quick switches.
-    static const QStringList fields{"translationId", "dictionaryId", "language", "ocr", "uiLanguage",
+    static const QStringList fields{"translationId", "dictionaryId", "sourceLanguage", "language", "ocr", "uiLanguage",
                                     "model", "chatgptModel", "offlineModel", "reasoningEffort",
                                     "glossaryStrategy", "sourceTolerance"};
     for (auto it = values.cbegin(); it != values.cend(); ++it) {
@@ -47,7 +47,8 @@ QVariantMap draft(QVariantMap values, const ApiCatalog &catalog, const Languages
     const auto *dictionary = patch.dictionaryId ? catalog.find(View::Dictionary, *patch.dictionaryId) : nullptr;
     if (patch.dictionaryId && (!dictionary || offline))
         return {};
-    if ((patch.language && (offline || languages.supportedId("targets", *patch.language) != *patch.language))
+    if ((patch.sourceLanguage && (offline || languages.supportedId("sources", *patch.sourceLanguage) != *patch.sourceLanguage))
+        || (patch.language && (offline || languages.supportedId("targets", *patch.language) != *patch.language))
         || (patch.ocr && languages.supportedId("ocr", *patch.ocr) != *patch.ocr)
         || (patch.uiLanguage && languages.supportedId("ui", *patch.uiLanguage) != *patch.uiLanguage))
         return {};

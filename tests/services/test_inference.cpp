@@ -63,6 +63,23 @@ private slots:
         QVERIFY(!writeGlossary().decode({{"translation", "text"}, {"extra", 1}}));
     }
 
+    void sourceLanguage()
+    {
+        InferenceInput input{};
+        input.language = "JA";
+        QVERIFY(InferenceRun(input).plan().instructions.contains("Detect the source language"));
+        input.sourceLanguage = "FR";
+        input.jpeg = "image";
+        const auto instructions = InferenceRun(input).plan().instructions;
+        QVERIFY(instructions.contains("source language is FR"));
+        QVERIFY(instructions.contains("Use JA"));
+        input.policy.sequentialThinking = true;
+        QVERIFY(InferenceRun(input).plan().instructions.contains("source language is FR"));
+        input.jpeg.clear();
+        input.glossary.enabled = true;
+        QVERIFY(InferenceRun(input).plan().instructions.contains("source language is FR"));
+    }
+
     void translationConstraints()
     {
         using Issue = TranslationConstraints::Issue;
@@ -81,6 +98,13 @@ private slots:
         rules.language = "FR";
         QCOMPARE(rules.check("Café 123"), Issue::None);
         QCOMPARE(rules.check("Café 東京"), Issue::Source);
+        rules.language = "RU";
+        QCOMPARE(rules.check("Привет"), Issue::None);
+        QCOMPARE(rules.check("Hello"), Issue::Source);
+        rules.language = "EL";
+        QCOMPARE(rules.check("Γεια"), Issue::None);
+        rules.language = "AR";
+        QCOMPARE(rules.check("مرحبا"), Issue::None);
     }
 
     void everyInflectedMentionIsRequired()

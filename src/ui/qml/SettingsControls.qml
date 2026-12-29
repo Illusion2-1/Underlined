@@ -73,6 +73,7 @@ QtObject {
         required property string heading
         property Component choicePopup
         property bool reselect: false
+        property bool searchable: false
         Accessible.name: heading
         Layout.fillWidth: true
         Layout.preferredWidth: 1

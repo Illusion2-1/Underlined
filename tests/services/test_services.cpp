@@ -97,6 +97,7 @@ private slots:
         query.settings.translator = query.settings.dictionary = info.id;
         query.settings.apiKeys = {{"OTHER_KEY", "selected"}, {"OPENAI_API_KEY", "unrelated"}};
         query.settings.model = "another-model";
+        query.settings.sourceLanguage = "FR";
         query.settings.language = "JA";
         QVERIFY(factory.create(query));
         query.view = View::Dictionary;
@@ -105,12 +106,37 @@ private slots:
         QCOMPARE(prompts.first().input, "stone");
         QCOMPARE(prompts.first().apiKey, "selected");
         QCOMPARE(prompts.first().model, "another-model");
+        QCOMPARE(prompts.first().sourceLanguage, "FR");
         QCOMPARE(prompts.first().language, "JA");
         QCOMPARE(prompts.first().task, InferenceTask::Both);
         QCOMPARE(prompts.last().task, InferenceTask::Dictionary);
         query.settings.dictionary = "unknown";
         QVERIFY(!factory.create(query));
         QCOMPARE(prompts.size(), 2);
+    }
+
+    void deepLSourceLanguage()
+    {
+        FakeNetwork network;
+        auto factory = makeApiFactory(network);
+        Settings settings;
+        settings.apiKeys = {{"DEEPL_AUTH_KEY", "test"}};
+        settings.language = "FR";
+        for (const auto *provider : {"deepl-free", "deepl-pro"}) {
+            settings.translator = provider;
+            for (const auto *source : {"AUTO", "EN-US", "ZH-HANT", "JA"}) {
+                settings.sourceLanguage = source;
+                auto request = factory.create({View::Translation, "test", settings});
+                QVERIFY(request);
+                (*request)->start();
+                const auto body = QJsonDocument::fromJson(network.body).object();
+                QCOMPARE(body["target_lang"].toString(), "FR");
+                if (settings.sourceLanguage == "AUTO")
+                    QVERIFY(!body.contains("source_lang"));
+                else
+                    QCOMPARE(body["source_lang"].toString(), settings.sourceLanguage.left(2));
+            }
+        }
     }
 
     void resolutionIsAnIndependentTask()

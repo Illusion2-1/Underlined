@@ -17,10 +17,19 @@ QJsonObject resource(const QString &name)
     Log::write(Log::Warning, "i18n.load_failed", {{"resource", name}});
     return {};
 }
+
+QJsonObject languageCatalog()
+{
+    auto catalog = resource("languages");
+    auto sources = catalog["targets"].toArray();
+    sources.prepend(QJsonObject{{"id", "AUTO"}, {"labelId", "language.auto"}, {"aliases", "zidongjiance"}});
+    catalog["sources"] = sources;
+    return catalog;
+}
 }
 
 Languages::Languages()
-    : catalog(resource("languages")), fallback(resource(supportedId("ui", {})))
+    : catalog(languageCatalog()), fallback(resource(supportedId("ui", {}))), english(resource("en"))
 {
 }
 
@@ -39,7 +48,7 @@ void Languages::select(const QString &id)
     if (next == current)
         return;
     const auto base = supportedId("ui", {});
-    auto data = next == base ? fallback : resource(next);
+    auto data = next == base ? fallback : next == "en" ? english : resource(next);
     if (data.isEmpty())
         next = base;
     QCoreApplication::removeTranslator(this);
@@ -62,7 +71,13 @@ QVariantList Languages::options(const QString &group) const
     for (const QJsonValue item : catalog[group].toArray()) {
         const auto labelId = item["labelId"].toString();
         const auto label = labelId.isEmpty() ? item["label"].toString() : qtTrId(qPrintable(labelId));
-        options.append(QVariantMap{{"id", item["id"].toString()}, {"label", label}});
+        QVariantMap option{{"id", item["id"].toString()}, {"label", label}};
+        if (group == "sources" || group == "targets") {
+            QStringList aliases = item["aliases"].toString().split(' ', Qt::SkipEmptyParts);
+            aliases << fallback[labelId].toString() << english[labelId].toString();
+            option.insert("aliases", aliases);
+        }
+        options.append(option);
     }
     return options;
 }

@@ -10,13 +10,10 @@ ColumnLayout {
     required property bool typing
     required property bool busy
     required property bool ready
-    required property string target
-    required property bool targetEnabled
     required property string setupText
     property alias editor: source
     signal configure()
     signal pick(bool camera)
-    signal targets()
     signal translate()
     spacing: 0
 
@@ -98,12 +95,6 @@ ColumnLayout {
             onClicked: source.clear()
         }
         Item { Layout.fillWidth: true }
-        MobileTarget {
-            Layout.fillWidth: true; Layout.maximumWidth: implicitWidth
-            leftPadding: 0
-            enabled: home.targetEnabled; text: home.target
-            onClicked: home.targets()
-        }
         MobileButton {
             glyph: "forward"; text: qsTrId("mobile.translate")
             primary: true

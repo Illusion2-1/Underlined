@@ -10,11 +10,8 @@ GridLayout {
     required property bool ready
     required property bool busy
     required property bool supportsImages
-    required property string target
-    required property bool targetEnabled
     property alias selection: picture
     signal configure()
-    signal targets()
     signal process(bool direct)
     columns: wide ? 2 : 1
     rowSpacing: 0; columnSpacing: 0
@@ -43,13 +40,8 @@ GridLayout {
         Layout.leftMargin: crop.gutter - 12; Layout.rightMargin: crop.gutter - 8
         Layout.alignment: Qt.AlignBottom
         Layout.bottomMargin: crop.wide ? 12 : 0
-        columns: crop.wide ? 1 : 3
+        columns: crop.wide ? 1 : 2
         columnSpacing: 0; rowSpacing: 0
-        MobileTarget {
-            Layout.fillWidth: true; Layout.maximumWidth: implicitWidth
-            text: crop.target; enabled: crop.targetEnabled
-            onClicked: crop.targets()
-        }
         Item { visible: !crop.wide; Layout.fillWidth: true }
         Row {
             Layout.alignment: Qt.AlignLeft

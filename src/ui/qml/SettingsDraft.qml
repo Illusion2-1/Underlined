@@ -18,6 +18,8 @@ QtObject {
     property string error: ""
     property string translationId: ""
     property string dictionaryId: ""
+    property string sourceLanguage: ""
+    property string language: ""
     property string offlineModel: ""
     property string modelName: config.model
     property var efforts: ({})
@@ -67,6 +69,8 @@ QtObject {
     function reset() {
         translationId = ""
         dictionaryId = ""
+        sourceLanguage = ""
+        language = ""
         offlineModel = ""
         efforts = ({})
         modelName = Qt.binding(() => draft.config.model)

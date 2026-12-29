@@ -15,7 +15,8 @@ bool ApiFactory::addTranslation(ApiInfo info, TranslationAdapter adapter)
     if (info.id.isEmpty() || !adapter || translations.contains(info.id))
         return registrationFailed("translation", info, bool(adapter));
     const auto build = [adapter](const Lookup &q, const QString &key, const QUrl &baseUrl) {
-        return adapter({q.text, q.settings.language, key, baseUrl, q.settings.offlineModel, q.glossary.matches});
+        return adapter({q.text, q.settings.language, key, baseUrl, q.settings.offlineModel, q.glossary.matches,
+                        q.settings.sourceLanguage});
     };
     translations.insert(info.id, {info.keyEnv, info.defaultBaseUrl, build});
     info.capabilities = Capability::Translation;
@@ -58,7 +59,7 @@ bool ApiFactory::addInference(ApiInfo info, InferenceAdapter adapter, Capabiliti
         const auto glossary = translating && features.testFlag(Capability::GlossaryDiscovery)
             ? q.glossary : Terminology{};
         return adapter({q.text, settings.language, settings.model, key, task, baseUrl, effort, glossary, {}, q.jpeg,
-                        translating ? settings.translationPolicy : TranslationPolicy{}});
+                        translating ? settings.translationPolicy : TranslationPolicy{}, settings.sourceLanguage});
     };
     Entry entry{info.keyEnv, info.defaultBaseUrl, build};
     if (translates)

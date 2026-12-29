@@ -55,22 +55,26 @@ QVariantMap glossary(const GlossaryService &terms, const QString &translator)
             {"supportsEffort", terms.canSetEffort()}};
 }
 
-static QVariantList offlinePairs(const OfflineModels *models, const Languages &languages)
+static QVariantList offlinePairs(const OfflineModels *models, const QVariantList &targets)
 {
     if (!models)
         return {};
     QVariantList pairs;
     QHash<QString, QString> labels;
-    for (const auto &item : languages.options("targets")) {
+    for (const auto &item : targets) {
         const auto target = item.toMap();
         labels.insert(target.value("id").toString(), target.value("label").toString());
     }
-    const auto name = [&](const QString &code) {
-        return labels.value(code == "en" ? QString("EN-US") : code.toUpper(), code);
+    const auto language = [](const QString &code) {
+        return code == "en" ? QString("EN-US") : code.toUpper();
     };
-    for (const auto &pair : models->pairs())
+    for (const auto &pair : models->pairs()) {
+        const auto source = language(pair.source);
+        const auto target = language(pair.target);
         pairs.append(QVariantMap{{"id", pair.id()}, {"bytes", pair.bytes},
-                                 {"label", name(pair.source) + " → " + name(pair.target)}});
+                                 {"source", source}, {"target", target},
+                                 {"label", labels.value(source, source) + " → " + labels.value(target, target)}});
+    }
     return pairs;
 }
 
@@ -120,6 +124,7 @@ QVariantMap preferences(const Settings &settings, const ApiCatalog &catalog, con
             seen.insert(env);
         }
     }
+    const auto targets = languages.options("targets");
     return {{"translators", translators}, {"dictionaries", dictionaries}, {"credentials", credentials},
             {"storeAvailable", keys.available()}, {"baseUrls", baseUrls},
             {"endpoints", endpoints}, {"quotaServices", quotaServices},
@@ -131,9 +136,10 @@ QVariantMap preferences(const Settings &settings, const ApiCatalog &catalog, con
             {"sequentialThinking", settings.translationPolicy.sequentialThinking},
             {"loopConfirm", settings.translationPolicy.loopConfirm},
             {"uiLanguages", languages.options("ui")}, {"uiLanguage", languages.uiLanguage()},
-            {"targets", languages.options("targets")}, {"ocrOptions", languages.options("ocr")},
+            {"sources", languages.options("sources")}, {"sourceLanguage", settings.sourceLanguage},
+            {"targets", targets}, {"ocrOptions", languages.options("ocr")},
             {"translationId", settings.translator}, {"dictionaryId", settings.dictionary},
-            {"offlineModels", offlinePairs(models, languages)}, {"offlineModel", settings.offlineModel},
+            {"offlineModels", offlinePairs(models, targets)}, {"offlineModel", settings.offlineModel},
             {"closeOnClickOutside", settings.closeOnClickOutside},
             {"offline", offline}, {"configDir", QDir::toNativeSeparators(AppSettings::directory())},
             {"language", settings.language}, {"model", settings.model}, {"ocr", settings.ocrLanguages}};

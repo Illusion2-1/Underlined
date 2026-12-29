@@ -33,6 +33,7 @@ private slots:
     {
         AppSettings store;
         store.setValue("translationId", "openai-responses");
+        store.setValue("sourceLanguage", "FR");
         store.setValue("loopConfirm", true);
         store.setValue("baseUrls/openai-responses", "https://example.org");
         store.setValue("reasoningEffort/openai-responses", "low");
@@ -45,6 +46,7 @@ private slots:
         const auto next = settings.edited(quick, nullptr);
         QVERIFY(next);
         QCOMPARE(next->language, "JA");
+        QCOMPARE(next->sourceLanguage, "FR");
         QCOMPARE(next->baseUrls, settings.current().baseUrls);
         QCOMPARE(next->reasoningEfforts, settings.current().reasoningEfforts);
         QVERIFY(next->translationPolicy.loopConfirm);
@@ -121,7 +123,7 @@ void SettingsTests::presetSchema_data()
     QTest::addColumn<bool>("valid");
     QTest::newRow("inference") << QByteArray(R"([{
         "name":"Demo","description":"Example","translationId":"openai-responses","baseUrl":"",
-        "model":"test","language":"JA","ocr":"jpn","uiLanguage":"en","reasoningEffort":"default",
+        "model":"test","sourceLanguage":"AUTO","language":"JA","ocr":"jpn","uiLanguage":"en","reasoningEffort":"default",
         "glossaryStrategy":"reader","sourceTolerance":"strict","sequentialThinking":true,
         "loopConfirm":false,"closeOnClickOutside":false}])") << true;
     QTest::newRow("mixed") << QByteArray(R"([{"translationId":"chatgpt","chatgptModel":"custom",

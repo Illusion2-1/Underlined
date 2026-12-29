@@ -7,6 +7,7 @@ Popup {
     id: sheet
     property string title
     property var options: []
+    property bool searchable: false
     property string current
     property real shift: 1
     property real drag: 0
@@ -27,7 +28,8 @@ Popup {
     focus: true
     closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
     width: Math.min(640, parent.width)
-    height: Math.min(parent.height * 0.8, heading.implicitHeight + list.contentHeight + bottomPadding)
+    height: Math.min(parent.height * 0.8, heading.implicitHeight + bottomPadding +
+                     (searchable ? search.implicitHeight + 8 + Math.min(options.length, 8) * 56 : list.contentHeight))
     x: (parent.width - width) / 2
     y: parent.height - height * (1 - shift) + drag
     padding: 0
@@ -49,7 +51,9 @@ Popup {
     onAboutToShow: {
         spring.stop()
         drag = 0
+        search.clear()
     }
+    onAboutToHide: if (search.activeFocus) InputMethod.hide()
     enter: Transition {
         NumberAnimation { target: sheet; property: "shift"; to: 0; duration: 240; easing.type: Easing.OutCubic }
     }
@@ -100,6 +104,21 @@ Popup {
                 onCanceled: spring.restart()
             }
         }
+        LanguageSearch {
+            id: search
+            visible: sheet.searchable
+            mobile: true
+            Layout.fillWidth: true; Layout.leftMargin: 20; Layout.rightMargin: 20; Layout.bottomMargin: 8
+            options: sheet.searchable ? sheet.options : []
+            onTextChanged: list.positionViewAtBeginning()
+            onAccepted: {
+                if (results.length) {
+                    const id = results[0].id
+                    sheet.close()
+                    sheet.chosen(id)
+                }
+            }
+        }
         ListView {
             id: list
             Layout.fillWidth: true; Layout.fillHeight: true
@@ -108,7 +127,14 @@ Popup {
             cacheBuffer: Math.ceil(height / 2)
             boundsBehavior: Flickable.StopAtBounds
             ScrollIndicator.vertical: ScrollIndicator {}
-            model: sheet.visible ? sheet.options : []
+            model: !sheet.visible ? [] : sheet.searchable ? search.results : sheet.options
+            Text {
+                anchors.horizontalCenter: parent.horizontalCenter
+                topPadding: 16
+                visible: sheet.searchable && list.count === 0
+                text: qsTrId("language.empty")
+                color: MobileStyle.soft; font.pixelSize: MobileStyle.body
+            }
             delegate: AbstractButton {
                 id: option
                 required property var modelData
@@ -135,6 +161,10 @@ Popup {
                         color: option.modelData.danger ? MobileStyle.danger : MobileStyle.ink
                         font.pixelSize: MobileStyle.body; font.weight: option.selected ? Font.DemiBold : Font.Normal
                         wrapMode: Text.Wrap
+                    }
+                    Text {
+                        visible: sheet.searchable && option.modelData.id !== "AUTO"
+                        text: option.modelData.id || ""; font.pixelSize: 13; color: MobileStyle.soft
                     }
                     MobileIcon { visible: option.selected; name: "check"; color: MobileStyle.accent }
                 }

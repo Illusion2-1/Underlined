@@ -23,6 +23,7 @@ SettingsPatch SettingsPatch::fromForm(const QVariantMap &values)
     patch.offlineModel = text("offlineModel");
     patch.model = text("model");
     patch.reasoningEffort = text("reasoningEffort");
+    patch.sourceLanguage = text("sourceLanguage");
     patch.language = text("language");
     patch.ocr = text("ocr");
     patch.uiLanguage = text("uiLanguage");

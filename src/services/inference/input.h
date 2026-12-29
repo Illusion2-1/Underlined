@@ -18,4 +18,5 @@ struct InferenceInput {
     TermResolutionInput resolution;
     QByteArray jpeg;
     TranslationPolicy policy;
+    QString sourceLanguage = "AUTO";
 };

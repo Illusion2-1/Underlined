@@ -20,9 +20,7 @@ ApplicationWindow {
     readonly property var service: config.translators.find(item => item.id === config.translationId)
     readonly property bool supportsImages: !!service?.imageInput
     readonly property string serviceName: MobileStyle.serviceName(service)
-    readonly property string target: config.offline
-        ? config.offlineModels.find(item => item.id === config.offlineModel)?.label || ""
-        : config.targets.find(item => item.id === config.language)?.label || ""
+    TranslationLanguages { id: languages; config: root.config }
     readonly property bool ready: config.offline ? !!controller.offline.installed?.includes(config.offlineModel)
         : service?.chatgpt ? !!controller.chatgpt.ready : !!service?.ready
     readonly property bool busy: controller.keyringBusy || (config.translationChatGpt && !!controller.chatgpt.busy)
@@ -32,7 +30,6 @@ ApplicationWindow {
     readonly property bool wide: width > 560 && height < 580
     readonly property bool cramped: typing && contentItem.height < 300
     readonly property bool cropping: !showing && flow.imageToken > 0
-    readonly property bool targetEnabled: !busy && !(config.offline && controller.offline.active)
     readonly property int gutter: Math.max(MobileStyle.gutter, (width - 760) / 2)
     readonly property Preferences preferences: settingsLoader.item as Preferences
 
@@ -171,6 +168,26 @@ ApplicationWindow {
                     }
                 }
             }
+            RowLayout {
+                visible: !root.settings && !root.showing
+                enabled: !root.busy && !(root.config.offline && root.controller.offline.active)
+                Layout.fillWidth: true; Layout.maximumWidth: 480; Layout.alignment: Qt.AlignHCenter
+                Layout.bottomMargin: root.wide ? 0 : 6
+                spacing: 0
+                MobileTarget {
+                    objectName: "sourceLink"
+                    Accessible.name: qsTrId("settings.source") + " " + text
+                    text: languages.sourceName
+                    onClicked: sheet.sources()
+                }
+                MobileIcon { name: "forward"; size: 18; color: MobileStyle.soft }
+                MobileTarget {
+                    objectName: "targetLink"
+                    Accessible.name: qsTrId("settings.target") + " " + text
+                    text: languages.targetName
+                    onClicked: sheet.targets()
+                }
+            }
             Text {
                 visible: !!text
                 Layout.fillWidth: true; Layout.leftMargin: 12; Layout.rightMargin: 12; Layout.bottomMargin: 8
@@ -212,15 +229,12 @@ ApplicationWindow {
             typing: root.typing
             busy: root.busy
             ready: root.ready
-            target: root.target
-            targetEnabled: root.targetEnabled
             setupText: root.config.offline
                 ? (root.controller.offline.active ? qsTrId("mobile.downloading").arg(root.controller.offline.progress)
                                                   : qsTrId("mobile.setupOffline"))
                 : root.config.translationChatGpt ? qsTrId("mobile.setupChatGpt") : qsTrId("mobile.setup")
             onConfigure: root.openSettings("", "")
             onPick: camera => { InputMethod.hide(); root.mobile.pick(camera) }
-            onTargets: sheet.targets()
             onTranslate: {
                 InputMethod.hide()
                 if (root.ready)
@@ -238,10 +252,7 @@ ApplicationWindow {
             ready: root.ready
             busy: root.busy
             supportsImages: root.supportsImages
-            target: root.target
-            targetEnabled: root.targetEnabled
             onConfigure: root.openSettings("", "")
-            onTargets: sheet.targets()
             onProcess: direct => flow.process(direct)
         }
         MobileResult {
@@ -275,12 +286,15 @@ ApplicationWindow {
             required property var field
             title: field.heading
             options: field.model
+            searchable: field.searchable
             current: field.currentValue || ""
             onAboutToShow: InputMethod.hide()
             onChosen: id => {
                 if (id !== current || field.reselect) {
-                    field.currentIndex = field.indexOfValue(id)
-                    field.activated(field.currentIndex)
+                    const index = field.indexOfValue(id)
+                    if (!field.searchable)
+                        field.currentIndex = index
+                    field.activated(index)
                 }
             }
         }
@@ -290,6 +304,7 @@ ApplicationWindow {
         id: sheet
         objectName: "quickChoices"
         property string mode: ""
+        searchable: mode === "source" || mode === "language"
         function services() {
             InputMethod.hide()
             mode = "service"
@@ -297,13 +312,15 @@ ApplicationWindow {
             show(qsTrId("settings.translator"), root.config.translators.map(item =>
                  ({id: item.id, label: MobileStyle.serviceName(item)})), root.config.translationId)
         }
+        function sources() {
+            InputMethod.hide()
+            mode = "source"
+            show(qsTrId("settings.source"), languages.sources, languages.source)
+        }
         function targets() {
             InputMethod.hide()
-            mode = root.config.offline ? "pair" : "language"
-            if (root.config.offline)
-                show(qsTrId("offline.pair"), root.config.offlineModels, root.config.offlineModel)
-            else
-                show(qsTrId("settings.target"), root.config.targets, root.config.language)
+            mode = "language"
+            show(qsTrId("settings.target"), languages.targets, languages.target)
         }
         function help() {
             InputMethod.hide()
@@ -328,13 +345,16 @@ ApplicationWindow {
                     root.settings = false
                 return
             }
-            if (mode === "language") {
-                root.controller.apply({language: id})
-            } else if (mode === "pair") {
-                if (root.controller.offline.installed.includes(id))
-                    root.controller.apply({offlineModel: id})
+            if (searchable) {
+                if (!root.config.offline) {
+                    root.controller.apply(mode === "source" ? {sourceLanguage: id} : {language: id})
+                    return
+                }
+                const model = languages.modelFor(mode === "source", id)
+                if (root.controller.offline.installed.includes(model))
+                    root.controller.apply({offlineModel: model})
                 else
-                    root.openSettings("", id)
+                    root.openSettings("", model)
             } else {
                 const next = root.config.translators.find(item => item.id === id)
                 if (next.offline ? root.controller.offline.installed.includes(root.config.offlineModel)
