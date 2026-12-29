@@ -9,6 +9,8 @@
 #include <QtQml/qqmlregistration.h>
 #include <optional>
 
+class SqliteHistory;
+
 class Controller final : public QObject
 {
     Q_OBJECT
@@ -17,6 +19,7 @@ class Controller final : public QObject
     Q_PROPERTY(QVariantMap glossary READ glossary NOTIFY glossaryChanged)
     Q_PROPERTY(QVariantMap glossaryStatus READ glossaryStatus NOTIFY glossaryStatusChanged)
     Q_PROPERTY(QVariantMap preferences READ preferences NOTIFY settingsChanged)
+    Q_PROPERTY(QVariantMap historySettings READ historySettings NOTIFY historyChanged)
     Q_PROPERTY(QStringList logLevels READ logLevels CONSTANT)
     Q_PROPERTY(QString logLevel READ logLevel NOTIFY logLevelChanged)
     Q_PROPERTY(QString logLevelOverride READ logLevelOverride CONSTANT)
@@ -37,6 +40,12 @@ public:
     bool keyringBusy() const { return credentials.busy(); }
     Q_INVOKABLE void refreshQuota();
     QVariantMap preferences() const;
+    QVariantMap historySettings() const;
+    Q_INVOKABLE QVariantList historyEntries() const;
+    Q_INVOKABLE bool setHistory(int limit, const QString &eviction, bool allowModel);
+    Q_INVOKABLE bool readHistory(qint64 id);
+    Q_INVOKABLE bool removeHistory(qint64 id);
+    Q_INVOKABLE bool clearHistory();
     void startSetup();
     Q_INVOKABLE bool skipSetup();
     Q_INVOKABLE void importLink(const QString &link);
@@ -78,7 +87,7 @@ public:
     Q_INVOKABLE void apply(const QVariantMap &values);
     Q_INVOKABLE void prepareOnline();
     const UserSettings &settings() const { return config; }
-    void begin(CaptureMode mode) { session.begin(mode, config.current()); }
+    void begin(CaptureMode mode);
     Q_INVOKABLE void toggle() { session.toggle(); }
     Q_INVOKABLE void retry() { session.retry(); }
     Q_INVOKABLE void dismiss() { session.dismiss(); }
@@ -89,6 +98,7 @@ signals:
     void glossaryChanged();
     void glossaryStatusChanged();
     void settingsChanged();
+    void historyChanged();
     void logLevelChanged();
     void offlineChanged();
     void chatGptChanged();
@@ -108,6 +118,7 @@ private:
     const ApiCatalog catalog;
     Credentials credentials;
     UserSettings config;
+    std::shared_ptr<SqliteHistory> history;
     UsageTracker tracker;
     std::shared_ptr<OfflineModels> models;
     std::shared_ptr<ChatGptAccount> account;

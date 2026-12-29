@@ -34,6 +34,8 @@ Stream::Stream(QNetworkAccessManager &network, const InferenceInput &input, Rout
     : network(network), codec(input, route), route(route),
       translating(input.task == InferenceTask::Translation || input.task == InferenceTask::Both)
 {
+    if (translating && input.history)
+        history = std::make_unique<Inference::HistoryLookup>(network, input, metrics);
 }
 
 Stream::~Stream()
@@ -169,6 +171,17 @@ void Stream::complete(const QJsonDocument &response)
         observeItem(items.at(i), i, "tools.call");
     const auto previous = codec.plan().reviewDraft;
     auto outcome = codec.complete(response);
+    if (const auto *search = std::get_if<Inference::HistorySearch>(&outcome)) {
+        stop("tool_reply");
+        finishedStream = false;
+        history->start(*search, [this](const QJsonObject &output) {
+            if (finishedStream)
+                return;
+            codec.appendOutput(output);
+            restart("tool_reply");
+        });
+        return;
+    }
     if (const auto *tool = std::get_if<Inference::ToolReply>(&outcome)) {
         if (previous != codec.plan().reviewDraft)
             Log::write(Log::Debug, "stream.draft_updated", trace.context({

@@ -15,6 +15,7 @@ public:
     Codec(const InferenceInput &input, Route route);
     QJsonObject requestBody() const;
     Inference::Outcome complete(const QJsonDocument &response);
+    void appendOutput(const QJsonObject &output);
     const Inference::InferencePlan &plan() const { return run.plan(); }
     bool requestsSummary() const { return summary; }
     bool requestsEffort() const { return !effort.isEmpty(); }
@@ -27,6 +28,7 @@ private:
     QString effort;
     bool summary;
     QJsonArray history;
+    QString pendingCall;
     QJsonObject userMessage() const;
 };
 }

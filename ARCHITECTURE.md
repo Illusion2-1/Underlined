@@ -102,7 +102,7 @@ Log::write(Log::Debug, "capture.reading", {{"session", sessionId}});
 
 [Languages](src/ui/languages.cpp) 从 Qt 资源加载 JSON 文案，用 `QTranslator` 为 QML 的 `qsTrId` 和 C++ 的 `qtTrId` 提供翻译，缺失条目回退到默认语言。新增界面语言时，复制 [en.json](src/ui/i18n/en.json) 为 `<语言 ID>.json`，翻译各项并保留占位符，在语言目录中添加选项，并将文件加入 [qt_add_resources](src/ui/CMakeLists.txt) 后重新构建。服务名称可用 `service.<服务 ID>` 覆盖注册名称。
 
-[设置页](src/ui/qml/Preferences.qml) 的每个实例各有一份 [SettingsDraft](src/ui/qml/SettingsDraft.qml)。保存时统一读取[服务选择](src/ui/qml/ServiceSelection.qml)、[翻译策略](src/ui/qml/TranslationSettings.qml)和[凭据与地址](src/ui/qml/CredentialSettings.qml)。凭据按所选服务的 `keyEnv` 分组，只提交活动表单。密钥文本留在密码框内，提交时按需读取，成功或放弃草稿后清除。ChatGPT 使用独立的[账号面板](src/ui/qml/ChatGptPanel.qml)，翻译和词典共用登录状态。切换服务会保留未提交的输入。移动端把同一份表单分成主页和高级页，`advanced` 只切换行的可见性，草稿保持不变。是否提交某项设置取决于服务是否支持，与该行当前是否可见无关。Android 高级页和桌面端共用收词策略和原文保留选项。桌面主窗口的导航指示器和三个页面共用 `Main.slide` 动画进度，切换时保留页面实例。
+[设置页](src/ui/qml/Preferences.qml) 的每个实例各有一份 [SettingsDraft](src/ui/qml/SettingsDraft.qml)。保存时统一读取[服务选择](src/ui/qml/ServiceSelection.qml)、[翻译策略](src/ui/qml/TranslationSettings.qml)和[凭据与地址](src/ui/qml/CredentialSettings.qml)。凭据按所选服务的 `keyEnv` 分组，只提交活动表单。密钥文本留在密码框内，提交时按需读取，成功或放弃草稿后清除。ChatGPT 使用独立的[账号面板](src/ui/qml/ChatGptPanel.qml)，翻译和词典共用登录状态。切换服务会保留未提交的输入。移动端把同一份表单分成主页和高级页，`advanced` 只切换行的可见性，草稿保持不变。是否提交某项设置取决于服务是否支持，与该行当前是否可见无关。Android 高级页和桌面端共用收词策略和原文保留选项。桌面主窗口的导航指示器和各页面共用 `Main.slide` 动画进度，切换时保留页面实例。
 
 [AppSettings](src/storage/appsettings.cpp) 将 [设置读写](src/ui/settings.cpp) 和用量统计统一到 `QStandardPaths::GenericConfigLocation` 下的 `.Underlined/settings.ini`。文件首次创建时，按白名单导入旧 QSettings 的服务、语言、模型、合法基础地址和每日数值，保留原存储。测试模式使用临时目录。
 
@@ -115,6 +115,12 @@ Log::write(Log::Debug, "capture.reading", {{"session", sessionId}});
 QML 加载后，`Controller::startSetup` 调用 `UserSettings::setupNeeded`，根据 `translationId`、旧版 `translator` 和 `setupSkipped` 判断是否展示模式选择。协议入口独立调用 `Controller::importLink`。Android 的 `ACTION_VIEW` 复用 Activity 的冷启动队列，通过单独的 JNI 回调进入 Qt。桌面使用命令行或 `QFileOpenEvent`，命令行唤起时由 [ImportLinks](src/desktop/importlinks.cpp) 尝试转发到当前用户的运行中实例。
 
 [Setup.qml](src/ui/qml/Setup.qml) 为选中的模式或有效链接单独创建设置表单。预设覆盖表单初值，返回时销毁草稿。已有未保存修改时拒绝用链接覆盖。基础地址变动需单独确认，编辑地址会撤销先前的确认。保存沿用 `Controller::apply` 和现有密钥管理流程，普通保存成功后无需额外写入首次完成标记。ChatGPT 登录和离线模型下载仍由用户在对应面板中主动执行。
+
+## 桌面翻译历史
+
+[Controller](src/ui/controller.cpp) 仅在桌面创建 [SqliteHistory](src/storage/sqlitehistory.cpp)，监听会话首次接受最终译文的 `translated` 信号。相同语言方向、原文和译文复用一条记录，重复翻译更新翻译时间并计一次访问。历史页按翻译时间倒序展示，点击、复制和返回给模型的记录更新访问序号和计数，浏览列表本身不计访问。FIFO 按首次插入顺序淘汰，LRU 按访问序号淘汰，LFU 按次数淘汰、同次数先淘汰更久未访问的记录。写入和淘汰使用同一事务。
+
+用户授权后，仅在前台大模型文本翻译的写入阶段额外开放历史工具。可以不查，也可以单独选一个调用一次。查询与其他工具混用会被拒绝。`Codec` 校验 `call_id` 并暂存调用，[HistoryLookup](src/services/inference/historylookup.cpp) 读取同目标语言的记录，在工作线程计算字符二元组词频向量的余弦相似度和关键词子串得分，通过 RRF 合并排名。语义检索取前 24 条候选（不足用最近记录补充），与查询一并向量化，取余弦相似度前 10 条送重排。接口失败回退本地结果。每次最多返回 5 组原文和译文，各截取 500 个 UTF-16 单元。后续轮次不再声明历史工具。取消翻译、撤销授权、删除历史时一并取消未完成的检索。
 
 ## 仪表盘与统计
 
@@ -190,6 +196,8 @@ QML 加载后，`Controller::startSetup` 调用 `UserSettings::setupNeeded`，�
 | --- | --- | --- |
 | `glossary` | `terms` 数组，每项含 `term`、`context`、`kind` | 当前请求的本地查询及暂存语境 |
 | `write_glossary` | `translation` 为单个词的译法 | 当前定译任务绑定的待定词 |
+| `vector_similarity_rrf` | `query` 为非空短语 | 端侧混合检索历史翻译 |
+| `vectored_sematic_search` | `query` 为非空短语 | 配齐向量和重排序模型的 API 密钥服务上进行语义检索 |
 | `sequential_thinking` | `thought`、`thoughtNumber`、`totalThoughts`、`nextThoughtNeeded` | 本次请求后续轮次的简短翻译记录 |
 | `write_translation` | `translation` 为非空字符串 | 普通模式提交译文，循环模式创建独立草稿 |
 | `view-uuid` | `uuid` | 返回草稿全文和校验结果 |
@@ -199,8 +207,8 @@ QML 加载后，`Controller::startSetup` 调用 `UserSettings::setupNeeded`，�
 
 每个义项包含 `part_of_speech`、`definition`、`example` 和 `example_translation`。至少一个义项必须存在，每个释义均需非空。没有读音或词性时使用空字符串。例句和译例须成对提供或同时为空，搭配允许空数组。每层对象都禁止额外属性。重复、未知或当前任务未开放的工具，以及结构错误的参数，都会使本轮响应校验失败。
 
-- **支持合并查询的同一推理服务**。关闭循环检查时，首次文本查询的结果写入阶段同时声明两个严格工具，设置 `tool_choice: required`，允许并行调用。按工具名分发，调用顺序不影响结果。模型可能只调用一个工具。已有的有效结果会保留，如果当前视图缺失，会额外定向请求一次，另一个视图缺失时等用户切换再请求。
-- **独立查询或补充查询**。发给 OpenAI 的请求只声明并要求调用目标工具，禁用并行调用。使用不同服务时，首次切换到词典视图才将选区文本发送给词典服务。
+- **支持合并查询的同一推理服务**。关闭循环检查时，首次文本查询的结果写入阶段同时声明翻译和词典两个输出工具，设置 `tool_choice: required`，允许并行调用这两个工具。按工具名分发，调用顺序不影响结果。模型可能只调用一个输出工具。已有的有效结果会保留，如果当前视图缺失，会额外定向请求一次，另一个视图缺失时等用户切换再请求。
+- **独立查询或补充查询**。发给 OpenAI 的请求只声明一个输出工具，禁用并行调用。使用不同服务时，首次切换到词典视图才将选区文本发送给词典服务。
 - **展示与复制**。[DictionaryView.qml](src/ui/qml/DictionaryView.qml) 逐项展示词条、读音、词性、释义、双语例句和搭配，按纯文本渲染。复制时才把这些字段排成文本。
 
 ### 大模型翻译策略与草稿
@@ -208,7 +216,7 @@ QML 加载后，`Controller::startSetup` 调用 `UserSettings::setupNeeded`，�
 [TranslationPolicy](src/core/domain/translationpolicy.h) 只作用于前台大模型翻译。配置项为 `glossaryStrategy`、`sourceTolerance`、`sequentialThinking` 和 `loopConfirm`。前两项默认 `translator` 和 `names`，后两项独立且默认关闭。术语查询、分步记录、草稿和确认共用一次请求的历史，查询取消或结束后释放。严格模式单独使用时隐藏草稿，与循环检查同时开启时预览草稿，最终确认仍需通过严格校验。
 
 - **翻译前**。可选的 [分步工具](src/services/inference/tools/review.cpp) 参考 [MCP Sequential Thinking](https://github.com/modelcontextprotocol/servers/tree/main/src/sequentialthinking) 的编号和续步字段。在术语查询之后、写入之前，从 1 开始逐轮核对编号并回送本轮简短的用词决定。每步最多 480 个 UTF-16 单元，遇到 `nextThoughtNeeded=false` 或达到 4 步即进入写入阶段。
-- **循环检查**。首次只开放 `write_translation`，之后每轮从写入、查看、编辑和确认中调用一个工具。[DraftHistory](src/services/inference/drafthistory.cpp) 为每次写入和编辑生成不可变的 UUID 版本，并返回校验结果和剩余轮数。可从任意旧版继续分支。未知 UUID 或校验不通过时返回错误供下一轮修正。只有 `confirm-uuid` 命中有效版本才能返回译文和语境。含首稿和确认最多 12 轮，超限后返回可重试错误。词典在切换视图时单独查询。
+- **循环检查**。首稿通过 `write_translation` 写入，之后每轮从写入、查看、编辑和确认中调用一个工具。[DraftHistory](src/services/inference/drafthistory.cpp) 为每次写入和编辑生成不可变的 UUID 版本，并返回校验结果和剩余轮数。可从任意旧版继续分支。未知 UUID 或校验不通过时返回错误供下一轮修正。只有 `confirm-uuid` 命中有效版本才能返回译文和语境。含首稿和确认最多 12 轮，超限后返回可重试错误。词典在切换视图时单独查询。
 
 ## 术语表和关联语境
 
@@ -234,7 +242,7 @@ QML 加载后，`Controller::startSetup` 调用 `UserSettings::setupNeeded`，�
 1. 在 [src/services](src/services) 的对应目录新增适配器，在 [makeApiFactory](src/services/providers.h) 中注册并更新 [服务层构建文件](src/services/CMakeLists.txt)。同一视图的服务 ID 必须唯一。密钥字段留空表示无需密钥，使用同一环境变量名的服务共享凭据。设置页和仪表盘根据目录生成选项。
 2. 新推理服务按声明的能力处理对应的 `Translation`、`Dictionary`、`Both` 或 `Glossary` 任务，在适配器内部将目标协议转换为统一结果。可以复用现有 HTTP 请求器，也可以实现自定义 `Requester`，在销毁时终止未完成的操作。
 3. 更换取词技术时遵守 [Capture](src/core/ports/capture.h) 的 `reading → finished`（文本）、`reading → imageReady`（图片）或 `cancelled` 信号约定。新增桌面平台时在 [src/desktop](src/desktop) 实现平台接口，在该目录的 CMake 分支中选取源文件，并添加预设和 Conan 配置。
-4. `make test` 运行启动、[会话](tests/core/test_session.cpp)、[术语匹配](tests/core/test_terminology.cpp)、[日志](tests/core/test_logging.cpp)、[服务](tests/services/test_services.cpp)、[离线翻译](tests/services/test_offline.cpp)、[术语表](tests/services/test_glossary.cpp)、[推理计划与工具](tests/services/test_inference.cpp)、[Responses 协议](tests/services/test_responses.cpp)、[ChatGPT 授权和流式推理](tests/services/test_chatgpt.cpp)、[桌面](tests/desktop/test_desktop.cpp)、[界面组件逻辑](tests/ui/test_uimodels.cpp)、[设置](tests/ui/test_settings.cpp) 和[界面](tests/ui/test_ui.cpp)等十五组检查。其中 `popup_fractional_scale` 在 170% 缩放下拖动结果窗边角，检查文字起点对齐物理像素，并逐像素比较调整大小前后的同一行译文。Qt 6.6 及以上版本还在桌面测试中加载移动页面，向两端回放相同的进度、草稿、切换、失败、重试和完成事件，检查复制内容与请求次数。ChatGPT 测试使用临时签名密钥与真实本机回调，不使用个人账号。外部网络由 [FakeNetwork](tests/support/fakenetwork.h) 拦截。安装 Tesseract 和英文语言包后可测试合成截图识别。`UNDERLINED_PREVIEW=1 make test` 在原生构建目录输出仪表盘、设置、译文和词典预览。仪表盘预览使用合成数据，包含空状态、混合服务与小窗口布局。
+4. `make test` 运行启动、[会话](tests/core/test_session.cpp)、[术语匹配](tests/core/test_terminology.cpp)、[日志](tests/core/test_logging.cpp)、[服务](tests/services/test_services.cpp)、[离线翻译](tests/services/test_offline.cpp)、[术语表](tests/services/test_glossary.cpp)、[推理计划与工具](tests/services/test_inference.cpp)、[Responses 协议](tests/services/test_responses.cpp)、[翻译历史](tests/services/test_history.cpp)、[ChatGPT 授权和流式推理](tests/services/test_chatgpt.cpp)、[桌面](tests/desktop/test_desktop.cpp)、[界面组件逻辑](tests/ui/test_uimodels.cpp)、[设置](tests/ui/test_settings.cpp) 和[界面](tests/ui/test_ui.cpp)等检查。其中 `popup_fractional_scale` 在 170% 缩放下拖动结果窗边角，检查文字起点对齐物理像素，并逐像素比较调整大小前后的同一行译文。Qt 6.6 及以上版本还在桌面测试中加载移动页面，向两端回放相同的进度、草稿、切换、失败、重试和完成事件，检查复制内容与请求次数。ChatGPT 测试使用临时签名密钥与真实本机回调，不使用个人账号。外部网络由 [FakeNetwork](tests/support/fakenetwork.h) 拦截。安装 Tesseract 和英文语言包后可测试合成截图识别。`UNDERLINED_PREVIEW=1 make test` 在原生构建目录输出仪表盘、设置、翻译历史、译文和词典预览。仪表盘预览使用合成数据，包含空状态、混合服务与小窗口布局。
 
 [术语表性能基准](tests/core/bench_glossary.cpp) 仅链接核心层，按需构建，不参与常规测试。Linux Release 构建下可运行以下命令，参数为词条数，默认 10,000。首次建索引单独计时，其余各项预热一次后取九次中位数。重建计时不含 SQLite 读取和界面更新。
 

@@ -58,8 +58,14 @@ bool ApiFactory::addInference(ApiInfo info, InferenceAdapter adapter, Capabiliti
             ? settings.reasoningEfforts.value(settings.translator) : QString{};
         const auto glossary = translating && features.testFlag(Capability::GlossaryDiscovery)
             ? q.glossary : Terminology{};
-        return adapter({q.text, settings.language, settings.model, key, task, baseUrl, effort, glossary, {}, q.jpeg,
-                        translating ? settings.translationPolicy : TranslationPolicy{}, settings.sourceLanguage});
+        InferenceInput input{q.text, settings.language, settings.model, key, task, baseUrl, effort, glossary, {}, q.jpeg,
+                             translating ? settings.translationPolicy : TranslationPolicy{}, settings.sourceLanguage};
+        if (translating && settings.history.allowModel && settings.history.limit > 0 && q.jpeg.isEmpty()) {
+            input.history = q.history;
+            input.embeddingModel = settings.history.embeddingModel;
+            input.rerankModel = settings.history.rerankModel;
+        }
+        return adapter(input);
     };
     Entry entry{info.keyEnv, info.defaultBaseUrl, build};
     if (translates)

@@ -34,6 +34,19 @@ UserSettings::UserSettings(const ApiCatalog &catalog, const QHash<QString, QStri
     const auto oldDictionary = store.value("english", false).toBool() ? "free-dictionary" : "openai-responses";
     active.dictionary = store.value("dictionaryId", oldDictionary).toString();
     active.model = store.value("model", active.model).toString();
+#ifndef Q_OS_ANDROID
+    auto &history = active.history;
+    bool ok;
+    const auto limit = store.value("history/limit").toInt(&ok);
+    if (ok && limit >= 0 && limit <= HistoryPolicy::maximum)
+        history.limit = limit;
+    const auto eviction = store.value("history/eviction").toString();
+    if (HistoryPolicy::policies.contains(eviction))
+        history.eviction = eviction;
+    history.allowModel = store.value("history/allowModel").toBool();
+    history.embeddingModel = store.value("history/embeddingModel").toString().trimmed();
+    history.rerankModel = store.value("history/rerankModel").toString().trimmed();
+#endif
     SettingsPatch policy;
     policy.glossaryStrategy = store.value("glossaryStrategy").toString();
     policy.sourceTolerance = store.value("sourceTolerance").toString();
@@ -89,6 +102,23 @@ bool UserSettings::setLogLevel(const QString &level)
     return true;
 }
 
+bool UserSettings::setHistory(int limit, const QString &eviction, bool allowModel)
+{
+    if (limit < 0 || limit > HistoryPolicy::maximum || !HistoryPolicy::policies.contains(eviction))
+        return false;
+    AppSettings store;
+    store.setValue("history/limit", limit);
+    store.setValue("history/eviction", eviction);
+    store.setValue("history/allowModel", allowModel);
+    store.sync();
+    if (store.status() != QSettings::NoError)
+        return false;
+    active.history.limit = limit;
+    active.history.eviction = eviction;
+    active.history.allowModel = allowModel;
+    return true;
+}
+
 bool UserSettings::usesApiKey(const Settings &values) const
 {
     if (catalog.offline(values))
@@ -123,6 +153,8 @@ tl::expected<Settings, QString> UserSettings::edited(const SettingsPatch &patch,
     }
     next.dictionary = patch.dictionaryId.value_or(active.dictionary);
     next.model = patch.model.value_or(active.model);
+    next.history.embeddingModel = patch.embeddingModel.value_or(active.history.embeddingModel).trimmed();
+    next.history.rerankModel = patch.rerankModel.value_or(active.history.rerankModel).trimmed();
     updatePolicy(next.translationPolicy, patch);
     if (patch.reasoningEffort
         && catalog.capabilities(View::Translation, next.translator).testFlag(Capability::ReasoningEffort)) {
@@ -163,6 +195,10 @@ QString UserSettings::save()
     store.setValue("language", active.language);
     store.setValue("ocr", active.ocrLanguages);
     store.setValue("model", active.model);
+#ifndef Q_OS_ANDROID
+    store.setValue("history/embeddingModel", active.history.embeddingModel);
+    store.setValue("history/rerankModel", active.history.rerankModel);
+#endif
     store.setValue("glossaryStrategy", active.translationPolicy.strategy);
     store.setValue("sourceTolerance", active.translationPolicy.sourceTolerance);
     store.setValue("sequentialThinking", active.translationPolicy.sequentialThinking);

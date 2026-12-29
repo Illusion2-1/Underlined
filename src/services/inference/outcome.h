@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/domain/lookupresult.h"
+#include "tools/tool.h"
 #include <QJsonObject>
 #include <variant>
 
@@ -19,5 +20,5 @@ struct Failure {
     const char *reason;
     bool retryable = false;
 };
-using Outcome = std::variant<ToolReply, Correction, LookupOutput, Failure>;
+using Outcome = std::variant<ToolReply, HistorySearch, Correction, LookupOutput, Failure>;
 }

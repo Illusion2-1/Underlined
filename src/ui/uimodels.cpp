@@ -55,6 +55,11 @@ QVariantMap glossary(const GlossaryService &terms, const QString &translator)
             {"supportsEffort", terms.canSetEffort()}};
 }
 
+QString offlineLanguage(const QString &code)
+{
+    return code == "en" ? QString("EN-US") : code.toUpper();
+}
+
 static QVariantList offlinePairs(const OfflineModels *models, const QVariantList &targets)
 {
     if (!models)
@@ -65,12 +70,9 @@ static QVariantList offlinePairs(const OfflineModels *models, const QVariantList
         const auto target = item.toMap();
         labels.insert(target.value("id").toString(), target.value("label").toString());
     }
-    const auto language = [](const QString &code) {
-        return code == "en" ? QString("EN-US") : code.toUpper();
-    };
     for (const auto &pair : models->pairs()) {
-        const auto source = language(pair.source);
-        const auto target = language(pair.target);
+        const auto source = offlineLanguage(pair.source);
+        const auto target = offlineLanguage(pair.target);
         pairs.append(QVariantMap{{"id", pair.id()}, {"bytes", pair.bytes},
                                  {"source", source}, {"target", target},
                                  {"label", labels.value(source, source) + " → " + labels.value(target, target)}});
@@ -135,6 +137,7 @@ QVariantMap preferences(const Settings &settings, const ApiCatalog &catalog, con
             {"sourceTolerance", settings.translationPolicy.sourceTolerance},
             {"sequentialThinking", settings.translationPolicy.sequentialThinking},
             {"loopConfirm", settings.translationPolicy.loopConfirm},
+            {"embeddingModel", settings.history.embeddingModel}, {"rerankModel", settings.history.rerankModel},
             {"uiLanguages", languages.options("ui")}, {"uiLanguage", languages.uiLanguage()},
             {"sources", languages.options("sources")}, {"sourceLanguage", settings.sourceLanguage},
             {"targets", targets}, {"ocrOptions", languages.options("ocr")},

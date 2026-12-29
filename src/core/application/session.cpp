@@ -88,7 +88,7 @@ Session::Session(Capture &capture, const RequestFactory &factory, GlossaryServic
     });
 }
 
-void Session::begin(CaptureMode mode, const Settings &settings)
+void Session::begin(CaptureMode mode, const Settings &settings, std::shared_ptr<HistoryReader> history)
 {
     dismiss();
     sessionId = generation;
@@ -98,6 +98,8 @@ void Session::begin(CaptureMode mode, const Settings &settings)
     captureMode = mode;
     phase = Phase::Selecting;
     query = {View::Translation, {}, settings};
+    if (settings.history.allowModel && settings.history.limit > 0)
+        query.history = std::move(history);
     capabilities = factory.translationCapabilities(settings.translator);
     if (mode == CaptureMode::Image && !capabilities.testFlag(Capability::ImageInput))
         return show(qtTrId("error.service"), ResultState::Failed);
@@ -252,7 +254,7 @@ void Session::accept(LookupResult result, bool retryable)
         cache.translation = result->translation;
         if (glossary && query.glossary.enabled)
             glossary->record(query.text, result->observations);
-        emit translated();
+        emit translated(query.text, cache.translation);
     }
     if (!result->entries.isEmpty() && cache.entries.isEmpty())
         cache.entries = result->entries;

@@ -22,6 +22,8 @@ SettingsPatch SettingsPatch::fromForm(const QVariantMap &values)
     patch.dictionaryId = text("dictionaryId");
     patch.offlineModel = text("offlineModel");
     patch.model = text("model");
+    patch.embeddingModel = text("embeddingModel");
+    patch.rerankModel = text("rerankModel");
     patch.reasoningEffort = text("reasoningEffort");
     patch.sourceLanguage = text("sourceLanguage");
     patch.language = text("language");

@@ -16,7 +16,8 @@ ApplicationWindow {
     font.pixelSize: 14
     property bool editing: false
     property bool browsingGlossary: false
-    readonly property int pageIndex: browsingGlossary ? 2 : editing ? 1 : 0
+    property bool browsingHistory: false
+    readonly property int pageIndex: browsingHistory ? 3 : browsingGlossary ? 2 : editing ? 1 : 0
     property real slide: pageIndex
     Behavior on slide { NumberAnimation { duration: 230; easing.type: Easing.OutCubic } }
     readonly property string uiLanguage: controller.preferences.uiLanguage
@@ -47,7 +48,7 @@ ApplicationWindow {
         }
         Rectangle {
             anchors { right: parent.right; rightMargin: 36; verticalCenter: parent.verticalCenter }
-            width: 269; height: 40; radius: 11; color: "#f0f2f7"
+            width: 356; height: 40; radius: 11; color: "#f0f2f7"
             Rectangle {
                 objectName: "navIndicator"
                 width: 87; height: 32; y: 4; x: 4 + 87 * root.slide
@@ -56,7 +57,7 @@ ApplicationWindow {
             Row {
                 anchors.centerIn: parent
                 Repeater {
-                    model: [qsTrId("nav.dashboard"), qsTrId("nav.settings"), qsTrId("nav.glossary")]
+                    model: [qsTrId("nav.dashboard"), qsTrId("nav.settings"), qsTrId("nav.glossary"), qsTrId("nav.history")]
                     delegate: AbstractButton {
                         id: tab
                         required property string modelData
@@ -71,6 +72,7 @@ ApplicationWindow {
                         }
                         objectName: "tab-" + index
                         onClicked: {
+                            root.browsingHistory = index === 3
                             root.browsingGlossary = index === 2
                             root.editing = index === 1
                         }
@@ -117,8 +119,17 @@ ApplicationWindow {
             x: 36 + pages.width * (2 - root.slide)
             width: pages.width - 72
             height: pages.height
-            visible: root.slide > 1 || root.browsingGlossary
+            visible: (root.slide > 1 && root.slide < 3) || root.browsingGlossary
             enabled: root.browsingGlossary
+            controller: root.controller
+        }
+        HistoryPanel {
+            objectName: "historyPanel"
+            x: 36 + pages.width * (3 - root.slide)
+            width: pages.width - 72
+            height: pages.height
+            visible: root.slide > 2 || root.browsingHistory
+            enabled: root.browsingHistory
             controller: root.controller
         }
     }

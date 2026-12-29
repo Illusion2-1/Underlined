@@ -93,7 +93,8 @@ Inference::Outcome Codec::complete(const QJsonDocument &response)
     // Retain the original text or image once. Corrections reuse the last clean
     // history and never replay a rejected final translation as a tool call.
     auto outcome = run.advance(calls);
-    if (const auto *reply = std::get_if<Inference::ToolReply>(&outcome)) {
+    const auto *reply = std::get_if<Inference::ToolReply>(&outcome);
+    if (reply || std::holds_alternative<Inference::HistorySearch>(outcome)) {
         if (calls.size() != 1 || callId.isEmpty() || unexpected)
             return run.invalid("error.tool");
         if (history.isEmpty())
@@ -101,10 +102,18 @@ Inference::Outcome Codec::complete(const QJsonDocument &response)
         for (const QJsonValue item : items)
             if (item["type"] == "reasoning" || item["type"] == "function_call")
                 history.append(item);
-        const auto output = QJsonDocument(reply->output).toJson(QJsonDocument::Compact);
-        history.append(QJsonObject{{"type", "function_call_output"}, {"call_id", callId},
-                                   {"output", QString::fromUtf8(output)}});
+        pendingCall = callId;
+        if (reply)
+            appendOutput(reply->output);
     }
     return outcome;
+}
+
+void Codec::appendOutput(const QJsonObject &output)
+{
+    const auto bytes = QJsonDocument(output).toJson(QJsonDocument::Compact);
+    history.append(QJsonObject{{"type", "function_call_output"}, {"call_id", pendingCall},
+                               {"output", QString::fromUtf8(bytes)}});
+    pendingCall.clear();
 }
 }

@@ -10,12 +10,14 @@ struct GlossaryTranslation { QString text; };
 struct Candidate { QString source; QString context; bool confirmedName; };
 struct Candidates { QList<Candidate> terms; };
 struct ThinkingStep { QString note; int number; int total; bool more; };
+struct HistorySearch { QString query; bool remote; };
 struct DraftAction {
     enum Type { View, Edit, Confirm } type;
     QString uuid;
     QString text;
 };
-using ToolValue = std::variant<Translation, DictionaryEntry, GlossaryTranslation, Candidates, ThinkingStep, DraftAction>;
+using ToolValue = std::variant<Translation, DictionaryEntry, GlossaryTranslation, Candidates, ThinkingStep,
+                               DraftAction, HistorySearch>;
 using DecodedTool = tl::expected<ToolValue, const char *>;
 
 struct ToolSpec {
@@ -30,6 +32,8 @@ const ToolSpec &writeDictionary();
 const ToolSpec &writeGlossary();
 const ToolSpec &lookupGlossary();
 const ToolSpec &sequentialThinking();
+const ToolSpec &localHistory();
+const ToolSpec &semanticHistory();
 const ToolSpec &viewDraft();
 const ToolSpec &editDraft();
 const ToolSpec &confirmDraft();

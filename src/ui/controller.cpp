@@ -3,7 +3,9 @@
 #include "uimodels.h"
 #include "core/log.h"
 #include "storage/glossaryfile.h"
+#include "storage/sqlitehistory.h"
 #include <QClipboard>
+#include <QDateTime>
 #include <QDesktopServices>
 #include <QDir>
 #include <QGuiApplication>
@@ -17,6 +19,11 @@ Controller::Controller(Session &session, GlossaryService &terms,
       credentials(this->catalog, std::move(vault)), config(this->catalog, credentials.initialKeys()),
       tracker(this->catalog), settingsFlow(config, credentials, session, terms, tracker)
 {
+#ifndef Q_OS_ANDROID
+    history = std::make_shared<SqliteHistory>();
+    if (!history->configure(config.current().history))
+        Log::write(Log::Warning, "history.open_failed");
+#endif
     for (const auto &info : catalog.services) {
         if (info.chatgpt) {
             account = info.chatgpt;
@@ -52,7 +59,19 @@ Controller::Controller(Session &session, GlossaryService &terms,
     connect(&tracker, &UsageTracker::usageChanged, this, &Controller::usageChanged);
     connect(&tracker, &UsageTracker::quotasChanged, this, &Controller::quotasChanged);
     connect(&session, &Session::measured, &tracker, &UsageTracker::record);
-    connect(&session, &Session::translated, this, [this] {
+    connect(&session, &Session::translated, this, [this](const QString &source, const QString &translation) {
+        const auto &settings = config.current();
+        if (history && settings.history.limit && !source.isEmpty()) {
+            auto from = settings.sourceLanguage;
+            auto target = settings.language;
+            if (this->catalog.offline(settings)) {
+                from = UiModels::offlineLanguage(settings.offlineModel.section('_', 0, 0));
+                target = UiModels::offlineLanguage(settings.offlineModel.section('_', 1));
+            }
+            if (!history->record(source, translation, from, target))
+                Log::write(Log::Warning, "history.write_failed");
+            emit historyChanged();
+        }
         ++completed;
         emit countChanged();
     });
@@ -64,6 +83,63 @@ Controller::Controller(Session &session, GlossaryService &terms,
         currentResult = ResultModel(data);
         emit resultChanged();
     });
+}
+
+void Controller::begin(CaptureMode mode)
+{
+    session.begin(mode, config.current(), history);
+}
+
+QVariantMap Controller::historySettings() const
+{
+    const auto &policy = config.current().history;
+    return {{"limit", policy.limit}, {"maximum", HistoryPolicy::maximum}, {"eviction", policy.eviction},
+            {"allowModel", policy.allowModel}, {"available", history && history->available()}};
+}
+
+QVariantList Controller::historyEntries() const
+{
+    QVariantList rows;
+    if (history) {
+        for (const auto &entry : history->entries())
+            rows.append(QVariantMap{{"id", entry.id}, {"source", entry.source}, {"translation", entry.translation},
+                                    {"from", entry.from}, {"target", entry.target},
+                                    {"time", QDateTime::fromMSecsSinceEpoch(entry.timestamp)}});
+    }
+    return rows;
+}
+
+bool Controller::setHistory(int limit, const QString &eviction, bool allowModel)
+{
+    if (!history || credentials.busy() || !config.setHistory(limit, eviction, allowModel))
+        return false;
+    session.dismiss();
+    const bool ok = history->configure(config.current().history);
+    emit historyChanged();
+    return ok;
+}
+
+bool Controller::readHistory(qint64 id)
+{
+    return history && history->touch({id});
+}
+
+bool Controller::removeHistory(qint64 id)
+{
+    if (!history || !history->remove(id))
+        return false;
+    session.dismiss();
+    emit historyChanged();
+    return true;
+}
+
+bool Controller::clearHistory()
+{
+    if (!history || !history->clear())
+        return false;
+    session.dismiss();
+    emit historyChanged();
+    return true;
 }
 
 QVariantList Controller::usage() const

@@ -2,11 +2,13 @@
 
 #include "terminology.h"
 #include "translationpolicy.h"
+#include "core/ports/history.h"
 #include <QFlags>
 #include <QHash>
 #include <QPoint>
 #include <QString>
 #include <QStringList>
+#include <memory>
 #include <optional>
 #include <tl/expected.hpp>
 
@@ -41,6 +43,7 @@ struct Settings {
     bool closeOnClickOutside = false;
     QHash<QString, QString> reasoningEfforts;
     TranslationPolicy translationPolicy;
+    HistoryPolicy history;
     inline static const QStringList effortLevels{"none", "minimal", "low", "medium", "high", "xhigh", "max"};
 };
 
@@ -54,6 +57,7 @@ struct Lookup {
     Terminology glossary;
     std::optional<TermResolutionInput> resolution;
     QByteArray jpeg;
+    std::shared_ptr<HistoryReader> history;
 
     bool wantsBoth(Capabilities capabilities) const
     {

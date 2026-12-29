@@ -28,6 +28,11 @@ InferenceRun::InferenceRun(const InferenceInput &input)
         current.tools.specs.append(&writeDictionary());
         current.tools.parallel = true;
     }
+    if (input.history && input.jpeg.isEmpty()) {
+        current.tools.specs.append(&localHistory());
+        if (input.canSearchRemote())
+            current.tools.specs.append(&semanticHistory());
+    }
     if (loop)
         current.preview = PreviewMode::TranslationOnly;
     else if (constraints.sourceTolerance != "strict")
@@ -158,6 +163,14 @@ Outcome InferenceRun::advance(const QList<ToolCall> &calls)
     case Stage::Review:
         return review(first);
     case Stage::Writing:
+        if (const auto *search = std::get_if<HistorySearch>(&first)) {
+            if (decoded->size() != 1)
+                return invalid("error.unexpectedTool");
+            current.tools.specs.removeAll(&localHistory());
+            current.tools.specs.removeAll(&semanticHistory());
+            current.instructions += " History search is complete. Now write the requested output.";
+            return *search;
+        }
         if (loop)
             return review(first);
         [[fallthrough]];

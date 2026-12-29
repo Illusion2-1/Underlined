@@ -27,7 +27,7 @@ class Session final : public QObject
     Q_OBJECT
 public:
     Session(Capture &capture, const RequestFactory &factory, GlossaryService *glossary = nullptr);
-    void begin(CaptureMode mode, const Settings &settings);
+    void begin(CaptureMode mode, const Settings &settings, std::shared_ptr<HistoryReader> history = {});
     void toggle();
     void retry();
     void dismiss();
@@ -35,7 +35,7 @@ signals:
     void present(Presentation data);
     void hidden();
     void status(QString message);
-    void translated();
+    void translated(QString source, QString translation);
     void measured(RequestUsage usage);
 private:
     enum class Phase { Idle, Selecting, Reading, Waiting, Showing, Retryable };

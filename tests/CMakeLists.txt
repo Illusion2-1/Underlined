@@ -26,6 +26,7 @@ set_tests_properties(offline PROPERTIES TIMEOUT 260)
 underlined_test(glossary services/test_glossary.cpp underlined_services underlined_storage Qt6::Sql)
 underlined_test(inference services/test_inference.cpp underlined_inference)
 underlined_test(responses services/test_responses.cpp underlined_services)
+underlined_test(history services/test_history.cpp underlined_services underlined_storage)
 underlined_test(chatgpt services/test_chatgpt.cpp underlined_services underlined_storage MbedTLS::mbedcrypto)
 underlined_test(desktop desktop/test_desktop.cpp underlined_desktop)
 underlined_test(uimodels ui/test_uimodels.cpp underlined_storage underlined_ui)
@@ -33,6 +34,7 @@ underlined_test(settings ui/test_settings.cpp underlined_services underlined_sto
 target_compile_definitions(test_settings PRIVATE TEST_CMAKE="${CMAKE_COMMAND}"
     TEST_PRESET_VALIDATOR="${PROJECT_SOURCE_DIR}/cmake/ValidatePresets.cmake")
 underlined_test(ui ui/test_ui.cpp underlined_services underlined_storage underlined_desktop_ui underlined_uiplugin)
+set_tests_properties(ui PROPERTIES TIMEOUT 25)
 add_test(NAME popup_fractional_scale COMMAND test_ui popupResize)
 set_tests_properties(popup_fractional_scale PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_SCALE_FACTOR=1.7"

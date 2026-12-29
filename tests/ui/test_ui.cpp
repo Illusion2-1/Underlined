@@ -110,6 +110,7 @@ private slots:
         AppSettings().clear();
         QFile::remove(AppSettings::directory() + "/chatgpt.json");
         QFile::remove(AppSettings::directory() + "/glossaries.sqlite");
+        QFile::remove(AppSettings::directory() + "/history.sqlite");
         QSettings().clear();
         qunsetenv("OPENAI_API_KEY");
     }
@@ -1529,6 +1530,101 @@ private slots:
         QCOMPARE(status()["resolving"].toInt(), 0);
         QVERIFY(!panel->property("hasCandidates").toBool());
         QCOMPARE(glossary.lookup("boat").matches.first().translation, "船");
+    }
+
+    void translationHistory()
+    {
+        FakeCapture capture;
+        FakeFactory factory;
+        FakeNetwork network;
+        const auto services = makeApiFactory(network);
+        SqliteGlossary repository;
+        GlossaryService glossary(factory, repository);
+        Session session(capture, factory, &glossary);
+        Controller controller(session, glossary, services.catalog());
+        QVERIFY(!controller.historySettings()["allowModel"].toBool());
+        controller.begin(CaptureMode::Text);
+        capture.select("ignored");
+        QVERIFY(!factory.calls.last().history);
+        emit factory.current->finished(tl::make_unexpected(QString("failure")));
+        QVERIFY(controller.historyEntries().isEmpty());
+        controller.begin(CaptureMode::Text);
+        capture.select("stone");
+        emit factory.current->finished(LookupOutput{"石头"});
+        controller.begin(CaptureMode::Ocr);
+        capture.select("Eos sent one last signal.");
+        emit factory.current->finished(LookupOutput{"曙光号发出了最后一个信号。"});
+        controller.dismiss();
+        QCOMPARE(controller.historyEntries().size(), 2);
+
+        ScreenCapture screen;
+        TestShortcuts keys;
+        DesktopActions desktop(controller, screen, keys);
+        QQmlApplicationEngine engine;
+        loadDesktop(engine, controller, desktop);
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *root = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(root && QTest::qWaitForWindowExposed(root));
+        auto item = [root](const QString &name) { return findItem(root->contentItem(), name); };
+        auto click = [&](const QString &name) {
+            auto *button = item(name);
+            QVERIFY2(button && button->isVisible() && button->isEnabled(), qPrintable(name));
+            QTest::mouseClick(root, Qt::LeftButton, {}, button->mapToScene(button->boundingRect().center()).toPoint());
+        };
+        click("tab-3");
+        QTRY_COMPARE(root->property("slide").toDouble(), 3.0);
+        QCOMPARE(item("historyList")->property("count").toInt(), 2);
+        if (qEnvironmentVariableIsSet("UNDERLINED_PREVIEW"))
+            root->grabWindow().save("history.png");
+        root->resize(730, 580);
+        QTRY_COMPARE(item("historyPanel")->width(), 658);
+        item("historySearch")->setProperty("text", "STONE");
+        QTRY_COMPARE(item("historyList")->property("count").toInt(), 1);
+        QTRY_COMPARE(item("historyTranslation")->property("text").toString(), "石头");
+        click("historySettings");
+        QTRY_VERIFY(item("historyLimit") && item("historyLimit")->isVisible());
+        item("historyLimit")->setProperty("value", 1);
+        item("historyEviction")->setProperty("currentIndex", 1);
+        item("historyAllowModel")->setProperty("checked", true);
+        if (qEnvironmentVariableIsSet("UNDERLINED_PREVIEW")) {
+            QTest::qWait(100);
+            root->grabWindow().save("history-settings.png");
+        }
+        click("historySave");
+        QTRY_COMPARE(controller.historyEntries().size(), 1);
+        QCOMPARE(controller.historySettings()["eviction"].toString(), "LRU");
+        controller.begin(CaptureMode::Text);
+        capture.select("stone");
+        QVERIFY(factory.calls.last().history);
+        controller.dismiss();
+        click("tab-1");
+        QTRY_COMPARE(root->property("slide").toDouble(), 1.0);
+        QVERIFY(item("embeddingModel")->isVisible());
+        item("embeddingModel")->setProperty("text", "embed");
+        item("rerankModel")->setProperty("text", "rank");
+        click("save");
+        QTRY_COMPARE(controller.preferences()["embeddingModel"].toString(), "embed");
+        QTRY_COMPARE(root->property("slide").toDouble(), 0.0);
+        controller.apply({{"uiLanguage", "en"}});
+        click("tab-3");
+        QTRY_COMPARE(root->property("slide").toDouble(), 3.0);
+        click("historySettings");
+        QTRY_VERIFY(item("historySave") && item("historySave")->isVisible());
+        if (qEnvironmentVariableIsSet("UNDERLINED_PREVIEW")) {
+            QTest::qWait(100);
+            root->grabWindow().save("history-settings-en.png");
+        }
+        QVERIFY(item("historySave")->mapToScene({0, item("historySave")->height()}).y() < root->height());
+        UserSettings restored(services.catalog(), {});
+        QCOMPARE(restored.current().history.rerankModel, "rank");
+        QCOMPARE(restored.current().history.limit, 1);
+        QVERIFY(restored.current().history.allowModel);
+        QVERIFY(controller.setHistory(2, "FIFO", false));
+        controller.begin(CaptureMode::Text);
+        capture.select("private");
+        QVERIFY(!factory.calls.last().history);
+        QVERIFY(controller.clearHistory());
+        QVERIFY(controller.historyEntries().isEmpty());
     }
 
     void glossaries()

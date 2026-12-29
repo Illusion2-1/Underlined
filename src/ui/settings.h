@@ -15,6 +15,7 @@ public:
     const Languages &languages() const { return languageCatalog; }
     QString logLevel() const { return preferredLogLevel; }
     bool setLogLevel(const QString &level);
+    bool setHistory(int limit, const QString &eviction, bool allowModel);
     bool usesApiKey(const Settings &values) const;
     tl::expected<Settings, QString> edited(const SettingsPatch &patch, const OfflineModels *models) const;
     bool setupNeeded() const;

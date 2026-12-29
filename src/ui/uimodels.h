@@ -12,6 +12,7 @@ struct Settings;
 
 // Read-only projections for QML. Credentials are represented by status flags only.
 namespace UiModels {
+QString offlineLanguage(const QString &code);
 QVariantList dictionary(const QList<DictionaryEntry> &entries);
 QVariantMap glossary(const GlossaryService &terms, const QString &translator);
 QVariantMap preferences(const Settings &settings, const ApiCatalog &catalog, const Languages &languages,

@@ -1,5 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
+import QtQuick.Controls.Basic
 import QtQuick.Layouts
 
 ColumnLayout {
@@ -7,10 +8,15 @@ ColumnLayout {
     required property SettingsDraft editor
 
     function values(): var {
-        return {
+        const options = {
             glossaryStrategy: strategy.currentValue, sourceTolerance: tolerance.currentValue,
             sequentialThinking: thinking.checked, loopConfirm: review.checked
         }
+        if (models.visible) {
+            options.embeddingModel = embedding.text.trim()
+            options.rerankModel = rerank.text.trim()
+        }
+        return options
     }
 
     visible: !!editor.translator?.inference && (!editor.mobile || editor.advanced)
@@ -67,4 +73,36 @@ ColumnLayout {
         checked: policy.editor.config.loopConfirm
     }
     SettingsControls.Hint { visible: !policy.editor.mobile; text: qsTrId("settings.reviewHint") }
+    component ModelField: TextField {
+        Layout.fillWidth: true
+        implicitHeight: 40
+        leftPadding: 12; rightPadding: 12
+        font.pixelSize: 14; color: "#1e2841"; placeholderTextColor: "#8490a7"
+        placeholderText: qsTrId("settings.modelId")
+        selectByMouse: true
+        onTextEdited: policy.editor.edit()
+        background: Rectangle {
+            radius: 9; color: "#f9fafe"; border.color: parent.activeFocus ? "#5149dd" : "#dfe4ef"
+        }
+    }
+    ColumnLayout {
+        id: models
+        Layout.fillWidth: true
+        visible: !policy.editor.mobile && !policy.editor.preset && !!policy.editor.translator?.key
+        spacing: 7
+        SettingsControls.Divider {}
+        SettingsControls.Caption { text: qsTrId("history.embedding") }
+        ModelField {
+            id: embedding
+            objectName: "embeddingModel"
+            text: policy.editor.config.embeddingModel
+        }
+        SettingsControls.Caption { text: qsTrId("history.rerank") }
+        ModelField {
+            id: rerank
+            objectName: "rerankModel"
+            text: policy.editor.config.rerankModel
+        }
+        SettingsControls.Hint { text: qsTrId("history.apiHint") }
+    }
 }

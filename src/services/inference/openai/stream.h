@@ -2,6 +2,7 @@
 
 #include "codec.h"
 #include "preview.h"
+#include "../historylookup.h"
 #include "services/network/httprequester.h"
 #include <QPointer>
 
@@ -30,6 +31,7 @@ private:
 
     QNetworkAccessManager &network;
     Codec codec;
+    std::unique_ptr<Inference::HistoryLookup> history;
     Preview draft;
     const Route route;
     const bool translating;
