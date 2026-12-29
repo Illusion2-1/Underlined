@@ -208,7 +208,13 @@ Item {
         parent: Overlay.overlay
         anchors.centerIn: parent
         modal: true; padding: 22
-        palette.highlight: "#5149dd"
+        // Keep the Basic controls and their popup on the same light palette as the sheet.
+        palette.window: "white"; palette.base: "white"
+        palette.text: "#202a42"; palette.windowText: "#202a42"; palette.buttonText: "#202a42"
+        palette.disabled.windowText: "#68738a"
+        palette.dark: "#475571"; palette.mid: "#aab5cd"
+        palette.light: "#efeeff"; palette.midlight: "#dedbff"
+        palette.highlight: "#5149dd"; palette.highlightedText: "white"
         background: Rectangle { radius: 16; color: "white"; border.color: "#dfe4ee" }
         header: LabelText {
             padding: 22; bottomPadding: 0
@@ -275,6 +281,7 @@ Item {
                     id: eviction
                     objectName: "historyEviction"
                     model: ["FIFO", "LRU", "LFU"]
+                    palette.highlightedText: "#433acb"
                     implicitWidth: 144; implicitHeight: 38
                     Accessible.name: qsTrId("history.eviction")
                     leftPadding: 12

@@ -14,9 +14,11 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QPalette>
 #include <QQmlApplicationEngine>
 #include <QQuickWindow>
 #include <QQuickItem>
+#include <QScopeGuard>
 #include <QStandardPaths>
 #include <QtTest>
 
@@ -1534,6 +1536,15 @@ private slots:
 
     void translationHistory()
     {
+        const auto original = QGuiApplication::palette();
+        const auto restore = qScopeGuard([original] { QGuiApplication::setPalette(original); });
+        auto dark = original;
+        for (auto role : {QPalette::Text, QPalette::WindowText, QPalette::ButtonText})
+            dark.setColor(role, Qt::white);
+        for (auto role : {QPalette::Base, QPalette::Window, QPalette::Button})
+            dark.setColor(role, Qt::black);
+        QGuiApplication::setPalette(dark);
+
         FakeCapture capture;
         FakeFactory factory;
         FakeNetwork network;
@@ -1583,6 +1594,12 @@ private slots:
         QTRY_COMPARE(item("historyTranslation")->property("text").toString(), "石头");
         click("historySettings");
         QTRY_VERIFY(item("historyLimit") && item("historyLimit")->isVisible());
+        for (const auto *name : {"historyLimit", "historyEviction", "historyAllowModel"}) {
+            auto *content = item(name)->property("contentItem").value<QQuickItem *>();
+            QVERIFY(content);
+            const auto ink = content->property("color").value<QColor>();
+            QVERIFY2(ink.isValid() && ink.lightness() < 128, name);
+        }
         item("historyLimit")->setProperty("value", 1);
         item("historyEviction")->setProperty("currentIndex", 1);
         item("historyAllowModel")->setProperty("checked", true);
