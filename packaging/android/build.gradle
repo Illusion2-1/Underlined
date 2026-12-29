@@ -86,5 +86,8 @@ android {
 }
 
 androidComponents.onVariants(androidComponents.selector().withBuildType('release')) { variant ->
+    // Compress distributable APKs. Android extracts native libraries at install time.
+    variant.packaging.jniLibs.useLegacyPackaging.set(true)
+    variant.packaging.dex.useLegacyPackaging.set(true)
     variant.packaging.jniLibs.excludes.add('**/libplugins_qmltooling_*.so')
 }

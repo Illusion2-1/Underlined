@@ -6,6 +6,18 @@ tools="${ANDROID_SDK_ROOT}/build-tools/36.0.0"
 files=$(unzip -Z1 "$apk")
 resources=$("$tools/aapt2" dump resources "$apk")
 
+# Compressed libraries cannot be loaded directly from the APK.
+manifest=$("$tools/aapt2" dump xmltree "$apk" --file AndroidManifest.xml)
+grep -q 'android:extractNativeLibs(.*)=true' <<< "$manifest" || {
+    echo "Release APK must extract native libraries at install time" >&2
+    exit 1
+}
+LC_ALL=C unzip -lv "$apk" | awk '
+    $NF ~ /\.(so|dex)$/ && $2 !~ /^Defl/ { print "Uncompressed release entry:", $NF; failed = 1 }
+    $NF ~ /\.rcc$/ && $2 != "Stored" { print "Compressed Qt resource:", $NF; failed = 1 }
+    END { exit failed }
+'
+
 require() {
     grep -Fq -- "$1" <<< "$files" || { echo "Missing from APK: $1" >&2; exit 1; }
 }
