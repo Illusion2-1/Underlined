@@ -182,8 +182,12 @@ GlossaryView {
             ScrollIndicator.vertical: ScrollIndicator {}
             header: ColumnLayout {
                 width: list.width - 40; x: 20; spacing: 8
-                // A newly activated book can wrap onto extra lines after the list resets.
-                onHeightChanged: if (list.contentY < y + height) Qt.callLater(list.positionViewAtBeginning)
+                // A model reset briefly puts the header on screen before the scroll offset is restored.
+                function alignHeader() {
+                    if (list.contentY < y + height)
+                        list.positionViewAtBeginning()
+                }
+                onHeightChanged: if (list.contentY < y + height) Qt.callLater(alignHeader)
                 Note { visible: !!text; text: page.status.error; color: MobileStyle.danger }
                 Note {
                     visible: !page.active; Layout.topMargin: 16
@@ -234,7 +238,8 @@ GlossaryView {
                                 color: MobileStyle.ink; font.pixelSize: MobileStyle.body; font.weight: Font.DemiBold
                             }
                             Note {
-                                text: row.modelData.translation; elide: Text.ElideRight; maximumLineCount: 1
+                                text: row.modelData.translations || row.modelData.translation
+                                elide: Text.ElideRight; maximumLineCount: 1
                                 horizontalAlignment: Text.AlignRight; font.pixelSize: MobileStyle.body
                             }
                         }

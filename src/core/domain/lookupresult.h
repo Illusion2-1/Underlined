@@ -35,10 +35,12 @@ struct LookupOutput {
     QString translation;
     QList<DictionaryEntry> entries;
     QList<TermObservation> observations;
+    TermUsage termUsage;
 
     bool operator==(const LookupOutput &other) const
     {
-        return translation == other.translation && entries == other.entries && observations == other.observations;
+        return translation == other.translation && entries == other.entries && observations == other.observations
+            && termUsage == other.termUsage;
     }
 };
 

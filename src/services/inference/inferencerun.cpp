@@ -146,9 +146,10 @@ Outcome InferenceRun::finish(QList<ToolValue> values)
             output.translation = std::move(translation->text);
         else if (auto *entry = std::get_if<DictionaryEntry>(&value))
             output.entries.append(std::move(*entry));
-        else if (auto *term = std::get_if<GlossaryTranslation>(&value))
+        else if (auto *term = std::get_if<GlossaryTranslation>(&value)) {
             output.translation = std::move(term->text);
-        else
+            output.termUsage = std::move(term->usage);
+        } else
             return invalid("error.unexpectedTool");
     }
     if (current.stage != Stage::Writing || output.translation.isEmpty())

@@ -86,6 +86,14 @@ QVariantMap Controller::glossary() const
     return UiModels::glossary(terms, config.current().translator);
 }
 
+bool Controller::saveTerm(int id, const QString &source, const QString &translation, const QVariantMap &usage)
+{
+    if (usage.isEmpty())
+        return terms.saveTerm(id, source, translation);
+    const auto parsed = TermUsage::parse(QJsonObject::fromVariantMap(usage));
+    return parsed && terms.saveTerm(id, source, translation, *parsed);
+}
+
 QVariantMap Controller::glossaryStatus() const
 {
     return {{"resolving", terms.resolving()}, {"failed", terms.failed()}, {"error", terms.error()}};

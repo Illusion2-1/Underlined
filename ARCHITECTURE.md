@@ -244,8 +244,8 @@ QML 加载后，`Controller::startSetup` 调用 `UserSettings::setupNeeded`，�
 
 | 工具 | 必填字段 | 写入位置 |
 | --- | --- | --- |
-| `glossary` | `terms` 数组，每项含 `term`、`context`、`kind` | 当前请求的本地查询及暂存语境 |
-| `write_glossary` | `translation` 为单个词的译法 | 当前定译任务绑定的待定词 |
+| `glossary` | `other_senses` 数组（`term`、`quote`、`sense`）和 `terms` 数组（`term`、`context`、`kind`） | 当前请求的异义命中、本地查询及暂存语境 |
+| `write_glossary` | `translation`、适用语境 `meaning`、有语境依据的附加义项 `alternatives` | 当前定译任务绑定的待定词 |
 | `vector_similarity_rrf` | `query` 为非空短语 | 端侧混合检索历史翻译 |
 | `vectored_sematic_search` | `query` 为非空短语 | 使用独立配置的向量和重排序服务进行语义检索 |
 | `sequential_thinking` | `thought`、`thoughtNumber`、`totalThoughts`、`nextThoughtNeeded` | 本次请求后续轮次的简短翻译记录 |
@@ -274,18 +274,22 @@ QML 加载后，`Controller::startSetup` 调用 `UserSettings::setupNeeded`，�
 
 [桌面端](src/ui/qml/GlossaryPanel.qml)和[移动端](src/ui/qml/MobileGlossary.qml)共用 [GlossaryView](src/ui/qml/GlossaryView.qml) 的筛选、状态、导入预览和导出反馈。桌面端用 `QtQuick.Dialogs` 选择文件；Android 通过 `AndroidInput` 调用系统文档选择器，直接读写获授权的单个 `content://` URI，不需要访问整个存储目录。结果页收词只预填编辑器，原词已存在时打开已有词条，不自动覆盖译法。
 
-[GlossaryFile](src/storage/glossaryfile.cpp) 读写独立的 `underlined.glossary` 版本 1 JSON 文件。[示例文件](examples/glossary.json) 展示了可分享字段。导出按原词条 ID 升序读取活动表的所有语言，保留自动译法冲突时的优先顺序，用 `QSaveFile` 原子保存。导入先检查文件版本、字段、长度、目标语言和重复词条。[GlossaryFlow](src/ui/glossaryflow.cpp) 暂存预览时解析的词条，取消或导入成功后释放。确认后，在同一个 SQLite 事务中创建新表、写入词条并切换活动表。与新建术语表一样，成功后会取消过期的推理任务。
+[GlossaryFile](src/storage/glossaryfile.cpp) 导出 `underlined.glossary` 版本 2 JSON，兼容读取[版本 1](examples/glossary.json)。可选的 `usage` 包含主要译法的适用语境及最多四个附加义项，不含历史摘要、指纹或模型设置。导出按原词条 ID 升序读取活动表的所有语言，保留自动译法冲突时的优先顺序，用 `QSaveFile` 原子保存。导入先检查文件版本、字段、长度、目标语言和重复词条。[GlossaryFlow](src/ui/glossaryflow.cpp) 暂存预览时解析的词条，取消或导入成功后释放。确认后，在同一个 SQLite 事务中创建新表、写入词条并切换活动表。与新建术语表一样，成功后会取消过期的推理任务。
 
-控制器在加载设置、凭据或切换账号时更新 [GlossaryService](src/core/application/glossaryservice.cpp) 的配置。[SqliteGlossary](src/storage/sqliteglossary.cpp) 读写 SQLite 文件 `glossaries.sqlite`。`books` 用部分唯一索引限制活动表数量。`terms` 按术语表、目标语言和原词唯一，空译法表示待定。`contexts` 以词条 ID 外键关联，按词条和规范化选区的 SHA-256 指纹去重，级联删除。每条摘要最长 480 个 UTF-16 单元，每词最多 20 条。列表只加载条数，打开词条或发起定译时才按 ID 读取摘要。
+控制器在加载设置、凭据或切换账号时更新 [GlossaryService](src/core/application/glossaryservice.cpp) 的配置。[SqliteGlossary](src/storage/sqliteglossary.cpp) 读写 SQLite 文件 `glossaries.sqlite`。`books` 用部分唯一索引限制活动表数量。`terms` 按术语表、目标语言和原词唯一，空译法表示待定。`contexts` 以词条 ID 外键关联，按词条和规范化选区的 SHA-256 指纹去重，级联删除。每条摘要最长 480 个 UTF-16 单元，每词最多 20 条。列表只加载条数，编辑、定译和前台辨义时按需读取。
 
-`glossary_models` 按 `(book_id, provider_id)` 保存定译模型和推理强度。首次打开无版本号的旧库时，仓库把所有术语表的非空 `api_model` 和 `chat_model` 分别迁入 `openai-responses` 和 `chatgpt`。旧列保留，后续只使用新表。无版本号和版本 1 的库都会添加默认为空的 `reasoning_effort` 列并将 `PRAGMA user_version` 设为 2，整个升级在一个事务中完成。保存术语表只更新当前支持定译的服务。模型留空沿用当前翻译模型，推理强度留空使用模型默认值。两项都为空时删除该服务的记录。
+`glossary_models` 按 `(book_id, provider_id)` 保存定译模型和推理强度。首次打开无版本号的旧库时，仓库把所有术语表的非空 `api_model` 和 `chat_model` 分别迁入 `openai-responses` 和 `chatgpt`。旧列保留，后续只使用新表。无版本号和版本 1 的库先添加默认为空的 `reasoning_effort` 列。所有旧库（含版本 2）再给 `terms` 添加默认空的 `sense_data` 列，并将 `PRAGMA user_version` 设为 3。升级在一个事务中完成，不改旧行、语境或活动表，不触发定译。保存术语表只更新当前支持定译的服务。模型留空沿用当前翻译模型，推理强度留空使用模型默认值。两项都为空时删除该服务的记录。
+
+[TermUsage](src/core/domain/terminology.h) 将主要译法的适用语境和附加义项作为一组校验，以紧凑 JSON 保存。每个附加义项需有不同的适用语境和译法，分别最多 240 和 320 个 UTF-16 单元。桌面和移动端共用 [GlossarySenses](src/ui/qml/GlossarySenses.qml)。编辑术语表时可一次性从指定表补充语境，按当前语言和来源表的生效词形匹配，只复制主要译法相同且目标尚无语境的已定词，保留摘要顺序及指纹。复制随本次编辑一起提交，不建立跨表依赖。
 
 [GlossarySnapshot](src/core/domain/glossary.cpp) 在 `setEntries` 中一次性接收当前语言的词条，按词形记录生效行号，并按首个 UTF-16 单元记录候选长度。读取时 `find` 只查原词，`effective` 返回考虑词形和冲突优先级后的生效词条。前台匹配与参考词搜索共用扫描逻辑，按长度从大到小尝试，复用 [TermMatch](src/core/domain/terminology.cpp) 的单词边界规则。前台命中后跳过整个范围，参考词搜索保留嵌套和重叠命中。切表、换语言和写后重载都整体替换快照，索引只驻留内存。
 
 词条与后台状态分别通知 [GlossaryPanel](src/ui/qml/GlossaryPanel.qml)。`snapshotChanged` 更新 `controller.glossary` 中的表信息、词条和服务能力。`statusChanged` 更新 `controller.glossaryStatus` 中的 `resolving`、`failed` 和 `error`。仅定译状态变化时，界面复用上一次的词条列表、筛选结果和可定译标记。
 
 1. [Session](src/core/application/session.cpp) 在译文请求前匹配活动表，优先使用同一位置最长的完整匹配。[TermMatch](src/core/domain/terminology.cpp) 保留原文范围，用 `headword` 关联词条。英语名词末词的单复数双向匹配，收词时去掉所有格。已定优先于待定，人工优先于自动，人工分别指定时优先精确拼写，其余冲突按最小词条 ID 选择。匹配、收词、定译和界面共用这套规则，旧行和旧语境保持原样。DeepL 使用 [XML 忽略标签](https://developers.deepl.com/docs/translate/translating-xml) 和编号保护命中范围。编号不可用时尝试按标签内的原词精确匹配。无法定位时保留服务译文，XML 损坏时移除程序添加的标记。只有大模型翻译强制校验固定译法的出现次数。离线引擎仅翻译未命中范围。词典请求不附带术语表。
-2. [InferenceRun](src/services/inference/inferencerun.cpp) 在启用术语表的文本翻译前要求一次批量 `glossary` 调用，最多 32 个候选。[GlossaryDiscovery](src/services/inference/discovery.cpp) 只接收选区内的词和简短语境。三档均可为待定词补充语境，忽略已定词和重复词。`reader` 在推理和入库两处拦截新增，`translator` 只允许新增模型明确标为 `name` 的专名，`innovator` 也接受 `term` 和 `uncertain`。分类仅对当前选区有效，旧表无需迁移。
+2. [InferenceRun](src/services/inference/inferencerun.cpp) 在启用术语表的文本翻译前要求一次批量 `glossary` 调用。仅发送命中词的 `usage`，按原词去重。已定词缺少主义项说明时，`past_context` 提供首条历史摘要作为线索，每词最多 240、每次合计最多 1600 个 UTF-16 单元。模型逐处核对词义和指代，在 `other_senses` 中报告最多 64 处明确不同的用法。[GlossaryDiscovery](src/services/inference/discovery.cpp) 要求原文短引（最长 320 个 UTF-16 单元）在选区中唯一，且只覆盖一处指定词形的已定命中。`sense` 从 1 开始索引本地附加义项，选中后以该译法替代本次主译计数；0 表示按语境自由翻译。按原文位置去重，不写入词库。模型未报告、索引不对应或无法定位时沿用原约束。
+
+   `terms` 另收最多 32 个候选。三档均可为待定词补充语境，忽略已定词和重复词。`reader` 在推理和入库两处拦截新增，`translator` 只允许新增模型明确标为 `name` 的专名，`innovator` 也接受 `term` 和 `uncertain`。分类仅对当前选区有效，旧表无需迁移。
 3. 工具返回固定译法 `translations`、最低出现次数 `required_counts`、可选保留的待定专名 `allowed_verbatim` 和需当场翻译的 `translate_now`。普通译文和草稿共用 [TranslationConstraints](src/services/inference/translationconstraints.cpp)，按长度降序匹配固定译法，再按原文出现次数豁免允许的专名，最后检查其余文字的 Unicode 脚本。`strict` 不豁免任何专名，`names` 只豁免当次标为专名的待定词，两者都要求当场翻译含外文的固定译法。`unchecked` 跳过文字检查，仍校验固定译法。普通模式校验失败最多纠正一次。取消、失败和仅返回词典的响应不会提交语境。有效译文连同 `observations` 回到会话后，每个词条每次选区只写入一条摘要。多轮调用累计流量、请求次数与 Token，划词翻译只计一次。
 4. 达到阈值后，[GlossaryResolver](src/core/application/glossaryresolver.cpp) 使用独立请求器串行处理活动表中当前目标语言的达标词。每次 `Glossary` 推理任务提供一个词、关联摘要、全局描述和可选的 `references`，仅允许 `write_glossary`。优先引用待定词中的已定术语，其次是摘要中提到的术语，再次是含共同单词的术语。最多 8 条，原词与译法合计不超过 1000 个 UTF-16 单元。定译请求单独统计用量，不更新结果框和翻译计数。失败的词保留语境，可手动重试。关闭结果框不影响后台定译，切表、人工编辑、修改服务设置或切换账号会取消过期任务。写回时再次检查活动表、描述、词条 ID、原词、语言和待定状态。
 

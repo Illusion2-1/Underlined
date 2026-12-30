@@ -57,6 +57,14 @@ QVariantMap glossary(const GlossaryService &terms, const QString &translator)
         const auto *effective = data.effective(entry.source);
         QVariantMap row{{u"id"_s, entry.id}, {u"source"_s, entry.source}, {u"translation"_s, effective->translation},
                         {u"automatic"_s, entry.automatic}, {u"contextCount"_s, entry.contextCount}};
+        if (!entry.usage.isEmpty())
+            row.insert(u"usage"_s, entry.usage.toJson().toVariantMap());
+        if (!effective->usage.alternatives.isEmpty()) {
+            QStringList translations{effective->translation};
+            for (const auto &sense : effective->usage.alternatives)
+                translations << sense.translation;
+            row.insert(u"translations"_s, translations.join(QStringLiteral(" / ")));
+        }
         if (effective != &entry) {
             row.insert(u"inheritedFrom"_s, effective->source);
             row.insert(u"savedTranslation"_s, entry.translation);

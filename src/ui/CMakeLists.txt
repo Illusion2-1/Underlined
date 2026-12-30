@@ -10,7 +10,7 @@ set(views
     qml/ChatGptPanel.qml
     qml/OfflinePanel.qml
     qml/SystemSettings.qml
-    qml/UsagePanel.qml qml/QuotaPanel.qml qml/GlossaryView.qml
+    qml/UsagePanel.qml qml/QuotaPanel.qml qml/GlossaryView.qml qml/GlossarySenses.qml
     qml/HistoryView.qml qml/HistoryPreview.qml
     qml/DictionaryView.qml
     qml/ResultBody.qml

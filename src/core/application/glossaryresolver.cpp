@@ -62,7 +62,10 @@ void GlossaryResolver::start(const Lookup &query, TermResolution target)
         job.release()->deleteLater();
         resolving = 0;
         target.translation = result ? result->translation.trimmed() : QString{};
-        usage.failed = target.translation.isEmpty() || target.translation.size() > 320;
+        if (result)
+            target.usage = result->termUsage;
+        usage.failed = target.translation.isEmpty() || target.translation.size() > 320
+            || !target.usage.validFor(target.translation);
         if (usage.failed) {
             failure = result ? qtTrId("error.translationArgs") : result.error();
             markFailed(target.termId);

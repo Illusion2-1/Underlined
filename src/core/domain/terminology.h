@@ -1,13 +1,38 @@
 #pragma once
 
+#include <QJsonObject>
 #include <QMap>
 #include <QStringList>
+#include <optional>
+
+struct TermSense {
+    QString meaning;
+    QString translation;
+
+    bool operator==(const TermSense &other) const
+    { return meaning == other.meaning && translation == other.translation; }
+};
+
+// The primary translation stays on the term, including for non-model providers.
+struct TermUsage {
+    static constexpr int maxAlternatives = 4;
+    QString meaning;
+    QList<TermSense> alternatives;
+
+    bool isEmpty() const { return meaning.isEmpty() && alternatives.isEmpty(); }
+    bool validFor(const QString &primary) const;
+    QJsonObject toJson() const;
+    static std::optional<TermUsage> parse(const QJsonObject &object);
+    bool operator==(const TermUsage &other) const
+    { return meaning == other.meaning && alternatives == other.alternatives; }
+};
 
 struct TermMatch {
     qsizetype offset = 0;
     QString source; // Exact span in this selection, including inflection.
     QString translation; // Empty while collecting context.
     QString headword; // Original glossary key, which need not occur literally.
+    TermUsage usage;
     static QStringList forms(const QString &term);
     static QString withoutPossessive(const QString &term);
     // The caller has already matched a nonempty span of the original text.
@@ -32,6 +57,7 @@ struct Terminology {
     bool enabled = false;
     QString description;
     QList<TermMatch> matches;
+    QMap<QString, QString> examples;
 };
 
 // A separate background task carries summaries, never the full selection.

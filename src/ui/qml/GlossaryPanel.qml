@@ -227,7 +227,7 @@ GlossaryView {
                     Caption {
                         Layout.fillWidth: true; Layout.preferredWidth: 1
                         color: parent.entry?.translation ? "#202a42" : "#5e6b85"
-                        text: parent.entry ? parent.entry.translation || "—" : qsTrId("glossary.translation")
+                        text: parent.entry ? parent.entry.translations || parent.entry.translation || "—" : qsTrId("glossary.translation")
                     }
                     Caption {
                         Layout.preferredWidth: 116
@@ -301,6 +301,7 @@ GlossaryView {
             apiModel.text = item.model || ""
             effort.currentIndex = Math.max(0, page.config.effortLevels.findIndex(m => m.id === item.reasoningEffort))
             chatModel.currentIndex = Math.max(0, models.findIndex(m => m.id === item.model))
+            contextSource.currentIndex = 0
             problem = ""
             open()
             titleField.forceActiveFocus()
@@ -323,7 +324,7 @@ GlossaryView {
             Field { id: titleField; objectName: "glossaryName"; maximumLength: 80 }
             Caption { text: qsTrId("glossary.description") }
             ScrollView {
-                Layout.fillWidth: true; Layout.preferredHeight: 78
+                Layout.fillWidth: true; Layout.preferredHeight: contextSource.visible ? 58 : 78
                 ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
                 background: Rectangle { radius: 9; color: "#f9fafe"; border.color: description.activeFocus ? "#5149dd" : "#dfe4ef" }
                 TextArea {
@@ -372,9 +373,18 @@ GlossaryView {
                     }
                 }
             }
+            RowLayout {
+                visible: editor.bookId > 0 && page.contextSources.length > 1
+                Caption { text: qsTrId("glossary.copyContexts") }
+                Choice {
+                    id: contextSource
+                    objectName: "contextSource"
+                    model: page.contextSources; textRole: "name"
+                }
+            }
             Caption {
                 Layout.fillWidth: true; wrapMode: Text.Wrap; font.pixelSize: 12
-                text: qsTrId("glossary.notice")
+                text: contextSource.currentIndex > 0 ? qsTrId("glossary.copyHint") : qsTrId("glossary.notice")
             }
             Caption { visible: !!text; color: "#b53946"; text: editor.problem; Layout.fillWidth: true }
             RowLayout {
@@ -393,7 +403,8 @@ GlossaryView {
                     onClicked: {
                         if (page.controller.saveGlossary(editor.bookId, titleField.text, description.text,
                                                          threshold.value, page.chat ? chatModel.currentValue || "" : apiModel.text,
-                                                         effort.currentValue || "default", editor.importing)) {
+                                                         effort.currentValue || "default", editor.importing,
+                                                         contextSource.currentValue || 0)) {
                             if (editor.importing)
                                 feedback.show(qsTrId("glossary.imported").arg(titleField.text.trim()), false)
                             editor.close()
@@ -421,6 +432,8 @@ GlossaryView {
             source.text = item.source || ""
             inheritedFrom = item.inheritedFrom || ""
             translation.text = inheritedFrom ? item.savedTranslation : item.translation || ""
+            senses.load(item.usage)
+            senseScroll.contentY = 0
             contexts = termId ? page.controller.termContexts(termId) : []
             problem = ""
             open()
@@ -445,6 +458,26 @@ GlossaryView {
                 Layout.fillWidth: true; wrapMode: Text.Wrap
                 text: qsTrId("glossary.inherited").arg(termEditor.inheritedFrom)
             }
+            Flickable {
+                id: senseScroll
+                Layout.fillWidth: true
+                Layout.preferredHeight: Math.min(contentHeight, termEditor.contexts.length ? 160 : 230)
+                clip: true; boundsBehavior: Flickable.StopAtBounds
+                contentHeight: senses.implicitHeight
+                ScrollBar.vertical: ScrollBar {}
+                function revealField() {
+                    const field = Window.window?.activeFocusItem
+                    if (!field)
+                        return
+                    const y = field.mapToItem(contentItem, 0, 0).y
+                    contentY = Math.max(0, Math.min(y, Math.max(contentY, y + field.height - height)))
+                }
+                GlossarySenses {
+                    id: senses
+                    width: senseScroll.width - 10; mobile: false
+                    onReveal: Qt.callLater(senseScroll.revealField)
+                }
+            }
             Caption {
                 visible: termEditor.contexts.length > 0
                 text: qsTrId("glossary.contexts") + "   ·   " + termEditor.contexts.length
@@ -452,7 +485,7 @@ GlossaryView {
             ListView {
                 objectName: "termContexts"
                 Layout.fillWidth: true
-                Layout.preferredHeight: Math.min(154, contentHeight)
+                Layout.preferredHeight: Math.min(70, contentHeight)
                 visible: count > 0; clip: true; spacing: 8
                 model: termEditor.contexts
                 ScrollBar.vertical: ScrollBar {}
@@ -476,7 +509,7 @@ GlossaryView {
                     primary: true; enabled: !!source.text.trim()
                     text: qsTrId("glossary.save")
                     onClicked: {
-                        if (page.controller.saveTerm(termEditor.termId, source.text, translation.text))
+                        if (page.controller.saveTerm(termEditor.termId, source.text, translation.text, senses.value()))
                             termEditor.close()
                         else
                             termEditor.problem = page.status.error

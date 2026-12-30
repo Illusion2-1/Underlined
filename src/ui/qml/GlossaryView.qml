@@ -19,10 +19,13 @@ Item {
         ? qsTrId("glossary.auto").arg(book.threshold || 3).arg(modelName)
         : dataSet.discovery ? qsTrId("glossary.collectOnly") : qsTrId("glossary.readOnly"))
     readonly property var options: [{id: 0, name: qsTrId("glossary.off")}].concat(dataSet.books)
+    readonly property var contextSources: [{id: 0, name: qsTrId("glossary.noCopy")}].concat(
+        dataSet.books.filter(item => item.id !== dataSet.active))
     readonly property var filtered: {
         const key = searchText.trim().toLowerCase()
         return dataSet.entries.filter(row => (!pendingOnly || (!row.translation && !row.inheritedFrom)) &&
-            (!key || row.source.toLowerCase().includes(key) || row.translation.toLowerCase().includes(key)))
+            (!key || row.source.toLowerCase().includes(key) ||
+             (row.translations || row.translation).toLowerCase().includes(key)))
     }
     signal previewReady(var preview)
     signal feedbackMessage(string message, bool error)

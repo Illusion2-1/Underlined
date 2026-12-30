@@ -142,6 +142,152 @@ private slots:
         QVERIFY(std::get<LookupOutput>(outcome).observations.isEmpty());
     }
 
+    void differentSensesInOneSelection()
+    {
+        GlossarySnapshot book;
+        book.active.id = 1;
+        book.setEntries({{1, "covert", "龙营"}, {2, "handler", "驭龙官", true}, {3, "harness", "龙具"}});
+        InferenceInput input;
+        input.language = "ZH-HANS";
+        input.policy.strategy = "reader";
+        input.input = "At the covert, the handler saw covert looks from baggage handlers. "
+                      "They tried to harness the wind.";
+        input.glossary = book.lookup(input.input);
+        InferenceRun run(input);
+        const QJsonArray exceptions{
+            QJsonObject{{"term", "covert"}, {"quote", "covert looks"}},
+            QJsonObject{{"term", "handlers"}, {"quote", "baggage handlers"}},
+            QJsonObject{{"term", "harness"}, {"quote", "harness the wind"}}};
+        const auto discovery = run.advance({{"glossary", {{"terms", QJsonArray{}}, {"other_senses", exceptions}}}});
+        QVERIFY(std::holds_alternative<ToolReply>(discovery));
+        const auto reply = std::get<ToolReply>(discovery).output;
+        QCOMPARE(reply["other_senses"].toArray(), exceptions);
+        QCOMPARE(reply["translations"].toObject(), (QJsonObject{{"covert", "龙营"}, {"handler", "驭龙官"}}));
+        QCOMPARE(reply["required_counts"].toObject(), (QJsonObject{{"龙营", 1}, {"驭龙官", 1}}));
+        QVERIFY(reply["allowed_verbatim"].toArray().isEmpty());
+        const auto wrong = run.advance({{"write_translation", {{"translation", "在营地，驭龙官看见有人偷瞄。"}}}});
+        QVERIFY(std::holds_alternative<Correction>(wrong));
+        const auto done = run.advance({{"write_translation",
+            {{"translation", "在龙营，驭龙官发现行李搬运工在偷偷打量他。他们试图利用风力。"}}}});
+        QVERIFY(std::holds_alternative<LookupOutput>(done));
+        QVERIFY(std::get<LookupOutput>(done).observations.isEmpty());
+
+        InferenceRun next(input);
+        const auto normal = next.advance({{"glossary", {{"terms", QJsonArray{}}, {"other_senses", QJsonArray{}}}}});
+        const auto counts = std::get<ToolReply>(normal).output["required_counts"].toObject();
+        QCOMPARE(counts, (QJsonObject{{"龙营", 2}, {"驭龙官", 2}, {"龙具", 1}}));
+    }
+
+    void senseExceptionsRequireUnambiguousFixedSpans()
+    {
+        GlossarySnapshot book;
+        book.active.id = 1;
+        book.setEntries({{1, "bank", "银行"}, {2, "bank clerk", "银行职员"}, {3, "Nova", {}}});
+        InferenceInput input;
+        input.input = "Nova met a bank clerk at the bank near the river bank and the bank.";
+        input.language = "ZH-HANS";
+        input.glossary = book.lookup(input.input);
+        input.policy.strategy = "innovator";
+        InferenceRun run(input);
+        const QJsonObject river{{"term", "bank"}, {"quote", "river bank"}};
+        const QJsonArray exceptions{river, river,
+            QJsonObject{{"term", "bank"}, {"quote", "the bank"}},
+            QJsonObject{{"term", "bank"}, {"quote", "the bank near the river bank"}},
+            QJsonObject{{"term", "bank"}, {"quote", "bank clerk"}},
+            QJsonObject{{"term", "bank"}, {"quote", "bank clerk at the bank"}},
+            QJsonObject{{"term", "bank"}, {"quote", "north bank"}},
+            QJsonObject{{"term", "Nova"}, {"quote", "Nova met"}}};
+        const QJsonArray terms{QJsonObject{{"term", "bank"}, {"kind", "name"}, {"context", "not new"}},
+                               QJsonObject{{"term", "Nova"}, {"kind", "name"}, {"context", "visitor"}}};
+        const auto discovery = run.advance({{"glossary", {{"terms", terms}, {"other_senses", exceptions}}}});
+        QVERIFY(std::holds_alternative<ToolReply>(discovery));
+        const auto reply = std::get<ToolReply>(discovery).output;
+        QCOMPARE(reply["other_senses"].toArray(), QJsonArray{river});
+        QCOMPARE(reply["required_counts"].toObject(), (QJsonObject{{"银行", 2}, {"银行职员", 1}}));
+        QCOMPARE(reply["allowed_verbatim"].toArray(), QJsonArray{"Nova"});
+        const auto done = run.advance({{"write_translation", {{"translation", "Nova 银行职员 银行 河岸 银行"}}}});
+        QVERIFY(std::holds_alternative<LookupOutput>(done));
+        QCOMPARE(std::get<LookupOutput>(done).observations, (QList<TermObservation>{{"Nova", "visitor"}}));
+    }
+
+    void alternateRenderingsAreEnforcedPerQuote()
+    {
+        GlossarySnapshot book;
+        book.active.id = 1;
+        const TermUsage usage{"金融机构", {{"河边", "河岸"}, {"湖边", "湖岸"}}};
+        book.setEntries({{1, "bank", "银行", false, 0, usage}, {2, "covert", "龙营"}});
+        InferenceInput input;
+        input.input = "The banks near the river banks and lake banks financed a covert operation.";
+        input.language = "ZH-HANS";
+        input.glossary = book.lookup(input.input);
+        input.glossary.examples.insert("covert", "dragon station");
+        InferenceRun run(input);
+        const auto payload = QJsonDocument::fromJson(run.plan().content.toUtf8());
+        QCOMPARE(payload["headwords"]["banks"].toString(), "bank");
+        QCOMPARE(payload["usage"]["bank"].toObject(), usage.toJson());
+        QCOMPARE(payload["past_context"]["covert"].toString(), "dragon station");
+        const QJsonArray senses{
+            QJsonObject{{"term", "banks"}, {"quote", "The banks"}, {"sense", 3}},
+            QJsonObject{{"term", "banks"}, {"quote", "river banks"}, {"sense", 1}},
+            QJsonObject{{"term", "banks"}, {"quote", "lake banks"}, {"sense", 2}},
+            QJsonObject{{"term", "covert"}, {"quote", "covert operation"}, {"sense", 0}}};
+        const auto result = run.advance({{"glossary", {{"terms", QJsonArray{}}, {"other_senses", senses}}}});
+        QVERIFY(std::holds_alternative<ToolReply>(result));
+        const auto reply = std::get<ToolReply>(result).output;
+        QCOMPARE(reply["required_counts"].toObject(), (QJsonObject{{"银行", 1}, {"河岸", 1}, {"湖岸", 1}}));
+        QCOMPARE(reply["other_senses"].toArray().size(), 3);
+        QCOMPARE(reply["other_senses"][0]["translation"].toString(), "河岸");
+        QCOMPARE(reply["other_senses"][1]["translation"].toString(), "湖岸");
+        QVERIFY(reply["other_senses"][2]["translation"].isUndefined());
+        const auto wrong = run.advance({{"write_translation", {{"translation", "河岸和湖边的银行资助了秘密行动。"}}}});
+        QVERIFY(std::holds_alternative<Correction>(wrong));
+        const auto ok = run.advance({{"write_translation", {{"translation", "河岸和湖岸附近的银行资助了秘密行动。"}}}});
+        QVERIFY(std::holds_alternative<LookupOutput>(ok));
+    }
+
+    void senseToolArguments()
+    {
+        const auto &tool = lookupGlossary();
+        QVERIFY(tool.parameters["required"].toArray().contains("other_senses"));
+        const auto field = tool.parameters["properties"]["other_senses"].toObject();
+        const QJsonObject sense{{"term", "bank"}, {"quote", "river bank"}};
+        const auto decode = [&](const QJsonValue &value) {
+            return tool.decode({{"terms", QJsonArray{}}, {"other_senses", value}});
+        };
+        QVERIFY(!decode(sense));
+        QVERIFY(!decode(QJsonArray{QJsonObject{{"term", "bank"}}}));
+        QVERIFY(!decode(QJsonArray{QJsonObject{{"term", "bank"}, {"quote", " "}}}));
+        QVERIFY(!decode(QJsonArray{QJsonObject{{"term", "bank"}, {"quote", QString(321, 'x')}}}));
+        QJsonArray senses;
+        for (int i = 0; i < field["maxItems"].toInt(); ++i)
+            senses.append(sense);
+        QVERIFY(decode(senses));
+        senses.append(sense);
+        QVERIFY(!decode(senses));
+    }
+
+    void otherSenseInReviewedDraft()
+    {
+        InferenceInput input;
+        input.input = "harness the wind";
+        input.language = "ZH-HANS";
+        input.policy.sourceTolerance = "strict";
+        input.policy.loopConfirm = true;
+        input.glossary = {true, {}, {{0, "harness", "龙具"}}};
+        InferenceRun run(input);
+        const QJsonArray exceptions{QJsonObject{{"term", "harness"}, {"quote", input.input}}};
+        const auto discovery = run.advance({{"glossary", {{"terms", QJsonArray{}}, {"other_senses", exceptions}}}});
+        QVERIFY(std::holds_alternative<ToolReply>(discovery));
+        QVERIFY(std::get<ToolReply>(discovery).output["required_counts"].toObject().isEmpty());
+        const auto leaked = run.advance({{"write_translation", {{"translation", "harness 风力"}}}});
+        QCOMPARE(std::get<ToolReply>(leaked).output["validation"].toString(), "untranslated_source");
+        const auto draft = run.advance({{"write_translation", {{"translation", "利用风力"}}}});
+        const auto reply = std::get<ToolReply>(draft).output;
+        QCOMPARE(reply["validation"].toString(), "ok");
+        const auto done = run.advance({{"confirm-uuid", {{"uuid", reply["uuid"]}}}});
+        QVERIFY(std::holds_alternative<LookupOutput>(done));
+    }
+
     void pendingOrdinaryFormsMustBeTranslated()
     {
         InferenceInput input{};

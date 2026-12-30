@@ -15,6 +15,18 @@ QJsonObject translationFields()
 {
     return fields({{"translation", QJsonObject{{"type", "string"}}}});
 }
+
+DecodedTool decodeGlossary(const QJsonObject &args)
+{
+    if (args.size() == 1)
+        return decodeText<GlossaryTranslation>(args);
+    auto details = args;
+    const auto translation = details.take("translation").toString().trimmed();
+    const auto usage = TermUsage::parse(details);
+    if (translation.isEmpty() || !usage || !usage->validFor(translation))
+        return tl::make_unexpected("error.translationArgs");
+    return ToolValue{GlossaryTranslation{translation, *usage}};
+}
 }
 
 const ToolSpec &writeTranslation()
@@ -27,9 +39,14 @@ const ToolSpec &writeTranslation()
 
 const ToolSpec &writeGlossary()
 {
+    static const QJsonObject meaning{{"type", "string"}, {"maxLength", 240}};
+    static const QJsonObject translation{{"type", "string"}, {"maxLength", 320}};
+    static const auto sense = fields({{"meaning", meaning}, {"translation", translation}});
+    static const QJsonObject alternatives{{"type", "array"}, {"items", sense},
+                                          {"maxItems", TermUsage::maxAlternatives}};
     static const ToolSpec tool{"write_glossary",
-        "Save the single preferred rendering for this pending term.",
-        translationFields(), decodeText<GlossaryTranslation>};
+        "Save a primary rendering and only distinct additional senses evidenced in the contexts.",
+        fields({{"translation", translation}, {"meaning", meaning}, {"alternatives", alternatives}}), decodeGlossary};
     return tool;
 }
 }

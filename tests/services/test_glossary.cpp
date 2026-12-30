@@ -134,7 +134,7 @@ private slots:
             QVERIFY(!GlossaryFile::read(url));
         };
         invalid("broken");
-        QJsonObject root{{"format", "underlined.glossary"}, {"version", 2}, {"name", "Book"},
+        QJsonObject root{{"format", "underlined.glossary"}, {"version", 3}, {"name", "Book"},
                          {"description", ""}, {"threshold", 2}, {"terms", QJsonArray{}}};
         invalid(QJsonDocument(root).toJson());
         root["version"] = 1;
@@ -195,7 +195,7 @@ private slots:
         QVERIFY(sql.exec("DROP VIEW glossary_models"));
         QVERIFY(repository.load(state, "FR"));
         QVERIFY(sql.exec("PRAGMA user_version") && sql.next());
-        QCOMPARE(sql.value(0).toInt(), 2);
+        QCOMPARE(sql.value(0).toInt(), 3);
     }
 
     void migrateModelOnlyBooks()
@@ -231,7 +231,106 @@ private slots:
         QVERIFY(state.active.models.isEmpty());
         QCOMPARE(state.active.reasoningEfforts.value("openai-responses"), "high");
         QVERIFY(sql.exec("PRAGMA user_version") && sql.next());
-        QCOMPARE(sql.value(0).toInt(), 2);
+        QCOMPARE(sql.value(0).toInt(), 3);
+    }
+
+    void migrateVersionTwoAndReuseEvidence()
+    {
+        const auto connection = QStringLiteral("versionTwo");
+        const auto cleanup = qScopeGuard([&] { QSqlDatabase::removeDatabase(connection); });
+        const QDir dir(AppSettings::directory());
+        QVERIFY(dir.mkpath("."));
+        auto db = QSqlDatabase::addDatabase("QSQLITE", connection);
+        db.setDatabaseName(dir.filePath("glossaries.sqlite"));
+        QVERIFY(db.open());
+        QSqlQuery sql(db);
+        QVERIFY(sql.exec("CREATE TABLE books (id INTEGER PRIMARY KEY,name TEXT,description TEXT,threshold INT,active INT)"));
+        QVERIFY(sql.exec("INSERT INTO books VALUES(1,'Raw','',3,0),(2,'Edited','',3,1)"));
+        QVERIFY(sql.exec("CREATE TABLE glossary_models (book_id INT,provider_id TEXT,model TEXT,reasoning_effort TEXT,"
+                         "PRIMARY KEY(book_id,provider_id))"));
+        QVERIFY(sql.exec("INSERT INTO glossary_models VALUES(2,'openai-responses','editor','low')"));
+        QVERIFY(sql.exec("CREATE TABLE terms (id INTEGER PRIMARY KEY,book INT,language TEXT,source TEXT,"
+                         "translation TEXT,automatic INT,UNIQUE(book,language,source))"));
+        QVERIFY(sql.exec("INSERT INTO terms VALUES(1,1,'ZH-HANS','handler','驭龙官',1),"
+                         "(2,1,'ZH-HANS','handlers','',0),(3,1,'FR','handler','驭龙官',0),"
+                         "(4,2,'ZH-HANS','handlers','驭龙官',0),(5,2,'ZH-HANS','bank','银行',0),"
+                         "(6,1,'ZH-HANS','bank','河岸',1),(7,2,'ZH-HANS','port','港口',1),"
+                         "(8,1,'ZH-HANS','port','港口',0),(9,2,'ZH-HANS','Nova','',0)"));
+        QVERIFY(sql.exec("CREATE TABLE contexts (term INT,fingerprint BLOB,summary TEXT,UNIQUE(term,fingerprint))"));
+        QVERIFY(sql.exec("INSERT INTO contexts VALUES(1,X'00','dragon officer'),(1,X'01','dragon crew'),"
+                         "(3,X'02','wrong language'),(6,X'03','wrong sense'),(7,X'04','existing'),"
+                         "(8,X'05','other port'),(9,X'06','pending')"));
+        QVERIFY(sql.exec("PRAGMA user_version=2"));
+        FakeFactory factory;
+        factory.features = ApiFactory::defaultInference;
+        const auto settings = config();
+        {
+            SqliteGlossary repository;
+            GlossaryService glossary(factory, repository);
+            glossary.configure(settings);
+            QCOMPARE(glossary.snapshot().active.id, 2);
+            QCOMPARE(glossary.snapshot().active.reasoningEfforts.value(settings.translator), "low");
+            QVERIFY(glossary.contexts(4).isEmpty());
+            QCOMPARE(glossary.contexts(9), QStringList{"pending"});
+            QVERIFY(glossary.lookup("handler").examples.isEmpty());
+            QVERIFY(!glossary.saveBook(2, "Edited", {}, 3, "editor", "low", {}, 2));
+            for (int n = 0; n < 2; ++n)
+                QVERIFY(glossary.saveBook(2, "Edited", {}, 3, "editor", "low", {}, 1));
+            QCOMPARE(glossary.contexts(4), (QStringList{"dragon officer", "dragon crew"}));
+            QVERIFY(glossary.contexts(5).isEmpty());
+            QCOMPARE(glossary.contexts(7), QStringList{"existing"});
+            QCOMPARE(glossary.lookup("handler handlers Nova").examples,
+                     (QMap<QString, QString>{{"handlers", "dragon officer"}}));
+        }
+        SqliteGlossary reopened;
+        GlossarySnapshot state;
+        QVERIFY(reopened.load(state, "ZH-HANS"));
+        QCOMPARE(state.find("handlers")->id, 4);
+        QVERIFY(!state.find("handlers")->automatic);
+        QCOMPARE(state.find("handlers")->contextCount, 2);
+        QCOMPARE(reopened.contexts(1, "ZH-HANS", 1), (QStringList{"dragon officer", "dragon crew"}));
+        QVERIFY(sql.exec("PRAGMA user_version") && sql.next());
+        QCOMPARE(sql.value(0).toInt(), 3);
+    }
+
+    void sensesSurviveResolutionEditingAndSharing()
+    {
+        FakeNetwork network;
+        auto factory = makeApiFactory(network);
+        SqliteGlossary repository;
+        GlossaryService glossary(factory, repository);
+        glossary.configure(config());
+        QVERIFY(glossary.saveBook(0, "River", {}, 2, {}));
+        glossary.record("a bank loan", {{"bank", "finance"}});
+        glossary.record("river bank", {{"bank", "land beside water"}});
+        QTRY_VERIFY(glossary.resolving());
+        const int id = glossary.resolving();
+        const TermUsage usage{"金融机构", {{"河流边缘", "河岸"}}};
+        auto args = usage.toJson();
+        args.insert("translation", "银行");
+        network.reply->respond(response("write_glossary", args));
+        const auto *entry = glossary.snapshot().find("bank");
+        QVERIFY(entry && entry->automatic && entry->usage == usage);
+        QCOMPARE(entry->contextCount, 2);
+        QVERIFY(glossary.lookup("banks").examples.isEmpty());
+        QVERIFY(!glossary.saveTerm(id, "bank", "银行", {"机构", {{"岸边", "银行"}}}));
+        QVERIFY(!glossary.saveTerm(id, "bank", {}, usage));
+        const TermUsage manual{"金融机构", {{"河流边缘", "河岸"}, {"湖边", "湖岸"}}};
+        QVERIFY(glossary.saveTerm(id, "bank", "银行", manual));
+        QCOMPARE(glossary.contexts(id).size(), 2);
+        QList<SharedTerm> rows;
+        QVERIFY(glossary.sharedTerms(rows));
+        QTemporaryDir dir;
+        const auto url = QUrl::fromLocalFile(dir.filePath("senses.json"));
+        QVERIFY(GlossaryFile::write(url, glossary.snapshot().active, rows).isEmpty());
+        QFile file(url.toLocalFile());
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QVERIFY(!file.readAll().contains("land beside water"));
+        const auto imported = GlossaryFile::read(url);
+        QVERIFY(imported && imported->terms.first().usage == manual);
+        QVERIFY(glossary.saveBook(0, "Copy", {}, 3, {}, {}, imported->terms));
+        QVERIFY(glossary.lookup("banks").matches.first().usage == manual);
+        QCOMPARE(glossary.snapshot().find("bank")->contextCount, 0);
     }
 
     void migrateLegacyBooks()

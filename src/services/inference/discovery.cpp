@@ -5,6 +5,15 @@
 #include <utility>
 
 namespace Inference {
+namespace {
+// Anchor an exception to one already matched span, never to a whole headword.
+qsizetype uniquePosition(const QString &text, const QString &phrase)
+{
+    const auto at = TermMatch::find(text, phrase);
+    return at >= 0 && TermMatch::find(text, phrase, at + 1) < 0 ? at : -1;
+}
+}
+
 std::optional<DiscoveryResult> GlossaryDiscovery::collect(const Candidates &candidates,
                                                           TranslationConstraints constraints) const
 {
@@ -51,9 +60,37 @@ std::optional<DiscoveryResult> GlossaryDiscovery::collect(const Candidates &cand
             names.insert(found->key());
         observations.append({found->source, item.context});
     }
+    QSet<qsizetype> exceptions;
+    QJsonArray otherSenses;
+    for (const auto &sense : candidates.otherSenses) {
+        const auto start = uniquePosition(source, sense.quote);
+        const auto within = uniquePosition(sense.quote, sense.term);
+        if (start < 0 || within < 0 || exceptions.contains(start + within))
+            continue;
+        const auto match = std::find_if(known.cbegin(), known.cend(), [&](const TermMatch &m) {
+            return m.offset == start + within && m.source == sense.term;
+        });
+        if (match == known.cend() || match->translation.isEmpty() || sense.sense > match->usage.alternatives.size())
+            continue;
+        QJsonObject exception{{"term", match->source}, {"quote", sense.quote}};
+        if (sense.sense) {
+            auto text = match->usage.alternatives.at(sense.sense - 1).translation;
+            if (text == match->key())
+                text = match->source;
+            if (!constraints.foreignScript(text)) {
+                exception.insert("translation", text);
+                ++constraints.required[text];
+            }
+        }
+        exceptions.insert(match->offset);
+        otherSenses.append(exception);
+    }
+
     QJsonObject renderings, counts;
     QJsonArray pending, translate;
     for (const auto &match : std::as_const(matches)) {
+        if (exceptions.contains(match.offset))
+            continue;
         const auto text = match.rendering();
         if (!match.translation.isEmpty() && !constraints.foreignScript(text)) {
             renderings.insert(match.source, text);
@@ -71,7 +108,7 @@ std::optional<DiscoveryResult> GlossaryDiscovery::collect(const Candidates &cand
     for (auto it = constraints.required.cbegin(); it != constraints.required.cend(); ++it)
         counts.insert(it.key(), it.value());
     QJsonObject reply{{"translations", renderings}, {"allowed_verbatim", pending},
-                      {"translate_now", translate}, {"required_counts", counts}};
+                      {"translate_now", translate}, {"required_counts", counts}, {"other_senses", otherSenses}};
     return DiscoveryResult{std::move(constraints), std::move(observations), reply, !matches.isEmpty()};
 }
 }

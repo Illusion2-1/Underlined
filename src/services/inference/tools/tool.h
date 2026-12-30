@@ -6,9 +6,13 @@
 
 namespace Inference {
 struct Translation { QString text; };
-struct GlossaryTranslation { QString text; };
+struct GlossaryTranslation { QString text; TermUsage usage; };
 struct Candidate { QString source; QString context; bool confirmedName; };
-struct Candidates { QList<Candidate> terms; };
+struct OtherSense { QString term; QString quote; int sense = 0; };
+struct Candidates {
+    QList<Candidate> terms;
+    QList<OtherSense> otherSenses;
+};
 struct ThinkingStep { QString note; int number; int total; bool more; };
 struct HistorySearch { QString query; bool remote; };
 struct DraftEdit { QString before; QString after; int occurrence; };

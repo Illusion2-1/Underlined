@@ -16,7 +16,7 @@ public:
     QVariantMap preview(const QUrl &file);
     void discard() { pending.reset(); }
     bool save(int id, const QString &name, const QString &description, int threshold,
-              const QString &model, const QString &effort, bool importing);
+              const QString &model, const QString &effort, bool importing, int contextSource = 0);
     QUrl exportUrl() const;
     QString exportTo(const QUrl &file) const;
 

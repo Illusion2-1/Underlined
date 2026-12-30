@@ -1,6 +1,46 @@
 #include "terminology.h"
 #include <QHash>
+#include <QJsonArray>
 #include <QSet>
+
+bool TermUsage::validFor(const QString &primary) const
+{
+    if (isEmpty())
+        return true;
+    if (primary.isEmpty() || meaning.size() > 240 || alternatives.size() > maxAlternatives)
+        return false;
+    QSet<QString> meanings{meaning}, translations{primary};
+    for (const auto &sense : alternatives) {
+        if (sense.meaning.isEmpty() || sense.meaning.size() > 240 || meanings.contains(sense.meaning)
+            || sense.translation.isEmpty() || sense.translation.size() > 320 || translations.contains(sense.translation))
+            return false;
+        meanings.insert(sense.meaning);
+        translations.insert(sense.translation);
+    }
+    return true;
+}
+
+QJsonObject TermUsage::toJson() const
+{
+    QJsonArray rows;
+    for (const auto &sense : alternatives)
+        rows.append(QJsonObject{{"meaning", sense.meaning}, {"translation", sense.translation}});
+    return {{"meaning", meaning}, {"alternatives", rows}};
+}
+
+std::optional<TermUsage> TermUsage::parse(const QJsonObject &object)
+{
+    if (object.size() != 2 || !object["meaning"].isString() || !object["alternatives"].isArray()
+        || object["alternatives"].toArray().size() > maxAlternatives)
+        return std::nullopt;
+    TermUsage usage{object["meaning"].toString().simplified()};
+    for (const QJsonValue value : object["alternatives"].toArray()) {
+        if (value.toObject().size() != 2 || !value["meaning"].isString() || !value["translation"].isString())
+            return std::nullopt;
+        usage.alternatives.append({value["meaning"].toString().simplified(), value["translation"].toString().trimmed()});
+    }
+    return usage;
+}
 
 namespace {
 bool word(QChar ch)

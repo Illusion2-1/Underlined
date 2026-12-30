@@ -34,10 +34,10 @@ QVariantMap GlossaryFlow::preview(const QUrl &file)
 }
 
 bool GlossaryFlow::save(int id, const QString &name, const QString &description, int threshold,
-                        const QString &model, const QString &effort, bool importing)
+                        const QString &model, const QString &effort, bool importing, int contextSource)
 {
     if (!importing)
-        return terms.saveBook(id, name, description, threshold, model, effort);
+        return terms.saveBook(id, name, description, threshold, model, effort, {}, contextSource);
     if (id || !pending || !terms.saveBook(0, name, description, threshold, model, effort, *pending))
         return false;
     discard();

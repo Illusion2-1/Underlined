@@ -20,14 +20,15 @@ public:
     bool sharedTerms(QList<SharedTerm> &rows) const;
     QString availableName(const QString &name) const;
     bool saveBook(int id, const QString &name, const QString &description, int threshold,
-                  const QString &model, const QString &effort = {}, const QList<SharedTerm> &initial = {});
+                  const QString &model, const QString &effort = {}, const QList<SharedTerm> &initial = {},
+                  int contextSource = 0);
     bool activate(int id);
     bool removeBook(int id);
-    bool saveTerm(int id, const QString &source, const QString &translation);
+    bool saveTerm(int id, const QString &source, const QString &translation, const TermUsage &usage = {});
     bool removeTerm(int id);
     void retry();
 
-    Terminology lookup(const QString &source) const { return data.lookup(source); }
+    Terminology lookup(const QString &source) const;
     void record(const QString &source, const QList<TermObservation> &observations);
 
 signals:

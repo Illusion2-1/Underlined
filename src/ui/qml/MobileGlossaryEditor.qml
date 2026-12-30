@@ -19,8 +19,8 @@ ColumnLayout {
     readonly property bool dirty: whole
         ? name.text !== (entry.name || "") || description.text !== (entry.description || "") ||
           threshold.value !== (entry.threshold || 3) || modelName !== (entry.model || "") ||
-          effort !== (entry.reasoningEffort || "default")
-        : source.text !== (entry.source || "") || translation.text !== originalTranslation
+          effort !== (entry.reasoningEffort || "default") || contextSource.currentIndex > 0
+        : source.text !== (entry.source || "") || translation.text !== originalTranslation || senses.dirty
     signal cancelRequested()
     signal saved()
     spacing: 0
@@ -36,8 +36,8 @@ ColumnLayout {
     function submit() {
         InputMethod.hide()
         const ok = whole ? view.controller.saveGlossary(entryId, name.text, description.text, threshold.value,
-                                                         modelName, effort, importing)
-                         : view.controller.saveTerm(entryId, source.text, translation.text)
+                                                         modelName, effort, importing, contextSource.currentValue || 0)
+                         : view.controller.saveTerm(entryId, source.text, translation.text, senses.value())
         if (!ok) {
             problem = view.status.error || qsTrId("glossary.invalid")
             return
@@ -173,6 +173,15 @@ ColumnLayout {
                     value: editor.view.config.effortLevels.find(level => level.id === editor.effort)?.label.split(" · ")[0] || ""
                     onClicked: options.levels()
                 }
+                LabelText { visible: contextSource.visible; text: qsTrId("glossary.copyContexts") }
+                ComboBox {
+                    id: contextSource
+                    objectName: "contextSource"
+                    visible: editor.entryId > 0 && editor.view.contextSources.length > 1
+                    Layout.fillWidth: true; Layout.preferredWidth: 1; implicitHeight: 48
+                    model: editor.view.contextSources; textRole: "name"; valueRole: "id"
+                }
+                LabelText { visible: contextSource.currentIndex > 0; text: qsTrId("glossary.copyHint") }
                 LabelText { text: qsTrId("glossary.notice") }
             }
             ColumnLayout {
@@ -196,6 +205,12 @@ ColumnLayout {
                 LabelText {
                     visible: !!editor.entry.inheritedFrom
                     text: qsTrId("glossary.inherited").arg(editor.entry.inheritedFrom || "")
+                }
+                GlossarySenses {
+                    id: senses
+                    mobile: true
+                    Component.onCompleted: load(editor.entry.usage)
+                    onReveal: Qt.callLater(editor.reveal)
                 }
                 LabelText {
                     visible: editor.contexts.length > 0

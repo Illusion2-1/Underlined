@@ -18,6 +18,7 @@ struct GlossaryTerm {
     QString translation;
     bool automatic = false;
     int contextCount = 0;
+    TermUsage usage;
     static bool validSource(const QString &source);
 };
 
@@ -27,6 +28,7 @@ struct SharedTerm {
     QString source;
     QString translation;
     bool automatic = false;
+    TermUsage usage;
 };
 
 struct GlossarySnapshot {
@@ -59,4 +61,5 @@ struct TermResolution {
     int termId;
     QString source;
     QString translation;
+    TermUsage usage;
 };

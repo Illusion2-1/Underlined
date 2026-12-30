@@ -47,6 +47,33 @@ QStringList GlossaryService::contexts(int termId) const
     return repository.contexts(data.active.id, data.language, termId);
 }
 
+Terminology GlossaryService::lookup(const QString &source) const
+{
+    auto result = data.lookup(source);
+    if (!canDiscover())
+        return result;
+    // Legacy terms have evidence but no explicit definition. Keep it separate
+    // from editable, exportable meanings and send it only once per headword.
+    int budget = 1600;
+    for (const auto &match : std::as_const(result.matches)) {
+        if (budget < 80)
+            break;
+        if (match.translation.isEmpty() || !match.usage.meaning.isEmpty() || result.examples.contains(match.key()))
+            continue;
+        const auto *entry = data.effective(match.source);
+        if (!entry->contextCount)
+            continue;
+        auto example = contexts(entry->id).value(0).left(std::min(240, budget));
+        if (!example.isEmpty() && example.back().isHighSurrogate())
+            example.chop(1);
+        if (!example.isEmpty()) {
+            result.examples.insert(match.key(), example);
+            budget -= example.size();
+        }
+    }
+    return result;
+}
+
 bool GlossaryService::reject(const char *message)
 {
     problem = qtTrId(message);
@@ -95,7 +122,8 @@ QString GlossaryService::availableName(const QString &name) const
 }
 
 bool GlossaryService::saveBook(int id, const QString &name, const QString &description, int threshold,
-                               const QString &model, const QString &effort, const QList<SharedTerm> &initial)
+                               const QString &model, const QString &effort, const QList<SharedTerm> &initial,
+                               int contextSource)
 {
     const auto title = name.trimmed();
     if ((id && id != data.active.id) || title.isEmpty() || title.size() > 80 || description.size() > 2000
@@ -105,6 +133,9 @@ bool GlossaryService::saveBook(int id, const QString &name, const QString &descr
         if (book.id != id && book.name == title)
             return reject("glossary.duplicate");
 
+    if (contextSource && (!id || contextSource == id || std::none_of(data.books.cbegin(), data.books.cend(),
+            [contextSource](const auto &item) { return item.id == contextSource; })))
+        return reject("glossary.invalid");
     GlossaryBook book{id, title, description.trimmed(), threshold};
     if (canResolve()) {
         book.models.insert(settings.translator, model.trimmed());
@@ -116,7 +147,7 @@ bool GlossaryService::saveBook(int id, const QString &name, const QString &descr
         }
         book.reasoningEfforts.insert(settings.translator, level);
     }
-    const bool saved = afterWrite(repository.saveBook(book, initial), true);
+    const bool saved = afterWrite(repository.saveBook(book, initial, {contextSource, data.language}), true);
     if (saved && id && canResolve())
         resolver.schedule();
     return saved;
@@ -135,12 +166,14 @@ bool GlossaryService::removeBook(int id)
     return id && id == data.active.id && afterWrite(repository.removeBook(id), true);
 }
 
-bool GlossaryService::saveTerm(int id, const QString &source, const QString &translation)
+bool GlossaryService::saveTerm(int id, const QString &source, const QString &translation, const TermUsage &usage)
 {
     const auto key = source.trimmed();
     const auto value = translation.trimmed();
     if (!data.active.id || !GlossaryTerm::validSource(key) || value.size() > 320)
         return reject("glossary.invalid");
+    if (!usage.validFor(value))
+        return reject("glossary.invalidSense");
     const GlossaryTerm *old = nullptr;
     for (const auto &term : data.entries()) {
         if (term.id == id)
@@ -151,7 +184,7 @@ bool GlossaryService::saveTerm(int id, const QString &source, const QString &tra
     if (id && !old)
         return reject("glossary.invalid");
     const bool clear = old && (old->source != key || (value.isEmpty() && !old->translation.isEmpty()));
-    return afterWrite(repository.saveTerm(data.active.id, data.language, {id, key, value}, clear), true);
+    return afterWrite(repository.saveTerm(data.active.id, data.language, {id, key, value, false, 0, usage}, clear), true);
 }
 
 bool GlossaryService::removeTerm(int id)

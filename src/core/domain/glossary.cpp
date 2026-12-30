@@ -95,7 +95,7 @@ Terminology GlossarySnapshot::lookup(const QString &source) const
     Terminology result{true, active.description};
     scan(source, [&](qsizetype at, const QString &form, qsizetype row) {
         const auto &entry = rows.at(row);
-        result.matches.append({at, form, entry.translation, entry.source});
+        result.matches.append({at, form, entry.translation, entry.source, entry.usage});
         return true;
     });
     return result;

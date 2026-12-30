@@ -1,6 +1,6 @@
-<p align="center">
+<h1 align="center">
   <img src=".github/assets/underlined.svg" width="100%" alt="Underlined 划词翻译示例。选中「Eos slipped into orbit.」，小窗显示「曙光号悄然入轨。」">
-</p>
+</h1>
 
 <p align="center">
   <img src=".github/assets/stack.svg" width="472" alt="C++17 · Qt Quick 6.5+ · CMake 3.21+ · Conan 2">
@@ -43,6 +43,10 @@
 
 你可以为每本书或每个项目单独建一份术语表。暂时拿不准的词可以留空，让 ChatGPT、OpenAI Responses 或 Gemini 根据多次划词积累的语境自动确定译法。
 
+遇到多义词，保留主要译法，在「适用语境」里写明它指什么。其他用法也需要统一时，点「添加义项」。比如 `bank` 主要译作“银行”，指河流边缘时译作“河岸”。大模型会逐处辨义，同一句里的两次 `bank` 可以选不同的译法。没有合适义项时可按上下文自由翻译，不会改写词条。DeepL 和离线翻译只用主要译法。
+
+升级会保留已有译法和语境，不需要重新导入。未写适用语境的已定词，大模型可参考该词的一条旧摘要。若编辑副本缺少语境，可在「编辑术语表 → 补充缺失的语境」选择原表并保存。只补当前语言下原词或词形匹配、主要译法相同且还没有语境的已定词，不覆盖已有内容。导出包含义项，不包含历史语境摘要。
+
 在 Android 输入页点书本图标新建、切换或导入术语表。启用后，点「+」手动添加词条，或在翻译结果页点书本图标收词，确认原词和译法后保存。「设置 → 高级」可调整大模型收词策略和译文中的原文保留规则。
 
 <details>
@@ -63,3 +67,5 @@ Android Release APK 压缩原生库和 DEX，减少下载体积。系统会在�
 ## License
 
 Underlined 的原创代码采用 [MIT License](LICENSE)。第三方代码、模型和服务遵循各自的条款，详见[致谢与许可说明](CREDITS.md)。
+
+<!-- markdownlint-configure-file {"MD033":{"allowed_elements":["h1","p","img","strong","br","kbd","details","summary"]}} -->

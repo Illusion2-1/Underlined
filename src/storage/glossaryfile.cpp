@@ -11,7 +11,7 @@ namespace GlossaryFile {
 namespace {
 constexpr int maxBytes = 16 * 1024 * 1024;
 constexpr auto format = "underlined.glossary";
-constexpr int version = 1;
+constexpr int version = 2;
 
 bool isDocument(const QUrl &url)
 {
@@ -36,7 +36,8 @@ tl::expected<Contents, QString> read(const QUrl &url)
     if (bytes.size() > maxBytes)
         return tl::make_unexpected(qtTrId("glossary.tooLarge"));
     const auto root = QJsonDocument::fromJson(bytes).object();
-    if (root["format"].toString() != format || root["version"].toInt() != version)
+    const int fileVersion = root["version"].toInt();
+    if (root["format"].toString() != format || (fileVersion != 1 && fileVersion != version))
         return tl::make_unexpected(qtTrId("glossary.fileFormat"));
 
     Contents result{root["name"].toString().trimmed(), root["description"].toString(),
@@ -52,6 +53,12 @@ tl::expected<Contents, QString> read(const QUrl &url)
     for (const QJsonValue entry : entries) {
         SharedTerm term{entry["language"].toString(), entry["source"].toString().trimmed(),
                         entry["translation"].toString().trimmed(), entry["automatic"].toBool()};
+        if (!entry["usage"].isUndefined()) {
+            const auto usage = TermUsage::parse(entry["usage"].toObject());
+            if (!usage || !usage->validFor(term.translation))
+                return tl::make_unexpected(qtTrId("glossary.invalidRow").replace("%1", QString::number(result.terms.size() + 1)));
+            term.usage = *usage;
+        }
         const auto key = qMakePair(term.language, term.source);
         if (term.language.size() > 32 || !languageId.match(term.language).hasMatch()
             || !GlossaryTerm::validSource(term.source) || !entry["translation"].isString()
@@ -69,8 +76,11 @@ QString write(const QUrl &url, const GlossaryBook &book, const QList<SharedTerm>
     // Only these fields are portable. Keep summaries, fingerprints and provider settings local.
     QJsonArray entries;
     for (const auto &term : terms) {
-        entries.append(QJsonObject{{"language", term.language}, {"source", term.source},
-                                   {"translation", term.translation}, {"automatic", term.automatic}});
+        QJsonObject row{{"language", term.language}, {"source", term.source},
+                        {"translation", term.translation}, {"automatic", term.automatic}};
+        if (!term.usage.isEmpty())
+            row.insert("usage", term.usage.toJson());
+        entries.append(row);
     }
     const QJsonDocument document(QJsonObject{{"format", format}, {"version", version}, {"name", book.name},
                                              {"description", book.description}, {"threshold", book.threshold},
