@@ -37,7 +37,8 @@ void SettingsFlow::apply(const SettingsPatch &patch, const Credentials::Changes 
     if (!next)
         return emit saveFinished(next.error());
     const auto uiLanguage = patch.uiLanguage.value_or(config.languages().uiLanguage());
-    if (!config.usesApiKey(*next))
+    if (!config.usesApiKey(*next) && !keys.supplied.contains(VectorConfig::keyEnv)
+        && !keys.removed.contains(VectorConfig::keyEnv))
         return commit(*next, uiLanguage);
 
     // A shortcut can bypass prepareOnline(). Revalidate against the loaded

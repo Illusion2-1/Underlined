@@ -21,8 +21,7 @@ QString document(const HistoryEntry &row, const QString &query)
 }
 
 HistoryLookup::HistoryLookup(QNetworkAccessManager &network, const InferenceInput &input, RequestUsage &usage)
-    : network(network), reader(input.history), language(input.language), baseUrl(input.baseUrl),
-      key(input.apiKey), embeddingModel(input.embeddingModel), rerankModel(input.rerankModel), usage(usage)
+    : network(network), reader(input.history), language(input.language), api(input.vectorApi), usage(usage)
 {
 }
 
@@ -57,10 +56,10 @@ void HistoryLookup::start(const HistorySearch &search, std::function<void(Histor
 
 void HistoryLookup::post(const QString &route, const QJsonObject &body, std::function<void(QJsonObject)> receive)
 {
-    QNetworkRequest request(baseUrl.resolved(QUrl(route)));
+    QNetworkRequest request(api.baseUrl.resolved(QUrl(route)));
     request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
     request.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
-    request.setRawHeader("Authorization", "Bearer " + key.trimmed().toUtf8());
+    request.setRawHeader("Authorization", "Bearer " + api.apiKey.trimmed().toUtf8());
     const auto bytes = QJsonDocument(body).toJson(QJsonDocument::Compact);
     ++usage.requests;
     usage.sent += bytes.size();
@@ -84,7 +83,7 @@ void HistoryLookup::embed()
     QJsonArray texts{query};
     for (const auto &row : std::as_const(candidates))
         texts.append(document(row, query));
-    post("embeddings", {{"model", embeddingModel}, {"input", texts}},
+    post("embeddings", {{"model", api.embeddingModel}, {"input", texts}},
          [this](const QJsonObject &response) { rerank(response); });
 }
 
@@ -125,7 +124,7 @@ void HistoryLookup::rerank(const QJsonObject &response)
         best.append(candidates[i]);
         documents.append(document(candidates[i], query));
     }
-    post("rerank", {{"model", rerankModel}, {"query", query}, {"documents", documents}, {"top_n", resultLimit}},
+    post("rerank", {{"model", api.rerankModel}, {"query", query}, {"documents", documents}, {"top_n", resultLimit}},
          [this, best](const QJsonObject &result) {
         QList<HistoryHit> rows;
         QSet<int> seen;

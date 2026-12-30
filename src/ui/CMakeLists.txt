@@ -5,6 +5,7 @@ set(views
     qml/SettingsDraft.qml qml/SettingsControls.qml
     qml/TranslationLanguages.qml qml/LanguageChoice.qml qml/LanguageSearch.qml
     qml/ServiceSelection.qml qml/CredentialSettings.qml qml/TranslationSettings.qml
+    qml/VectorSettings.qml
     qml/Setup.qml
     qml/ChatGptPanel.qml
     qml/OfflinePanel.qml

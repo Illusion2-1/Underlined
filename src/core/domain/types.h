@@ -30,6 +30,13 @@ enum class Capability {
 Q_DECLARE_FLAGS(Capabilities, Capability)
 Q_DECLARE_OPERATORS_FOR_FLAGS(Capabilities)
 
+struct VectorConfig {
+    inline static const QString keyEnv = "UNDERLINED_VECTOR_API_KEY";
+    QString baseUrl;
+    QString embeddingModel;
+    QString rerankModel;
+};
+
 struct Settings {
     QString translator;
     QString dictionary;
@@ -44,6 +51,7 @@ struct Settings {
     QHash<QString, QString> reasoningEfforts;
     TranslationPolicy translationPolicy;
     HistoryPolicy history;
+    VectorConfig vector;
     inline static const QStringList effortLevels{"none", "minimal", "low", "medium", "high", "xhigh", "max"};
 };
 

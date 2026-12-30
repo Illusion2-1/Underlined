@@ -93,8 +93,9 @@ private slots:
         auto factory = makeApiFactory(network);
         auto q = lookup(history);
         q.settings.history.allowModel = false;
-        q.settings.history.embeddingModel = "embed";
-        q.settings.history.rerankModel = "rerank";
+        q.settings.vector = {"https://search.example/v2", "embed", "rerank"};
+        q.settings.apiKeys[VectorConfig::keyEnv] = "search-secret";
+        QVERIFY(VectorApi::fromSettings(q.settings).ready());
         auto request = factory.create(q);
         QVERIFY(request);
         (*request)->start();
@@ -109,11 +110,14 @@ private slots:
         QVERIFY(!Inference::InferenceRun(input).plan().tools.find("vector_similarity_rrf"));
         input.task = InferenceTask::Translation;
         input.policy.loopConfirm = true;
-        input.embeddingModel = "embed";
-        input.rerankModel = "rerank";
+        input.vectorApi.embeddingModel = "embed";
+        input.vectorApi.rerankModel = "rerank";
         OpenAI::Codec codec(input, OpenAI::Route::ChatGpt);
         QVERIFY(codec.plan().tools.find("vector_similarity_rrf"));
         QVERIFY(!codec.plan().tools.find("vectored_sematic_search"));
+        input.vectorApi = VectorApi::fromSettings(q.settings);
+        OpenAI::Codec withSearch(input, OpenAI::Route::ChatGpt);
+        QVERIFY(withSearch.plan().tools.find("vectored_sematic_search"));
         auto result = codec.complete(QJsonDocument::fromJson(call("vector_similarity_rrf", {{"query", " "}})));
         QVERIFY(std::holds_alternative<Inference::Failure>(result));
         result = codec.complete(QJsonDocument::fromJson(call("vector_similarity_rrf", {{"query", "wall"}})));
@@ -123,12 +127,28 @@ private slots:
         QVERIFY(codec.plan().tools.find("write_translation"));
     }
 
+    void localSearch_data()
+    {
+        QTest::addColumn<QString>("url");
+        QTest::addColumn<QString>("key");
+        QTest::addColumn<QString>("rerank");
+        QTest::newRow("legacy-models") << QString{} << QString{} << QString("rank");
+        QTest::newRow("no-url") << QString{} << QString("search-secret") << QString("rank");
+        QTest::newRow("no-key") << QString("https://search.example") << QString{} << QString("rank");
+        QTest::newRow("unsafe-url") << QString("http://search.example") << QString("search-secret") << QString("rank");
+        QTest::newRow("no-rerank") << QString("https://search.example") << QString("search-secret") << QString{};
+    }
+
     void localSearch()
     {
+        QFETCH(QString, url);
+        QFETCH(QString, key);
+        QFETCH(QString, rerank);
         FakeNetwork network;
         auto factory = makeApiFactory(network);
         auto q = lookup(history);
-        q.settings.history.embeddingModel = "embed";
+        q.settings.vector = {url, "embed", rerank};
+        q.settings.apiKeys[VectorConfig::keyEnv] = key;
         auto request = factory.create(q);
         QVERIFY(request);
         (*request)->start();
@@ -198,17 +218,19 @@ private slots:
         FakeNetwork network;
         auto factory = makeApiFactory(network);
         auto q = lookup(history);
-        q.settings.history.embeddingModel = "embed";
-        q.settings.history.rerankModel = "rank";
+        q.settings.vector = {"https://search.example/proxy/v2", "embed", "rank"};
+        q.settings.apiKeys[VectorConfig::keyEnv] = "search-secret";
         auto request = factory.create(q);
         QVERIFY(request);
         HistoryReport report;
         connect(request->get(), &Requester::historySearched, this, [&](HistoryReport value) { report = value; });
         (*request)->start();
         QVERIFY(network.body.contains("vectored_sematic_search"));
-        network.reply->respond(call("vectored_sematic_search", {{"query", "stone"}}));
-        QTRY_COMPARE(network.request.url().path(), "/v1/embeddings");
+        QCOMPARE(network.request.url(), QUrl("https://gateway.example/v1/responses"));
         QCOMPARE(network.request.rawHeader("Authorization"), "Bearer secret");
+        network.reply->respond(call("vectored_sematic_search", {{"query", "stone"}}));
+        QTRY_COMPARE(network.request.url(), QUrl("https://search.example/proxy/v2/embeddings"));
+        QCOMPARE(network.request.rawHeader("Authorization"), "Bearer search-secret");
         const auto body = QJsonDocument::fromJson(network.body);
         QCOMPARE(body["model"].toString(), "embed");
         QCOMPARE(body["input"].toArray().size(), 3);
@@ -226,13 +248,15 @@ private slots:
         } else {
             network.reply->respond(R"({"data":[{"index":2,"embedding":[3,0]},
                 {"index":0,"embedding":[1,0]},{"index":1,"embedding":[0,1]}]})");
-            QCOMPARE(network.request.url().path(), "/v1/rerank");
+            QCOMPARE(network.request.url(), QUrl("https://search.example/proxy/v2/rerank"));
+            QCOMPARE(network.request.rawHeader("Authorization"), "Bearer search-secret");
             const auto rerank = QJsonDocument::fromJson(network.body);
             QCOMPARE(rerank["model"].toString(), "rank");
             QVERIFY(rerank["documents"][0].toString().startsWith("wall"));
             network.reply->respond(R"({"results":[{"index":0,"relevance_score":0.98}]})");
         }
-        QCOMPARE(network.request.url().path(), "/v1/responses");
+        QCOMPARE(network.request.url(), QUrl("https://gateway.example/v1/responses"));
+        QCOMPARE(network.request.rawHeader("Authorization"), "Bearer secret");
         QCOMPARE(examples(network).size(), 1);
         QCOMPARE(examples(network).at(0)["source"].toString(), mode == "success" ? "wall" : "stone");
         QCOMPARE(report.tool, "vectored_sematic_search");

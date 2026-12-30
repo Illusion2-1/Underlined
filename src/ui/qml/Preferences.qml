@@ -21,6 +21,7 @@ ColumnLayout {
     readonly property alias dirty: draft.dirty
     readonly property alias error: draft.error
     readonly property bool canSave: save.enabled
+    readonly property bool usesKeys: draft.usesKeys || vectors.hasKeyInput
 
     SettingsDraft {
         id: draft
@@ -78,25 +79,16 @@ ColumnLayout {
         const options = Object.assign({}, selection.values(), policy.values(), {
             model: draft.inference ? draft.modelName.trim() : draft.config.model,
             baseUrls: {}, keys: {}, removeKeys: [],
-            remember: mobile ? draft.usesKeys && draft.config.storeAvailable : remember.visible && remember.checked
+            remember: mobile ? draft.config.storeAvailable : remember.visible && remember.checked
         })
         if (chatEffort.applies)
             options.reasoningEffort = chatEffort.value
         for (let i = 0; i < credentials.count; ++i) {
-            const entry = (credentials.itemAt(i) as CredentialSettings).changes()
+            (credentials.itemAt(i) as CredentialSettings).submit(options)
             if (draft.error)
                 return
-            if (!entry)
-                continue
-            if (entry.remove)
-                options.removeKeys.push(entry.id)
-            else if (entry.key)
-                options.keys[entry.id] = entry.key
-            if (entry.url !== undefined)
-                options.baseUrls[entry.serviceId] = entry.url
-            if (entry.effort)
-                options.reasoningEffort = entry.effort
         }
+        vectors.submit(options)
         draft.submitting = true
         controller.apply(options)
     }
@@ -122,6 +114,7 @@ ColumnLayout {
                 page.controller.chooseChatGptModel(chatPanel.selectedModel)
             for (let i = 0; i < credentials.count; ++i)
                 (credentials.itemAt(i) as CredentialSettings).clearInput()
+            vectors.clearInput()
             draft.reset()
             page.saved()
         }
@@ -271,6 +264,11 @@ ColumnLayout {
                         id: policy
                         editor: draft
                     }
+                    VectorSettings {
+                        id: vectors
+                        editor: draft
+                        actions: removals
+                    }
                     SettingsControls.Action {
                         visible: draft.advanced && draft.usesChatGpt && !!chatPanel.connection.enabled && !chatPanel.needsReload
                         enabled: !chatPanel.connection.busy
@@ -303,7 +301,7 @@ ColumnLayout {
             editor: draft
             id: remember
             objectName: "remember"
-            visible: draft.usesKeys && draft.config.storeAvailable
+            visible: page.usesKeys && draft.config.storeAvailable
             checked: true
             enabled: !page.controller.keyringBusy
             text: qsTrId("settings.remember")
@@ -311,8 +309,8 @@ ColumnLayout {
         Text {
             Layout.fillWidth: true; wrapMode: Text.Wrap
             text: (!page.mobile && page.error) || (page.controller.keyringBusy ? qsTrId("settings.busy")
-                  : draft.offline ? qsTrId("offline.saveHint")
-                  : !draft.usesKeys ? qsTrId("chatgpt.saveHint")
+                  : draft.offline && !page.usesKeys ? qsTrId("offline.saveHint")
+                  : !page.usesKeys ? qsTrId("chatgpt.saveHint")
                   : !draft.config.storeAvailable ? qsTrId("settings.unavailable")
                   : remember.checked ? qsTrId("settings.privacy") : qsTrId("settings.session"))
             color: !page.mobile && page.error ? "#bd4f30" : "#68738a"; font.pixelSize: 13

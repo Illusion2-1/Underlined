@@ -11,6 +11,7 @@ struct SettingsPatch {
     std::optional<QString> dictionaryId;
     std::optional<QString> offlineModel;
     std::optional<QString> model;
+    std::optional<QString> vectorBaseUrl;
     std::optional<QString> embeddingModel;
     std::optional<QString> rerankModel;
     std::optional<QString> reasoningEffort;

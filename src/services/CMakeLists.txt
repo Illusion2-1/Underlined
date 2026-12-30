@@ -1,6 +1,6 @@
 target_link_libraries(underlined_decoder PRIVATE underlined_core Qt6::Concurrent)
 add_library(underlined_inference STATIC
-    inference/input.h inference/inferencerun.h inference/inferencerun.cpp
+    vectorapi.h inference/input.h inference/inferencerun.h inference/inferencerun.cpp
     inference/translationconstraints.h inference/translationconstraints.cpp
     inference/discovery.h inference/discovery.cpp
     inference/outcome.h inference/drafthistory.h inference/drafthistory.cpp

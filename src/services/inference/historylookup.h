@@ -26,10 +26,7 @@ private:
     QNetworkAccessManager &network;
     std::shared_ptr<HistoryReader> reader;
     QString language;
-    QUrl baseUrl;
-    QString key;
-    QString embeddingModel;
-    QString rerankModel;
+    VectorApi api;
     RequestUsage &usage;
     QPointer<QNetworkReply> pending;
     QString query;

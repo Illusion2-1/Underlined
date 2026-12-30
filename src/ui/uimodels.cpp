@@ -103,6 +103,11 @@ QVariantMap preferences(const Settings &settings, const ApiCatalog &catalog, con
     const auto *translator = catalog.find(View::Translation, settings.translator);
     const auto *dictionary = catalog.find(View::Dictionary, settings.dictionary);
     const bool offline = catalog.offline(settings);
+    const auto credential = [&](const QString &env, const QString &label) {
+        const auto key = settings.apiKeys.value(env);
+        return QVariantMap{{"id", env}, {"label", label}, {"ready", !key.isEmpty()},
+                           {"managed", keys.managed(env, key)}, {"stored", !key.isEmpty() && keys.stored(env, key)}};
+    };
     QVariantList translators, dictionaries, credentials, endpoints, quotaServices;
     QSet<QString> seen;
     for (const auto &service : catalog.services) {
@@ -130,10 +135,7 @@ QVariantMap preferences(const Settings &settings, const ApiCatalog &catalog, con
                                         && service.capabilities.testFlag(Capability::Inference)))
             quotaServices.append(option);
         if (!env.isEmpty() && !seen.contains(env)) {
-            const bool managed = keys.managed(env, settings.apiKeys.value(env));
-            const bool stored = ready && keys.stored(env, settings.apiKeys.value(env));
-            credentials.append(QVariantMap{{"id", env}, {"label", service.keyLabel}, {"ready", ready},
-                                           {"managed", managed}, {"stored", stored}});
+            credentials.append(credential(env, service.keyLabel));
             seen.insert(env);
         }
     }
@@ -148,7 +150,9 @@ QVariantMap preferences(const Settings &settings, const ApiCatalog &catalog, con
             {"sourceTolerance", settings.translationPolicy.sourceTolerance},
             {"sequentialThinking", settings.translationPolicy.sequentialThinking},
             {"loopConfirm", settings.translationPolicy.loopConfirm},
-            {"embeddingModel", settings.history.embeddingModel}, {"rerankModel", settings.history.rerankModel},
+            {"vectorCredential", credential(VectorConfig::keyEnv, qtTrId("vector.service"))},
+            {"vectorBaseUrl", settings.vector.baseUrl},
+            {"embeddingModel", settings.vector.embeddingModel}, {"rerankModel", settings.vector.rerankModel},
             {"uiLanguages", languages.options("ui")}, {"uiLanguage", languages.uiLanguage()},
             {"sources", languages.options("sources")}, {"sourceLanguage", settings.sourceLanguage},
             {"targets", targets}, {"ocrOptions", languages.options("ocr")},

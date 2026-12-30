@@ -8,8 +8,6 @@ struct HistoryPolicy {
     int limit = 500;
     QString eviction = "FIFO";
     bool allowModel = false;
-    QString embeddingModel;
-    QString rerankModel;
 };
 
 struct HistoryEntry {

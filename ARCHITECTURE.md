@@ -108,6 +108,12 @@ Log::write(Log::Debug, "capture.reading", {{"session", sessionId}});
 
 [CredentialStore](src/core/ports/credentialstore.h) 只定义读写协议。[systemCredentialStore](src/platform/credentials.h) 由各平台实现，应用入口将实例注入控制器，`Credentials` 在后台线程读写 API 密钥。一个应用条目保存用户明确提交的密钥集合，支持一次替换多份密钥，移除最后一份时删除条目。Windows 使用通用凭据，macOS 使用 Security 框架，Linux 通过标准输入将数据传给 `secret-tool`。读失败和条目不存在分别处理。已保存的密钥优先于同名环境变量。QML 的 `preferences` 只提供凭据名称与状态。保存时先校验地址，再写入密钥管理器，成功后才更新普通设置并发出 `saveFinished`。冒烟测试不访问系统凭据，界面测试使用注入的内存实现。
 
+### 向量服务
+
+[向量服务](src/ui/qml/VectorSettings.qml)在桌面设置和 Android 高级设置中独立配置。`Settings.vector` 保存基础地址和两个模型名，密钥使用系统密钥管理器或 `UNDERLINED_VECTOR_API_KEY`。旧版的两个模型名继续保留，不沿用翻译服务的地址或密钥。
+
+调用方通过 [VectorApi::fromSettings](src/services/vectorapi.h) 取得地址、密钥和模型名。向量模型和重排序模型共用基础地址和密钥，分别调用相对路径 `embeddings` 和 `rerank`。各功能自行检查数据访问授权。
+
 ### 首次向导与配置链接
 
 [构建脚本](cmake/SetupPresets.cmake)调用[清单校验](cmake/ValidatePresets.cmake)检查字段、类型与地址中的敏感部分，将指定的 JSON 嵌入 `:/presets.json`。[Presets](src/ui/presets.cpp) 分别读取编译期清单和 `underlined://import` 查询参数，共用服务能力、语言、枚举和地址校验。只向 QML 传递通过校验的非敏感字段，忽略无效的内置模式，整条拒绝无效链接。新增可预设字段时同步更新构建脚本和解析器，并在[设置测试](tests/ui/test_settings.cpp)中用同一批样例验证两端。
@@ -120,7 +126,9 @@ QML 加载后，`Controller::startSetup` 调用 `UserSettings::setupNeeded`，�
 
 [Controller](src/ui/controller.cpp) 在桌面和 Android 上创建 [SqliteHistory](src/storage/sqlitehistory.cpp)，监听会话首次接受最终译文的 `translated` 信号。记录文本和 OCR 的成功翻译，不保存直传图片。相同语言方向、原文和译文复用一条记录，重复翻译更新翻译时间并计一次访问。历史页按翻译时间倒序展示，点击、复制和返回给模型的记录更新访问序号和计数，浏览列表本身不计访问。FIFO 按首次插入顺序淘汰，LRU 按访问序号淘汰，LFU 按次数淘汰、同次数先淘汰更久未访问的记录。写入和淘汰使用同一事务。
 
-[桌面历史页](src/ui/qml/HistoryPanel.qml)与[移动历史页](src/ui/qml/MobileHistory.qml)共用 [HistoryView](src/ui/qml/HistoryView.qml) 的快照、筛选和语言名称。Android 输入页底部的时钟按钮打开历史列表，返回列表时保留搜索词和滚动位置。历史设置单独保存，降低上限需要删除记录时先确认。模型访问默认关闭，向量和重排序模型在翻译服务的高级设置中配置。
+[桌面历史页](src/ui/qml/HistoryPanel.qml)与[移动历史页](src/ui/qml/MobileHistory.qml)共用 [HistoryView](src/ui/qml/HistoryView.qml) 的快照、筛选和语言名称。Android 输入页底部的时钟按钮打开历史列表，返回列表时保留搜索词和滚动位置。历史设置单独保存，降低上限需要删除记录时先确认。模型访问默认关闭。
+
+历史检索仅在用户授权且向量服务四项配置齐全时提供语义检索，配置不完整时只提供本地检索。
 
 用户授权后，仅在前台大模型文本翻译的写入阶段额外开放历史工具。可以不查，也可以单独选一个调用一次。查询与其他工具混用会被拒绝。`Codec` 校验 `call_id` 并暂存调用，[HistoryLookup](src/services/inference/historylookup.cpp) 读取同目标语言的记录，在工作线程计算字符二元组词频向量的余弦相似度和关键词子串得分，通过 RRF 合并排名。语义检索取前 24 条候选（不足用最近记录补充），与查询一并向量化，取余弦相似度前 10 条送重排。接口失败回退本地结果。每次最多返回 5 组原文和译文，各截取 500 个 UTF-16 单元。后续轮次不再声明历史工具。取消翻译、撤销授权、删除历史时一并取消未完成的检索。
 
@@ -203,7 +211,7 @@ QML 加载后，`Controller::startSetup` 调用 `UserSettings::setupNeeded`，�
 | `glossary` | `terms` 数组，每项含 `term`、`context`、`kind` | 当前请求的本地查询及暂存语境 |
 | `write_glossary` | `translation` 为单个词的译法 | 当前定译任务绑定的待定词 |
 | `vector_similarity_rrf` | `query` 为非空短语 | 端侧混合检索历史翻译 |
-| `vectored_sematic_search` | `query` 为非空短语 | 配齐向量和重排序模型的 API 密钥服务上进行语义检索 |
+| `vectored_sematic_search` | `query` 为非空短语 | 使用独立配置的向量和重排序服务进行语义检索 |
 | `sequential_thinking` | `thought`、`thoughtNumber`、`totalThoughts`、`nextThoughtNeeded` | 本次请求后续轮次的简短翻译记录 |
 | `write_translation` | `translation` 为非空字符串 | 普通模式提交译文，循环模式创建独立草稿 |
 | `view-uuid` | `uuid` | 返回草稿全文和校验结果 |

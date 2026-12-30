@@ -12,6 +12,7 @@ Credentials::Credentials(const ApiCatalog &catalog, std::shared_ptr<CredentialSt
     for (const auto &info : catalog.services)
         if (!info.keyEnv.isEmpty())
             environment.insert(info.keyEnv, qEnvironmentVariable(qPrintable(info.keyEnv)));
+    environment.insert(VectorConfig::keyEnv, qEnvironmentVariable(qPrintable(VectorConfig::keyEnv)));
 }
 
 Credentials::Keys Credentials::initialKeys() const

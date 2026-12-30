@@ -43,8 +43,13 @@ UserSettings::UserSettings(const ApiCatalog &catalog, const QHash<QString, QStri
     if (HistoryPolicy::policies.contains(eviction))
         history.eviction = eviction;
     history.allowModel = store.value("history/allowModel").toBool();
-    history.embeddingModel = store.value("history/embeddingModel").toString().trimmed();
-    history.rerankModel = store.value("history/rerankModel").toString().trimmed();
+
+    auto &vector = active.vector;
+    vector.baseUrl = store.value("vector/baseUrl").toString().trimmed();
+    vector.embeddingModel = store.value("vector/embeddingModel",
+                                        store.value("history/embeddingModel")).toString().trimmed();
+    vector.rerankModel = store.value("vector/rerankModel", store.value("history/rerankModel")).toString().trimmed();
+
     SettingsPatch policy;
     policy.glossaryStrategy = store.value("glossaryStrategy").toString();
     policy.sourceTolerance = store.value("sourceTolerance").toString();
@@ -119,6 +124,8 @@ bool UserSettings::setHistory(int limit, const QString &eviction, bool allowMode
 
 bool UserSettings::usesApiKey(const Settings &values) const
 {
+    if (!values.vector.baseUrl.isEmpty())
+        return true;
     if (catalog.offline(values))
         return false;
     const auto *translator = catalog.find(View::Translation, values.translator);
@@ -151,8 +158,13 @@ tl::expected<Settings, QString> UserSettings::edited(const SettingsPatch &patch,
     }
     next.dictionary = patch.dictionaryId.value_or(active.dictionary);
     next.model = patch.model.value_or(active.model);
-    next.history.embeddingModel = patch.embeddingModel.value_or(active.history.embeddingModel).trimmed();
-    next.history.rerankModel = patch.rerankModel.value_or(active.history.rerankModel).trimmed();
+    if (patch.vectorBaseUrl) {
+        next.vector.baseUrl = patch.vectorBaseUrl->trimmed();
+        if (!next.vector.baseUrl.isEmpty() && !parseBaseUrl(next.vector.baseUrl).isValid())
+            return tl::make_unexpected(qtTrId("settings.urlError").arg(qtTrId("vector.service")));
+    }
+    next.vector.embeddingModel = patch.embeddingModel.value_or(active.vector.embeddingModel).trimmed();
+    next.vector.rerankModel = patch.rerankModel.value_or(active.vector.rerankModel).trimmed();
     updatePolicy(next.translationPolicy, patch);
     if (patch.reasoningEffort
         && catalog.capabilities(View::Translation, next.translator).testFlag(Capability::ReasoningEffort)) {
@@ -193,8 +205,9 @@ QString UserSettings::save()
     store.setValue("language", active.language);
     store.setValue("ocr", active.ocrLanguages);
     store.setValue("model", active.model);
-    store.setValue("history/embeddingModel", active.history.embeddingModel);
-    store.setValue("history/rerankModel", active.history.rerankModel);
+    store.setValue("vector/baseUrl", active.vector.baseUrl);
+    store.setValue("vector/embeddingModel", active.vector.embeddingModel);
+    store.setValue("vector/rerankModel", active.vector.rerankModel);
     store.setValue("glossaryStrategy", active.translationPolicy.strategy);
     store.setValue("sourceTolerance", active.translationPolicy.sourceTolerance);
     store.setValue("sequentialThinking", active.translationPolicy.sequentialThinking);

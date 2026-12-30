@@ -60,10 +60,10 @@ bool ApiFactory::addInference(ApiInfo info, InferenceAdapter adapter, Capabiliti
             ? q.glossary : Terminology{};
         InferenceInput input{q.text, settings.language, settings.model, key, task, baseUrl, effort, glossary, {}, q.jpeg,
                              translating ? settings.translationPolicy : TranslationPolicy{}, settings.sourceLanguage};
-        if (translating && settings.history.allowModel && settings.history.limit > 0 && q.jpeg.isEmpty()) {
+        const auto &history = settings.history;
+        if (translating && q.history && history.allowModel && history.limit > 0 && q.jpeg.isEmpty()) {
             input.history = q.history;
-            input.embeddingModel = settings.history.embeddingModel;
-            input.rerankModel = settings.history.rerankModel;
+            input.vectorApi = VectorApi::fromSettings(settings);
         }
         return adapter(input);
     };

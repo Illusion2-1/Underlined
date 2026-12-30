@@ -30,7 +30,7 @@ InferenceRun::InferenceRun(const InferenceInput &input)
     }
     if (input.history && input.jpeg.isEmpty()) {
         current.tools.specs.append(&localHistory());
-        if (input.canSearchRemote())
+        if (input.vectorApi.ready())
             current.tools.specs.append(&semanticHistory());
     }
     if (loop)

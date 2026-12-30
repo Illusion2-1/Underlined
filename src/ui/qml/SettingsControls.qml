@@ -67,6 +67,123 @@ QtObject {
             Text { visible: action.navigation && !action.value; text: "›"; color: MobileStyle.faint; font.pixelSize: MobileStyle.reading }
         }
     }
+    component Input: Item {
+        id: row
+        required property SettingsDraft editor
+        required property string heading
+        readonly property bool mobile: editor.mobile
+        property alias field: input
+        property alias text: input.text
+        Layout.fillWidth: true
+        Layout.preferredWidth: 1
+        implicitHeight: mobile ? 56 : 40
+        Surface {
+            anchors.fill: parent
+            visible: row.mobile
+            pressed: input.activeFocus && (input.focusReason === Qt.TabFocusReason
+                                            || input.focusReason === Qt.BacktabFocusReason)
+            Text {
+                id: label
+                x: MobileStyle.gutter; height: parent.height
+                width: Math.min(implicitWidth, row.width * 0.45)
+                verticalAlignment: Text.AlignVCenter
+                text: row.heading; wrapMode: Text.Wrap; font.pixelSize: MobileStyle.body
+                color: input.enabled ? MobileStyle.ink : MobileStyle.faint
+                TapHandler { enabled: input.enabled; onTapped: input.forceActiveFocus() }
+            }
+        }
+        TextField {
+            id: input
+            Accessible.name: row.heading
+            anchors.fill: parent
+            anchors.leftMargin: row.mobile ? label.x + label.width + 12 : 0
+            anchors.rightMargin: row.mobile ? MobileStyle.gutter : 0
+            leftPadding: row.mobile ? 0 : 12; rightPadding: leftPadding
+            color: row.mobile ? (enabled ? MobileStyle.ink : MobileStyle.faint) : "#1e2841"
+            placeholderTextColor: row.mobile ? (enabled ? MobileStyle.hint : MobileStyle.faint) : "#8490a7"
+            font.pixelSize: row.mobile ? MobileStyle.body : 14
+            horizontalAlignment: row.mobile ? TextInput.AlignRight : TextInput.AlignLeft
+            clip: row.mobile
+            selectByMouse: true
+            inputMethodHints: Qt.ImhNoAutoUppercase | Qt.ImhNoPredictiveText
+            onTextEdited: row.editor.edit()
+            onActiveFocusChanged: if (activeFocus && row.mobile) Qt.callLater(row.editor.reveal, this)
+            background: Rectangle {
+                visible: !row.mobile
+                radius: 9; color: "#f9fafe"; border.color: input.activeFocus ? "#5149dd" : "#dfe4ef"
+            }
+        }
+    }
+    component ApiKey: ColumnLayout {
+        id: key
+        required property SettingsDraft editor
+        required property var keyInfo
+        required property Item actions
+        required property string removalLabel
+        readonly property bool mobile: editor.mobile
+        readonly property bool hasInput: !!secret.text.trim()
+        property bool removeKey: false
+        Layout.fillWidth: true
+        spacing: mobile ? 0 : 6
+
+        function clearInput() {
+            secret.field.clear()
+            removeKey = false
+        }
+        function toggleRemoval() {
+            editor.edit()
+            removeKey = !removeKey
+            if (removeKey)
+                secret.field.clear()
+        }
+        function submit(options: var) {
+            if (editor.preset && !keyInfo.ready && !hasInput)
+                editor.issue(qsTrId("setup.keyRequired").arg(keyInfo.label), secret.field)
+            else if (removeKey)
+                options.removeKeys.push(keyInfo.id)
+            else if (hasInput)
+                options.keys[keyInfo.id] = secret.text
+        }
+        RowLayout {
+            visible: !key.mobile
+            Caption { text: qsTrId("settings.key").arg(key.keyInfo.label) }
+            Item { Layout.fillWidth: true }
+            AbstractButton {
+                visible: !key.editor.preset && key.keyInfo.managed
+                objectName: key.mobile ? "" : "remove-" + key.keyInfo.id
+                implicitWidth: contentItem.implicitWidth
+                implicitHeight: 21
+                contentItem: Text {
+                    verticalAlignment: Text.AlignVCenter
+                    text: key.removeKey ? qsTrId("settings.undo") : qsTrId("settings.remove")
+                    color: key.removeKey ? "#5149dd" : "#b25038"; font.pixelSize: 12
+                }
+                onClicked: key.toggleRemoval()
+            }
+        }
+        Input {
+            id: secret
+            editor: key.editor
+            heading: qsTrId("mobile.key")
+            field.objectName: key.keyInfo.id
+            field.echoMode: TextInput.Password
+            field.enabled: !key.removeKey
+            field.placeholderText: key.mobile ? (key.removeKey ? qsTrId("mobile.removing")
+                : key.keyInfo.ready ? qsTrId("mobile.set") : qsTrId("mobile.notSet"))
+                : key.removeKey ? qsTrId("settings.removing")
+                : !key.keyInfo.ready ? qsTrId("settings.enterKey")
+                : !key.keyInfo.managed ? qsTrId("settings.envKey")
+                : key.keyInfo.stored ? qsTrId("settings.keepKey") : qsTrId("settings.temporary")
+        }
+        Action {
+            parent: key.actions
+            visible: key.editor.advanced && !key.editor.preset && key.keyInfo.managed && !!key.removalLabel
+            objectName: key.mobile ? "remove-" + key.keyInfo.id : ""
+            danger: !key.removeKey
+            text: (key.removeKey ? qsTrId("settings.undo") : qsTrId("settings.remove")) + " · " + key.removalLabel
+            onClicked: key.toggleRemoval()
+        }
+    }
     component Picker: ComboBox {
         id: choice
         required property bool mobile

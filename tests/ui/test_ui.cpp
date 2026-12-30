@@ -107,6 +107,7 @@ private slots:
         QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, directory.path());
         qunsetenv("OPENAI_API_KEY");
         qunsetenv("DEEPL_AUTH_KEY");
+        qunsetenv("UNDERLINED_VECTOR_API_KEY");
         QCoreApplication::setOrganizationName("UnderlinedTests");
         QCoreApplication::setApplicationName("UnderlinedTests");
     }
@@ -458,6 +459,63 @@ private slots:
         QVERIFY(!unavailable.preferences().value("storeAvailable").toBool());
         unavailable.apply({{"keys", QVariantMap{{"OPENAI_API_KEY", "temporary"}}}});
         QCOMPARE(vault->writes, 3);
+    }
+
+    void vectorCredentials()
+    {
+        AppSettings store;
+        store.setValue("translationId", "chatgpt");
+        store.setValue("dictionaryId", "free-dictionary");
+        store.setValue("history/embeddingModel", "embed");
+        store.setValue("history/rerankModel", "rank");
+        FakeCapture capture;
+        FakeFactory factory;
+        SqliteGlossary repository;
+        GlossaryService glossary(factory, repository);
+        Session session(capture, factory, &glossary);
+        FakeNetwork network;
+        const auto services = makeApiFactory(network);
+        auto vault = std::make_shared<TestVault>();
+        vault->data = R"({"OPENAI_API_KEY":"translator-secret"})";
+        {
+            Controller controller(session, glossary, services.catalog(), vault);
+            QSignalSpy saved(&controller, &Controller::saveFinished);
+            const QVariantMap keys{{VectorConfig::keyEnv, "search-secret"}};
+            controller.apply({{"vectorBaseUrl", "http://remote.example"}, {"keys", keys}});
+            QCOMPARE(saved.size(), 1);
+            QVERIFY(!saved.takeFirst().first().toString().isEmpty());
+            QCOMPARE(vault->reads, 0);
+            QCOMPARE(vault->writes, 0);
+            controller.apply({{"vectorBaseUrl", " https://search.example/v2 "}, {"keys", keys}});
+            QTRY_COMPARE(saved.size(), 1);
+            QVERIFY(saved.takeFirst().first().toString().isEmpty());
+            QCOMPARE(store.value("vector/baseUrl").toString(), "https://search.example/v2");
+            QCOMPARE(store.value("vector/embeddingModel").toString(), "embed");
+            QCOMPARE(store.value("vector/rerankModel").toString(), "rank");
+            QCOMPARE(vault->writes, 1);
+            for (const auto &name : store.allKeys())
+                QVERIFY(!store.value(name).toString().contains("secret"));
+        }
+        Controller restored(session, glossary, services.catalog(), vault);
+        QTRY_VERIFY(!restored.keyringBusy());
+        QVERIFY(restored.preferences()["vectorCredential"].toMap()["stored"].toBool());
+        QVERIFY(!QJsonDocument::fromVariant(restored.preferences()).toJson().contains("secret"));
+        restored.apply({{"translationId", "openai-responses"}, {"language", "JA"}});
+        restored.begin(CaptureMode::Text);
+        capture.select("stone");
+        const auto settings = factory.calls.last().settings;
+        QCOMPARE(settings.vector.baseUrl, "https://search.example/v2");
+        QCOMPARE(settings.vector.embeddingModel, "embed");
+        QCOMPARE(settings.vector.rerankModel, "rank");
+        QCOMPARE(settings.apiKeys.value(VectorConfig::keyEnv), "search-secret");
+        QCOMPARE(settings.apiKeys.value("OPENAI_API_KEY"), "translator-secret");
+        restored.apply({{"removeKeys", QStringList{VectorConfig::keyEnv}}, {"vectorBaseUrl", ""}, {"rerankModel", ""}});
+        QTRY_VERIFY(!restored.keyringBusy());
+        QCOMPARE(*vault->data, QByteArray(R"({"OPENAI_API_KEY":"translator-secret"})"));
+        QVERIFY(restored.preferences()["vectorBaseUrl"].toString().isEmpty());
+        QVERIFY(!restored.preferences()["vectorCredential"].toMap()["ready"].toBool());
+        UserSettings cleared(services.catalog(), {});
+        QVERIFY(cleared.current().vector.rerankModel.isEmpty());
     }
 
     void deferredOnlineSettings()
@@ -1123,6 +1181,8 @@ private slots:
         QVERIFY(!controller.preferences()["baseUrls"].toMap().contains("chatgpt"));
         QVERIFY(item("chatGptAccounts")->isVisible() && !item("chatGptSignIn")->isVisible());
         QVERIFY(!item("remember")->isVisible() && !item("baseUrl-openai-responses")->isVisible());
+        QVERIFY(item("vectorBaseUrl")->isVisible() && item("embeddingModel")->isVisible());
+        QVERIFY(item("UNDERLINED_VECTOR_API_KEY")->isVisible() && item("rerankModel")->isVisible());
         if (qEnvironmentVariableIsSet("UNDERLINED_PREVIEW")) {
             QTest::qWait(120);
             root->grabWindow().save("settings-chatgpt-connected.png");
@@ -1703,10 +1763,20 @@ private slots:
         click("tab-1");
         QTRY_COMPARE(root->property("slide").toDouble(), 1.0);
         QVERIFY(item("embeddingModel")->isVisible());
+        item("vectorBaseUrl")->setProperty("text", "https://search.example/v1");
+        item("UNDERLINED_VECTOR_API_KEY")->setProperty("text", "vector-secret");
         item("embeddingModel")->setProperty("text", "embed");
         item("rerankModel")->setProperty("text", "rank");
+        if (qEnvironmentVariableIsSet("UNDERLINED_PREVIEW")) {
+            auto *scroll = item("serviceSettings");
+            scroll->setProperty("contentY", scroll->property("contentHeight").toReal() - scroll->height());
+            QTest::qWait(100);
+            root->grabWindow().save("vector-settings.png");
+        }
         click("save");
         QTRY_COMPARE(controller.preferences()["embeddingModel"].toString(), "embed");
+        QVERIFY(controller.preferences()["vectorCredential"].toMap()["ready"].toBool());
+        QVERIFY(item("UNDERLINED_VECTOR_API_KEY")->property("text").toString().isEmpty());
         QTRY_COMPARE(root->property("slide").toDouble(), 0.0);
         controller.apply({{"uiLanguage", "en"}});
         click("tab-3");
@@ -1719,7 +1789,8 @@ private slots:
         }
         QVERIFY(item("historySave")->mapToScene({0, item("historySave")->height()}).y() < root->height());
         UserSettings restored(services.catalog(), {});
-        QCOMPARE(restored.current().history.rerankModel, "rank");
+        QCOMPARE(restored.current().vector.baseUrl, "https://search.example/v1");
+        QCOMPARE(restored.current().vector.rerankModel, "rank");
         QCOMPARE(restored.current().history.limit, 1);
         QVERIFY(restored.current().history.allowModel);
         QVERIFY(controller.setHistory(2, "FIFO", false));
@@ -2367,6 +2438,11 @@ private slots:
         auto *embedding = findItem(root->contentItem(), "embeddingModel");
         auto *rerank = findItem(root->contentItem(), "rerankModel");
         QVERIFY(embedding && embedding->isVisible() && rerank && rerank->isVisible());
+        auto *address = findItem(root->contentItem(), "vectorBaseUrl");
+        auto *vectorKey = findItem(root->contentItem(), "UNDERLINED_VECTOR_API_KEY");
+        QVERIFY(address && address->isVisible() && vectorKey && vectorKey->isVisible());
+        address->setProperty("text", "https://search.example/v1");
+        vectorKey->setProperty("text", "search-secret");
         embedding->setProperty("text", "embed");
         rerank->setProperty("text", "rank");
         QVERIFY(QMetaObject::invokeMethod(embedding, "textEdited"));
@@ -2380,9 +2456,12 @@ private slots:
         QTRY_VERIFY(!root->property("settings").toBool());
         QCOMPARE(store.value("glossaryStrategy").toString(), "innovator");
         QCOMPARE(store.value("sourceTolerance").toString(), "names");
-        QCOMPARE(store.value("history/embeddingModel").toString(), "embed");
-        QCOMPARE(store.value("history/rerankModel").toString(), "rank");
-        QVERIFY(vault->data && vault->data->contains("new-test-key"));
+        QCOMPARE(store.value("vector/embeddingModel").toString(), "embed");
+        QCOMPARE(store.value("vector/rerankModel").toString(), "rank");
+        QCOMPARE(store.value("vector/baseUrl").toString(), "https://search.example/v1");
+        const auto stored = QJsonDocument::fromJson(*vault->data);
+        QCOMPARE(stored["OPENAI_API_KEY"].toString(), "new-test-key");
+        QCOMPARE(stored[VectorConfig::keyEnv].toString(), "search-secret");
     }
 
     void mobileSheet()
