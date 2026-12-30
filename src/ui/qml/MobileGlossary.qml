@@ -150,7 +150,6 @@ GlossaryView {
                 font.pixelSize: MobileStyle.body; color: MobileStyle.ink; placeholderTextColor: MobileStyle.hint
                 background: Rectangle { radius: 14; color: MobileStyle.paper }
                 onAccepted: InputMethod.hide()
-                onTextChanged: Qt.callLater(list.positionViewAtBeginning)
             }
             CheckBox {
                 id: pending
@@ -168,7 +167,6 @@ GlossaryView {
                         name: "check"; size: 18; color: MobileStyle.paper
                     }
                 }
-                onToggled: Qt.callLater(list.positionViewAtBeginning)
             }
         }
         Note {
@@ -178,12 +176,9 @@ GlossaryView {
             visible: !!text
             Timer { id: timeout; interval: 6000; onTriggered: feedback.text = "" }
         }
-        ListView {
+        GlossaryView.TermList {
             id: list
-            objectName: "termList"
-            Layout.fillWidth: true; Layout.fillHeight: true
-            clip: true; boundsBehavior: Flickable.StopAtBounds
-            model: page.filtered
+            view: page
             ScrollIndicator.vertical: ScrollIndicator {}
             header: ColumnLayout {
                 width: list.width - 40; x: 20; spacing: 8

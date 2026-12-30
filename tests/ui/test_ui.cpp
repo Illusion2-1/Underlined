@@ -1652,6 +1652,63 @@ private slots:
         QCOMPARE(glossary.lookup("boat").matches.first().translation, "船");
     }
 
+    void glossaryScrollPosition_data() { platformRows(); }
+
+    void glossaryScrollPosition()
+    {
+        QFETCH(bool, mobile);
+        ScreenCapture screen;
+        FakeNetwork network;
+        auto factory = makeApiFactory(network);
+        SqliteGlossary repository;
+        GlossaryService glossary(factory, repository);
+        Session session(screen, factory, &glossary);
+        Controller controller(session, glossary, factory.catalog());
+        QList<SharedTerm> terms;
+        for (int i = 0; i < 60; ++i)
+            terms.append({glossary.snapshot().language, QString("Term %1").arg(i), "Original"});
+        QVERIFY(glossary.saveBook(0, "Book", {}, 3, {}, {}, terms));
+        TestShortcuts keys;
+        DesktopActions desktop(controller, screen, keys);
+        MobileInput input;
+        QQmlApplicationEngine engine;
+        auto *root = mobile ? loadMobile(engine, controller, input) : loadDesktop(engine, controller, desktop);
+        QVERIFY(root && QTest::qWaitForWindowExposed(root));
+        const auto click = panelClick(root, mobile);
+        const auto item = [root](const QString &name) { return findItem(root->contentItem(), name); };
+        click(mobile ? "openGlossary" : "tab-2");
+        if (!mobile)
+            QTRY_COMPARE(root->property("slide").toDouble(), 2.0);
+        QTRY_VERIFY(item("termList") && item("termList")->height() > 0);
+        auto *list = item("termList");
+        QSignalSpy rendered(root, &QQuickWindow::frameSwapped);
+        root->update();
+        QTRY_VERIFY(!rendered.isEmpty());
+        const auto term = glossary.snapshot().entries().at(30);
+        const auto name = QString("term-%1").arg(term.id);
+        QVERIFY(QMetaObject::invokeMethod(list, "positionViewAtIndex", Q_ARG(int, 30), Q_ARG(int, 0)));
+        QTRY_VERIFY(item(name));
+        const auto offset = list->property("contentY").toReal() - 17;
+        QVERIFY(offset > 0);
+        list->setProperty("contentY", offset);
+        click(name);
+        QTRY_VERIFY(item("termTranslation"));
+        item("termTranslation")->setProperty("text", "Updated");
+        click("saveTerm");
+        QTRY_COMPARE(glossary.snapshot().find(term.source)->translation, "Updated");
+        list->ensurePolished();
+        QCOMPARE(list->property("contentY").toReal(), offset);
+        QVERIFY(controller.removeTerm(term.id));
+        list->ensurePolished();
+        QCOMPARE(list->property("contentY").toReal(), offset);
+        QVERIFY(QMetaObject::invokeMethod(list, "positionViewAtEnd"));
+        QVERIFY(controller.removeTerm(glossary.snapshot().entries().last().id));
+        list->ensurePolished();
+        QVERIFY(list->property("atYEnd").toBool());
+        item("termSearch")->setProperty("text", "Term");
+        QTRY_VERIFY(list->property("atYBeginning").toBool());
+    }
+
     void historySearchPreview()
     {
         SqliteHistory data;

@@ -250,12 +250,9 @@ GlossaryView {
                     implicitHeight: 36; radius: 8; color: "#f3f5fa"
                     Columns { anchors { fill: parent; leftMargin: 12; rightMargin: 12 } }
                 }
-                ListView {
+                GlossaryView.TermList {
                     id: list
-                    objectName: "termList"
-                    Layout.fillWidth: true; Layout.fillHeight: true
-                    clip: true; boundsBehavior: Flickable.StopAtBounds
-                    model: page.filtered
+                    view: page
                     ScrollBar.vertical: ScrollBar {}
                     delegate: AbstractButton {
                         id: row

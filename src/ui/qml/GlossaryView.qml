@@ -1,5 +1,5 @@
-pragma ComponentBehavior: Bound
 import QtQuick
+import QtQuick.Layouts
 
 Item {
     id: page
@@ -26,6 +26,30 @@ Item {
     }
     signal previewReady(var preview)
     signal feedbackMessage(string message, bool error)
+
+    component TermList: ListView {
+        required property GlossaryView view
+        readonly property var rows: view.filtered
+        property string previousFilter
+        objectName: "termList"
+        Layout.fillWidth: true; Layout.fillHeight: true
+        clip: true; boundsBehavior: Flickable.StopAtBounds
+
+        onRowsChanged: {
+            // Replacing an array model resets ListView even for a single edited term.
+            const filter = JSON.stringify([view.dataSet.active, view.dataSet.language,
+                                           view.searchText, view.pendingOnly])
+            const y = contentY
+            model = rows
+            if (filter !== previousFilter) {
+                positionViewAtBeginning()
+            } else if (y > contentY) {
+                forceLayout()
+                contentY = Math.min(y, contentY + Math.max(0, contentHeight - height))
+            }
+            previousFilter = filter
+        }
+    }
 
     function termStatus(entry: var): string {
         return entry.id === status.resolving ? qsTrId("glossary.working")
