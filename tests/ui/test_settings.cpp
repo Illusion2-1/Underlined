@@ -24,6 +24,7 @@ private slots:
         QCoreApplication::setOrganizationName("UnderlinedTests");
         QCoreApplication::setApplicationName("SettingsTests");
         qunsetenv("OPENAI_API_KEY");
+        qunsetenv("GEMINI_API_KEY");
         qunsetenv("DEEPL_AUTH_KEY");
     }
 
@@ -60,6 +61,47 @@ private slots:
         QVERIFY(!reset->reasoningEfforts.contains("openai-responses"));
         QVERIFY(reset->baseUrls.value("openai-responses").isEmpty());
         QCOMPARE(settings.current().baseUrls.value("openai-responses"), "https://example.org");
+    }
+
+    void independentInferenceModels()
+    {
+        AppSettings store;
+        store.setValue("model", "existing-model");
+        FakeNetwork network;
+        const auto factory = makeApiFactory(network);
+        const auto &catalog = factory.catalog();
+        FakeCapture capture;
+        SqliteGlossary repository;
+        GlossaryService glossary(factory, repository);
+        Session session(capture, factory, &glossary);
+        Credentials credentials(catalog, {});
+        UserSettings config(catalog, credentials.initialKeys());
+        UsageTracker tracker(catalog);
+        SettingsFlow flow(config, credentials, session, glossary, tracker);
+        flow.start(nullptr, nullptr);
+        QCOMPARE(config.current().modelFor("openai-responses"), "existing-model");
+        QCOMPARE(config.current().modelFor("gemini"), "gemini-flash-latest");
+        const auto preset = Presets::fromLink("underlined://import?translationId=gemini&dictionaryId=openai-responses"
+                                              "&model=gemini-3-flash-preview&reasoningEffort=low",
+                                              catalog, config.languages());
+        flow.apply(SettingsPatch::fromForm(preset), {});
+        QCOMPARE(config.current().modelFor("openai-responses"), "existing-model");
+        QCOMPARE(config.current().modelFor("gemini"), "gemini-3-flash-preview");
+        const QVariantMap models{{"gemini", "gemini-2.5-pro"}, {"openai-responses", "new-model"}};
+        flow.apply(SettingsPatch::fromForm({{"models", models}}), {});
+        UserSettings restored(catalog, {{"OPENAI_API_KEY", "one"}, {"GEMINI_API_KEY", "two"}});
+        QCOMPARE(restored.current().reasoningEfforts.value("gemini"), "low");
+        auto translate = factory.create({View::Translation, "word", restored.current()});
+        QVERIFY(translate);
+        (*translate)->start();
+        QVERIFY(network.request.url().path().endsWith("/models/gemini-2.5-pro:streamGenerateContent"));
+        QCOMPARE(network.request.rawHeader("x-goog-api-key"), "two");
+        auto define = factory.create({View::Dictionary, "word", restored.current()});
+        QVERIFY(define);
+        (*define)->start();
+        QCOMPARE(QJsonDocument::fromJson(network.body)["model"].toString(), "new-model");
+        QCOMPARE(network.request.rawHeader("Authorization"), "Bearer one");
+        QVERIFY(!network.request.hasRawHeader("x-goog-api-key"));
     }
 
     void presetSchema_data();

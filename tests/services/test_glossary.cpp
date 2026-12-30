@@ -384,7 +384,7 @@ private slots:
         QTRY_COMPARE(QJsonDocument::fromJson(network.body)["tools"][0]["name"].toString(), "write_glossary");
         const auto body = QJsonDocument::fromJson(network.body);
         QCOMPARE(body["reasoning"]["effort"].toString(), "high");
-        QCOMPARE(body["model"].toString(), settings.model);
+        QCOMPARE(body["model"].toString(), factory.catalog().find(View::Translation, settings.translator)->defaultModel);
         auto prompt = QJsonDocument::fromJson(body["input"].toString().toUtf8());
         QCOMPARE(prompt["references"]["mana"].toString(), "魔力");
         QCOMPARE(prompt["references"]["mana shard"].toString(), "魔力碎片");

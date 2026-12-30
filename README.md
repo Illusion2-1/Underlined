@@ -29,6 +29,7 @@
 在设置中分别选择源语言和目标语言，Android 也可以直接点输入页或图片页顶部的语言名。两个列表都支持用中文、英文、拼音或语言代码模糊搜索。在线服务默认自动检测源语言；离线翻译需指定源语言，另一端会优先保留当前选择，没有对应模型时才会调整。
 
 - **ChatGPT / OpenAI Responses**　登录 ChatGPT 或填写 API 密钥，支持流式预览和译后自动校对。
+- **Gemini API (AI Studio)**　在设置中填写 [Google AI Studio 密钥](https://aistudio.google.com/apikey)，也可以设置环境变量 `GEMINI_API_KEY`。默认模型为 `gemini-flash-latest`，可改填支持函数调用的模型 ID。翻译和词典都选 Gemini 时可一次查询两种结果；与 OpenAI 混用时分别保存模型和密钥。
 - **DeepL**　使用 DeepL API Free 或 Pro 密钥，可搭配 Free Dictionary 查询英文单词的释义。
 - **Bergamot**　下载模型后即可离线翻译，无需密钥。支持英语与中文、日语、韩语、法语、德语互译。
 
@@ -40,7 +41,7 @@
 
 换了句子，飞船名 `Eos` 依然是封面里的「曙光号」。
 
-你可以为每本书或每个项目单独建一份术语表。暂时拿不准的词可以留空，让 ChatGPT 或 OpenAI Responses 根据多次划词积累的语境自动确定译法。
+你可以为每本书或每个项目单独建一份术语表。暂时拿不准的词可以留空，让 ChatGPT、OpenAI Responses 或 Gemini 根据多次划词积累的语境自动确定译法。
 
 在 Android 输入页点书本图标新建、切换或导入术语表。启用后，点「+」手动添加词条，或在翻译结果页点书本图标收词，确认原词和译法后保存。「设置 → 高级」可调整大模型收词策略和译文中的原文保留规则。
 

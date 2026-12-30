@@ -38,6 +38,9 @@ SettingsPatch SettingsPatch::fromForm(const QVariantMap &values)
     const auto urls = values.value("baseUrls").toMap();
     for (auto it = urls.cbegin(); it != urls.cend(); ++it)
         patch.baseUrls.insert(it.key(), it->toString().trimmed());
+    const auto models = values.value("models").toMap();
+    for (auto it = models.cbegin(); it != models.cend(); ++it)
+        patch.models.insert(it.key(), it->toString().trimmed());
     return patch;
 }
 

@@ -26,6 +26,9 @@ struct ApiInfo {
     std::shared_ptr<OfflineModels> offline;
     std::shared_ptr<ChatGptAccount> chatgpt;
     Capabilities capabilities;
+    QString defaultModel;
+
+    bool usesModel() const { return !keyEnv.isEmpty() && capabilities.testFlag(Capability::Inference); }
 
     bool supports(View view) const
     {

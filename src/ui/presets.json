@@ -23,5 +23,10 @@
     {
         "translationId": "bergamot",
         "offlineModel": "en_zh-Hans"
+    },
+    {
+        "translationId": "gemini",
+        "dictionaryId": "gemini",
+        "language": "ZH-HANS"
     }
 ]

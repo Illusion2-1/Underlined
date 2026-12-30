@@ -156,6 +156,7 @@ void ScreenCapture::run(const QString &program, const QStringList &args, const Q
     auto *process = new QProcess(operation);
     auto env = QProcessEnvironment::systemEnvironment();
     env.remove("OPENAI_API_KEY");
+    env.remove("GEMINI_API_KEY");
     env.remove("DEEPL_AUTH_KEY");
     process->setProcessEnvironment(env);
     const bool ocr = mode == CaptureMode::Ocr;

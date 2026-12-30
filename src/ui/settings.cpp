@@ -3,6 +3,12 @@
 #include "core/log.h"
 
 namespace {
+QString modelKey(const QString &id)
+{
+    // Keep the original Responses setting readable by older installations.
+    return id == "openai-responses" ? QStringLiteral("model") : "models/" + id;
+}
+
 void updatePolicy(TranslationPolicy &policy, const SettingsPatch &patch)
 {
     if (patch.glossaryStrategy && TranslationPolicy::strategies.contains(*patch.glossaryStrategy))
@@ -33,7 +39,6 @@ UserSettings::UserSettings(const ApiCatalog &catalog, const QHash<QString, QStri
     active.translator = store.value("translationId", legacy.value(previous, legacy.first())).toString();
     const auto oldDictionary = store.value("english", false).toBool() ? "free-dictionary" : "openai-responses";
     active.dictionary = store.value("dictionaryId", oldDictionary).toString();
-    active.model = store.value("model", active.model).toString();
     auto &history = active.history;
     bool ok;
     const auto limit = store.value("history/limit").toInt(&ok);
@@ -57,6 +62,8 @@ UserSettings::UserSettings(const ApiCatalog &catalog, const QHash<QString, QStri
     policy.loopConfirm = store.value("loopConfirm").toBool();
     updatePolicy(active.translationPolicy, policy);
     for (const auto &service : catalog.services) {
+        if (service.usesModel())
+            active.models.insert(service.id, store.value(modelKey(service.id), service.defaultModel).toString());
         if (!service.capabilities.testFlag(Capability::ReasoningEffort))
             continue;
         const auto &id = service.id;
@@ -157,7 +164,13 @@ tl::expected<Settings, QString> UserSettings::edited(const SettingsPatch &patch,
         next.offlineModel = id;
     }
     next.dictionary = patch.dictionaryId.value_or(active.dictionary);
-    next.model = patch.model.value_or(active.model);
+    // A single model in a link or quick patch applies to the first keyed inference service.
+    const auto primary = next.models.contains(next.translator) ? next.translator : next.dictionary;
+    if (patch.model && next.models.contains(primary) && !catalog.offline(next))
+        next.models[primary] = patch.model->trimmed();
+    for (auto it = patch.models.cbegin(); it != patch.models.cend(); ++it)
+        if (next.models.contains(it.key()) && (it.key() == next.translator || it.key() == next.dictionary))
+            next.models[it.key()] = it.value();
     if (patch.vectorBaseUrl) {
         next.vector.baseUrl = patch.vectorBaseUrl->trimmed();
         if (!next.vector.baseUrl.isEmpty() && !parseBaseUrl(next.vector.baseUrl).isValid())
@@ -204,7 +217,8 @@ QString UserSettings::save()
     store.setValue("sourceLanguage", active.sourceLanguage);
     store.setValue("language", active.language);
     store.setValue("ocr", active.ocrLanguages);
-    store.setValue("model", active.model);
+    for (auto it = active.models.cbegin(); it != active.models.cend(); ++it)
+        store.setValue(modelKey(it.key()), it.value());
     store.setValue("vector/baseUrl", active.vector.baseUrl);
     store.setValue("vector/embeddingModel", active.vector.embeddingModel);
     store.setValue("vector/rerankModel", active.vector.rerankModel);

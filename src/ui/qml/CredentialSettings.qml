@@ -32,6 +32,8 @@ ColumnLayout {
         }
         if (effort.applies)
             options.reasoningEffort = effort.value
+        if (service.inference)
+            options.models[service.id] = editor.modelFor(service).trim()
     }
     SettingsControls.Divider { visible: !credential.mobile && !credential.translates }
     SettingsControls.Header {
@@ -76,11 +78,11 @@ ColumnLayout {
             editor: credential.editor
             heading: qsTrId("mobile.model")
             field.objectName: "modelName-" + credential.modelData.id
-            text: credential.editor.modelName
+            text: credential.editor.modelFor(credential.service)
             field.placeholderText: qsTrId("settings.modelId")
             onTextChanged: {
-                if (visible && text !== credential.editor.modelName)
-                    credential.editor.modelName = text
+                if (credential.service?.inference && text !== credential.editor.modelFor(credential.service))
+                    credential.editor.setModel(credential.service, text)
             }
         }
     }

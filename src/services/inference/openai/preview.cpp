@@ -1,5 +1,4 @@
 #include "preview.h"
-#include <QCoreApplication>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QRegularExpression>
@@ -39,31 +38,10 @@ bool Preview::summary(const QString &id, int index, int part, const QString &fra
     // Summary parts can arrive as deltas, complete text, or a final reasoning item.
     // Keep only the start of the current part, never raw reasoning or encrypted content.
     const bool changed = !thinking || id != reasoningId || index != reasoningIndex || part != summaryIndex;
-    thinking = true;
     reasoningId = id;
     reasoningIndex = index;
     summaryIndex = part;
-    if (changed || !append) {
-        heading.clear();
-        headingComplete = false;
-    }
-    if (headingComplete)
-        return changed;
-
-    for (const auto ch : fragment) {
-        if (heading.isEmpty() && ch.isSpace())
-            continue;
-        if (ch == '\n' || ch == '\r' || ch == QChar::LineSeparator || ch == QChar::ParagraphSeparator) {
-            headingComplete = true;
-            break;
-        }
-        heading += ch;
-        if (heading.size() >= 120 || (heading.size() > 4 && heading.startsWith("**") && heading.endsWith("**"))) {
-            headingComplete = true;
-            break;
-        }
-    }
-    return true;
+    return addSummary(fragment, changed || !append);
 }
 
 bool Preview::item(const QJsonValue &item, int index, const Inference::ToolSpec *tool, Inference::PreviewMode mode)
@@ -78,9 +56,7 @@ bool Preview::item(const QJsonValue &item, int index, const Inference::ToolSpec 
     }
     if (!tool)
         return false;
-    const bool announced = !tools.contains(tool->name);
-    if (announced)
-        tools.append(tool->name);
+    const bool announced = announce(tool->name);
     if (mode == Inference::PreviewMode::None || tool != &Inference::writeTranslation())
         return announced;
     // Some gateways acknowledge a completed item without repeating its arguments.
@@ -136,20 +112,4 @@ QString Preview::translation() const
     return prefix.isEmpty() ? text : prefix;
 }
 
-QStringList Preview::progress(int turn) const
-{
-    auto title = heading.simplified();
-    static const QRegularExpression markers(R"(^[ #*_]+|[ *_]+$)");
-    title.remove(markers);
-    if (!title.isEmpty() && title.back().isHighSurrogate())
-        title.chop(1);
-    QStringList lines;
-    if (!title.isEmpty())
-        lines.append(qtTrId("result.thinking") + " " + title);
-    else if (thinking && tools.isEmpty())
-        lines.append(qtTrId("result.thinking"));
-    for (const auto &name : tools)
-        lines.append(qtTrId("result.tool") + " #" + QString::number(turn) + " · " + name);
-    return lines;
-}
 }

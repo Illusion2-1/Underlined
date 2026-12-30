@@ -140,7 +140,7 @@ QML 加载后，`Controller::startSetup` 调用 `UserSettings::setupNeeded`，�
 
 [Android 仪表盘](src/ui/qml/MobileDashboard.qml) 按需加载桌面端共用的用量图和配额面板。手机上纵向排列面板，点图表选中日期，再点同一天或更换时段返回汇总。
 
-[HttpRequester](src/services/network/httprequester.cpp) 和 [OpenAI 流请求器](src/services/inference/openai/stream.cpp) 统计请求体和响应体大小。流请求器累计各分片字节数，从终止事件读取 Token 用量，使用 API 密钥时还读取限额响应头。会话只对仍有效的已结束请求发出一次 `measured`，携带结果类型和成功翻译的原文码点数。取消、过期响应及缓存切换不会重复计数。
+[HttpRequester](src/services/network/httprequester.cpp) 和 [Inference::Stream](src/services/inference/stream.cpp) 统计请求体和响应体大小。流请求器累计各分片字节数，每轮只统计一次 Token 用量，使用 API 密钥时还读取可用的限额响应头。会话只对仍有效的已结束请求发出一次 `measured`，携带结果类型和成功翻译的原文码点数。取消、过期响应及缓存切换不会重复计数。
 
 [Usage](src/storage/usagestore.cpp) 按本地日期写入 `usage/YYYY-MM-DD`，读取时清理超过 30 天的记录并补齐空白日期。[用量图](src/ui/qml/UsagePanel.qml) 可切换时间段和指标。账户配额只驻留内存。支持手动刷新的适配器可在 `ApiInfo.fetchQuota` 注册查询函数，接收验证后的地址、对应凭据、生命周期上下文与回调。切换服务、模型、密钥、地址或界面语言会使旧查询失效。仅修改翻译目标语言时保留配额。
 
@@ -151,7 +151,7 @@ QML 加载后，`Controller::startSetup` 调用 `UserSettings::setupNeeded`，�
 | 注册方法 | 可用视图 | 适配器输入 | 内置实现 |
 | --- | --- | --- | --- |
 | `addTranslation` | 译文 | 原文、源语言、目标语言、密钥、基础地址、离线方向 | [DeepL Free / Pro](src/services/translation/deepl.cpp)、[Bergamot / Marian](src/services/translation/bergamot/models.cpp) |
-| `addInference` | 译文、词典或两者 | 原文、源语言、目标语言、模型、密钥、任务类型、基础地址、可选的推理强度和术语信息 | [OpenAI Responses](src/services/inference/openai/responses.cpp)、[ChatGPT](src/services/inference/chatgpt/responses.cpp) |
+| `addInference` | 译文、词典或两者 | 原文、源语言、目标语言、模型、密钥、任务类型、基础地址、可选的推理强度和术语信息 | [OpenAI Responses](src/services/inference/openai/responses.cpp)、[ChatGPT](src/services/inference/chatgpt/responses.cpp)、[Gemini](src/services/inference/gemini/generate.cpp) |
 | `addDictionary` | 词典 | 词条、密钥 | [Free Dictionary](src/services/dictionary/freedictionary.cpp) |
 
 `addInference` 的第三个参数声明服务能力。省略时使用 `defaultInference`，只支持文本输入。处理图像的翻译适配器需另行声明 `Capability::ImageInput`。传入显式集合时，至少要有 `Translation` 或 `Dictionary`，工厂自动标记 `Inference`。例如，支持流式翻译和独立查词的适配器可传入 `Capability::Translation | Capability::Dictionary | Capability::Streaming`。
@@ -162,7 +162,9 @@ QML 加载后，`Controller::startSetup` 调用 `UserSettings::setupNeeded`，�
 
 使用密钥的翻译或推理服务设置 `ApiInfo.defaultBaseUrl` 即可在设置页生成地址输入框。工厂按服务 ID 选取覆盖值或默认值，验证并补齐末尾斜杠。适配器调用 `input.baseUrl.resolved(...)` 时使用相对路径以保留代理前缀。推理服务的两种视图共用地址。
 
-[HttpRequester](src/services/network/httprequester.cpp) 处理普通 JSON 请求，[OpenAI::Stream](src/services/inference/openai/stream.cpp) 处理 Responses 事件流。两者各自管理超时、重定向策略、错误和取消，具体服务的返回值最终转换为 [LookupOutput](src/core/domain/lookupresult.h)。
+使用密钥的推理服务通过 `ApiInfo.defaultModel` 声明默认模型。模型按服务 ID 存储在 `models/<id>`，OpenAI Responses 沿用旧键 `model`。预设和导入链接的 `model` 优先用于翻译服务；如果只有词典使用 API 模型，则用于词典。后台定译优先使用术语表为该服务指定的模型。
+
+[HttpRequester](src/services/network/httprequester.cpp) 处理普通 JSON 请求，[Inference::Stream](src/services/inference/stream.cpp) 负责 SSE 分帧、超时、取消、计量和多轮调度。各协议分别处理认证、事件和工具历史，最终转换为 [LookupOutput](src/core/domain/lookupresult.h)。
 
 ## 内嵌离线翻译
 
@@ -189,6 +191,14 @@ QML 加载后，`Controller::startSetup` 调用 `UserSettings::setupNeeded`，�
 `plan()` 给出当前阶段、输入、提示词、工具集合、并行许可和预览策略。[Prompts](src/services/inference/prompts.cpp) 用纯函数构造输入与指令。`advance()` 返回[本轮结果](src/services/inference/outcome.h)。`ToolReply` 携带要追加到历史的 JSON 对象，`Correction` 沿用历史并调整指令，`LookupOutput` 和 `Failure` 结束查询。工具能否结束请求由阶段和校验结果共同决定。
 
 [ToolSpec](src/services/inference/tools/tool.h) 把名称、描述、参数 Schema 和解码函数放在一起。每轮只用一份 [ToolSet](src/services/inference/tools/tool.cpp) 声明和校验可用工具。新增工具时，在 [tools](src/services/inference/tools) 中定义参数和类型化返回值，在推理计划中选择它并处理结果。工具处理函数不访问网络、会话和数据库。
+
+## Gemini API (AI Studio)
+
+[Gemini 适配器](src/services/inference/gemini/generate.cpp) 的 ID 是 `gemini`。默认向 `https://generativelanguage.googleapis.com/v1beta/models/<模型>:streamGenerateContent?alt=sse` 发送请求。密钥 `GEMINI_API_KEY` 只放在 `x-goog-api-key` 请求头。模型 ID 可带 `models/` 前缀，不允许嵌入其他路径或查询参数。
+
+[编码器](src/services/inference/gemini/codec.cpp) 将当前阶段的工具声明为 `functionDeclarations`，使用 `ANY` 强制函数调用，图片通过 `inlineData` 传递。只接受单个候选的 `STOP` 终态，普通文本仅用于允许回退的预览。多轮调用保留原始用户消息、模型各部分及其 `thoughtSignature`，按调用顺序回送 `functionResponse`，有调用 ID 时一并回送。普通纠错不回放被拒绝的译文。
+
+显式的 Gemini 3 系列模型使用 `thinkingLevel`，其他模型使用 `thinkingBudget`。Gemini 3 不能关闭思考，选择 `none` 时使用最低级别并关闭摘要。译文预览的粒度取决于模型：仅声明 `write_translation` 且允许预览时，Gemini 3 请求参数增量；其余情况按服务返回的完整工具调用更新。服务明确拒绝参数增量或公开摘要时，关闭对应选项并重试当前轮。[协议测试](tests/services/test_gemini.cpp) 通过模拟网络覆盖流式分片、历史回放、校对、纠错和错误处理。
 
 ## OpenAI Responses 工具约定
 

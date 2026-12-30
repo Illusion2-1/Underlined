@@ -25,6 +25,7 @@ struct SettingsPatch {
     std::optional<bool> loopConfirm;
     std::optional<bool> closeOnClickOutside;
     QHash<QString, QString> baseUrls;
+    QHash<QString, QString> models;
 
     static SettingsPatch fromForm(const QVariantMap &values);
 };

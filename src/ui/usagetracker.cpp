@@ -31,7 +31,7 @@ void UsageTracker::record(const RequestUsage &usage)
 void UsageTracker::invalidate(const Settings &current, const Settings &next, bool uiLanguageChanged)
 {
     if (current.translator != next.translator || current.dictionary != next.dictionary ||
-        current.model != next.model || current.baseUrls != next.baseUrls ||
+        current.models != next.models || current.baseUrls != next.baseUrls ||
         current.apiKeys != next.apiKeys || uiLanguageChanged) {
         quotaContext.reset();
         limits.clear();

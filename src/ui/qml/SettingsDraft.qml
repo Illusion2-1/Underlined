@@ -21,7 +21,7 @@ QtObject {
     property string sourceLanguage: ""
     property string language: ""
     property string offlineModel: ""
-    property string modelName: config.model
+    property var models: ({})
     property var efforts: ({})
     signal reveal(Item field)
     signal switchPage()
@@ -40,8 +40,8 @@ QtObject {
         })
     }
     readonly property bool offline: translator?.offline === true
-    readonly property bool inference: [translator, lexicon].some(service =>
-                                       service?.key && service.inference)
+    readonly property bool validModels: [translator, lexicon].every(service =>
+        !service?.key || !service.inference || modelFor(service).trim().length > 0)
     readonly property bool usesKeys: !!translator?.key || !!lexicon?.key
     readonly property bool usesChatGpt: !!translator?.chatgpt || !!lexicon?.chatgpt
     readonly property bool multipleGroups: usesKeys && (usesChatGpt ||
@@ -59,6 +59,12 @@ QtObject {
             Qt.callLater(reveal, field)
         }
     }
+    function modelFor(service: var): string {
+        return service ? models[service.id] ?? preset?.models?.[service.id] ?? service.model ?? "" : ""
+    }
+    function setModel(service: var, value: string) {
+        models = Object.assign({}, models, { [service.id]: value })
+    }
     function effortFor(service: var): string {
         return efforts[service?.id] || (preset?.translationId === service?.id && preset?.reasoningEffort)
                 || service?.reasoningEffort || "default"
@@ -73,7 +79,7 @@ QtObject {
         language = ""
         offlineModel = ""
         efforts = ({})
-        modelName = Qt.binding(() => draft.config.model)
+        models = ({})
         dirty = false
     }
 }

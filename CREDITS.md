@@ -14,7 +14,7 @@
 | 离线翻译 | [Firefox Translations](https://github.com/mozilla/translations) 的推理代码基于 [Bergamot](https://github.com/browsermt/bergamot-translator) 和 [Marian](https://github.com/marian-nmt/marian)。当前版本的上游许可为 [MPL-2.0](https://github.com/mozilla/translations/blob/1de4a085d3a7afb625c51a60aabb5ad298e4059f/LICENSE)，其中 [Marian 分支](https://github.com/mozilla/translations/blob/1de4a085d3a7afb625c51a60aabb5ad298e4059f/inference/marian-fork/LICENSE.md)采用 MIT 许可。 |
 | 离线模型 | 仓库只包含[模型清单](src/services/translation/bergamot/models.json)。选定翻译方向后，用户可从 Mozilla 下载对应的模型。 |
 | 本机 OCR | Linux 调用 [Tesseract](https://github.com/tesseract-ocr/tesseract)。Android 集成 [ML Kit Text Recognition](https://developers.google.com/ml-kit/vision/text-recognition/v2/android)，适用 [Google ML Kit 条款](https://developers.google.com/ml-kit/terms)。 |
-| 在线翻译与查词 | [OpenAI](https://developers.openai.com/api/docs/guides/text)、[DeepL](https://developers.deepl.com/) 和 [Free Dictionary API](https://dictionaryapi.dev/)。 |
+| 在线翻译与查词 | [OpenAI](https://developers.openai.com/api/docs/guides/text)、[Gemini API](https://ai.google.dev/gemini-api/docs)、[DeepL](https://developers.deepl.com/) 和 [Free Dictionary API](https://dictionaryapi.dev/)。 |
 | 翻译前的分步记录 | 工具设计参考了 [MCP Sequential Thinking](https://github.com/modelcontextprotocol/servers/tree/main/src/sequentialthinking)。 |
 
 ## 应用与运行库

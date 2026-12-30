@@ -77,8 +77,7 @@ ColumnLayout {
             return
         draft.error = ""
         const options = Object.assign({}, selection.values(), policy.values(), {
-            model: draft.inference ? draft.modelName.trim() : draft.config.model,
-            baseUrls: {}, keys: {}, removeKeys: [],
+            models: {}, baseUrls: {}, keys: {}, removeKeys: [],
             remember: mobile ? draft.config.storeAvailable : remember.visible && remember.checked
         })
         if (chatEffort.applies)
@@ -322,7 +321,7 @@ ColumnLayout {
             text: qsTrId("settings.save"); implicitWidth: 120; implicitHeight: 42
             enabled: !page.controller.keyringBusy && selection.valid &&
                      (!draft.usesChatGpt || (page.controller.chatgpt.ready && !page.controller.chatgpt.busy)) &&
-                     (!draft.inference || draft.modelName.trim().length > 0)
+                     draft.validModels
             background: Rectangle { radius: 10; color: !save.enabled ? "#979aae" : save.down ? "#3930af" : "#5149dd" }
             contentItem: Text {
                 text: save.text; color: "white"; font.pixelSize: 14; font.bold: true

@@ -21,9 +21,9 @@ private:
 
 void registerOpenAI(ApiFactory &factory, QNetworkAccessManager &network)
 {
-    factory.addInference({"openai-responses", "OpenAI Responses", "OPENAI_API_KEY", "OpenAI",
-                          "https://api.openai.com/v1"},
-                         [&network](const InferenceInput &input) -> CreatedRequest {
+    ApiInfo info{"openai-responses", "OpenAI Responses", "OPENAI_API_KEY", "OpenAI", "https://api.openai.com/v1"};
+    info.defaultModel = "gpt-4.1-mini";
+    factory.addInference(info, [&network](const InferenceInput &input) -> CreatedRequest {
         if (input.model.trimmed().isEmpty()) {
             Log::write(Log::Warning, "openai.model_missing");
             return tl::make_unexpected(qtTrId("error.model"));

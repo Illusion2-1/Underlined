@@ -28,6 +28,7 @@ QtObject {
     function serviceName(service: var): string {
         switch (service?.id) {
         case "openai-responses": return qsTrId("mobile.name.openai-responses")
+        case "gemini": return qsTrId("mobile.name.gemini")
         case "bergamot": return qsTrId("mobile.name.bergamot")
         case "free-dictionary": return qsTrId("mobile.name.free-dictionary")
         default: return service?.label || ""

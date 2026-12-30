@@ -120,6 +120,7 @@ QVariantMap preferences(const Settings &settings, const ApiCatalog &catalog, con
                                  {"offline", service.capabilities.testFlag(Capability::Offline)},
                                  {"chatgpt", bool(service.chatgpt)},
                                  {"inference", service.capabilities.testFlag(Capability::Inference)},
+                                 {"model", settings.modelFor(service.id, service.defaultModel)},
                                  {"imageInput", service.capabilities.testFlag(Capability::ImageInput)},
                                  {"supportsEffort", service.capabilities.testFlag(Capability::ReasoningEffort)},
                                  {"reasoningEffort", settings.reasoningEfforts.value(service.id, "default")},
@@ -160,7 +161,9 @@ QVariantMap preferences(const Settings &settings, const ApiCatalog &catalog, con
             {"offlineModels", offlinePairs(models, targets)}, {"offlineModel", settings.offlineModel},
             {"closeOnClickOutside", settings.closeOnClickOutside},
             {"offline", offline}, {"configDir", QDir::toNativeSeparators(AppSettings::directory())},
-            {"language", settings.language}, {"model", settings.model}, {"ocr", settings.ocrLanguages}};
+            {"language", settings.language},
+            {"model", settings.modelFor(translator && translator->usesModel() ? settings.translator : settings.dictionary)},
+            {"ocr", settings.ocrLanguages}};
 }
 
 QVariantMap offline(const OfflineModels *models)

@@ -42,7 +42,12 @@ struct Settings {
     QString dictionary;
     QString sourceLanguage = "AUTO";
     QString language = "ZH-HANS";
-    QString model = "gpt-4.1-mini";
+    QString model; // Optional single-model override for callers without per-service settings.
+    QHash<QString, QString> models;
+    QString modelFor(const QString &id, const QString &fallback = {}) const
+    {
+        return models.value(id, model.isNull() ? fallback : model);
+    }
     QString ocrLanguages = "eng+chi_sim";
     QHash<QString, QString> apiKeys;
     QHash<QString, QString> baseUrls;

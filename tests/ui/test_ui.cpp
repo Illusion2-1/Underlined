@@ -107,6 +107,7 @@ private slots:
         QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, directory.path());
         qunsetenv("OPENAI_API_KEY");
         qunsetenv("DEEPL_AUTH_KEY");
+        qunsetenv("GEMINI_API_KEY");
         qunsetenv("UNDERLINED_VECTOR_API_KEY");
         QCoreApplication::setOrganizationName("UnderlinedTests");
         QCoreApplication::setApplicationName("UnderlinedTests");
@@ -664,8 +665,9 @@ private slots:
         FakeNetwork network;
         Controller controller(session, glossary, makeApiFactory(network).catalog());
         auto values = controller.preferences();
-        QCOMPARE(values["credentials"].toList().size(), 2);
-        values.insert("keys", QVariantMap{{"OPENAI_API_KEY", "demo-secret"}, {"DEEPL_AUTH_KEY", "demo-secret"}});
+        QCOMPARE(values["credentials"].toList().size(), 3);
+        values.insert("keys", QVariantMap{{"OPENAI_API_KEY", "demo-secret"}, {"DEEPL_AUTH_KEY", "demo-secret"},
+                                         {"GEMINI_API_KEY", "demo-secret"}});
         values.insert("language", "JA");
         controller.apply(values);
         QCOMPARE(saved.value("translationId").toString(), "deepl-pro");
@@ -740,7 +742,13 @@ private slots:
         const auto prefs = restored.preferences();
         QCOMPARE(prefs["uiLanguage"].toString(), "en");
         QCOMPARE(prefs["baseUrls"].toMap()["openai-responses"].toString(), baseUrl);
-        QCOMPARE(prefs["dictionaries"].toList().last().toMap()["label"].toString(), "Free Dictionary · English");
+        QMap<QString, QString> dictionaryLabels;
+        for (const auto &option : prefs["dictionaries"].toList()) {
+            const auto service = option.toMap();
+            dictionaryLabels.insert(service["id"].toString(), service["label"].toString());
+        }
+        QCOMPARE(dictionaryLabels.value("free-dictionary"), "Free Dictionary · English");
+        QCOMPARE(dictionaryLabels.value("gemini"), "Gemini API (AI Studio)");
         auto missing = factory.create({View::Translation, "word", {}});
         QVERIFY(!missing);
         QCOMPARE(missing.error(), "Service unavailable. Choose another service in settings.");
@@ -2782,8 +2790,8 @@ private slots:
         QVERIFY(dictionary);
         QVERIFY(save);
         QVERIFY(secret);
-        QCOMPARE(provider->property("count").toInt(), 5);
-        QCOMPARE(dictionary->property("count").toInt(), 3);
+        QCOMPARE(provider->property("count").toInt(), 6);
+        QCOMPARE(dictionary->property("count").toInt(), 4);
         auto *openAI = findItem(root->contentItem(), "OPENAI_API_KEY");
         auto *url = findItem(root->contentItem(), "baseUrl-openai-responses");
         auto *model = findItem(root->contentItem(), "modelName-OPENAI_API_KEY");
@@ -2793,6 +2801,19 @@ private slots:
         QVERIFY(!save->isEnabled());
         model->setProperty("text", "gpt-4.1-mini");
         QVERIFY(save->isEnabled());
+        provider->setProperty("currentIndex", 5);
+        auto *gemini = findItem(root->contentItem(), "modelName-GEMINI_API_KEY");
+        QVERIFY(gemini && gemini->isVisible() && model->isVisible());
+        QCOMPARE(gemini->property("text").toString(), "gemini-flash-latest");
+        gemini->setProperty("text", "");
+        QVERIFY(!save->isEnabled());
+        gemini->setProperty("text", "gemini-3-flash-preview");
+        QCOMPARE(model->property("text").toString(), "gpt-4.1-mini");
+        provider->setProperty("currentIndex", 0);
+        QVERIFY(!gemini->isVisible() && save->isEnabled());
+        provider->setProperty("currentIndex", 5);
+        QCOMPARE(gemini->property("text").toString(), "gemini-3-flash-preview");
+        provider->setProperty("currentIndex", 0);
         url->setProperty("text", "invalid-hidden-draft");
         provider->setProperty("currentIndex", 1);
         QVERIFY(secret->isVisible() && openAI->isVisible() && model->isVisible());

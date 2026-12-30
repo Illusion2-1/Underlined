@@ -16,6 +16,10 @@ add_library(underlined_services STATIC
     network/httprequester.h network/httprequester.cpp
     network/networktrace.h network/networktrace.cpp
     inference/historylookup.h inference/historylookup.cpp
+    inference/stream.h inference/stream.cpp
+    inference/progress.h inference/progress.cpp
+    inference/gemini/codec.h inference/gemini/codec.cpp
+    inference/gemini/generate.cpp
     inference/openai/responses.cpp
     inference/openai/stream.h inference/openai/stream.cpp
     inference/chatgpt/client.h inference/chatgpt/client.cpp

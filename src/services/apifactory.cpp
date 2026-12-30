@@ -41,14 +41,16 @@ bool ApiFactory::addInference(ApiInfo info, InferenceAdapter adapter, Capabiliti
         return false;
     }
     info.capabilities = features | Capability::Inference;
-    const auto build = [adapter, features](const Lookup &q, const QString &key, const QUrl &baseUrl) {
+    const auto build = [adapter, features, id = info.id, fallback = info.defaultModel](
+                           const Lookup &q, const QString &key, const QUrl &baseUrl) {
         const auto &settings = q.settings;
+        const auto model = settings.modelFor(id, fallback);
         if (q.resolution) {
             auto term = *q.resolution;
             if (!features.testFlag(Capability::ReasoningEffort)
                 || !Settings::effortLevels.contains(term.reasoningEffort))
                 term.reasoningEffort.clear();
-            return adapter({q.text, settings.language, term.model.isEmpty() ? settings.model : term.model,
+            return adapter({q.text, settings.language, term.model.isEmpty() ? model : term.model,
                             key, InferenceTask::Glossary, baseUrl, term.reasoningEffort, {}, term});
         }
         const bool translating = q.view == View::Translation;
@@ -58,7 +60,7 @@ bool ApiFactory::addInference(ApiInfo info, InferenceAdapter adapter, Capabiliti
             ? settings.reasoningEfforts.value(settings.translator) : QString{};
         const auto glossary = translating && features.testFlag(Capability::GlossaryDiscovery)
             ? q.glossary : Terminology{};
-        InferenceInput input{q.text, settings.language, settings.model, key, task, baseUrl, effort, glossary, {}, q.jpeg,
+        InferenceInput input{q.text, settings.language, model, key, task, baseUrl, effort, glossary, {}, q.jpeg,
                              translating ? settings.translationPolicy : TranslationPolicy{}, settings.sourceLanguage};
         const auto &history = settings.history;
         if (translating && q.history && history.allowModel && history.limit > 0 && q.jpeg.isEmpty()) {

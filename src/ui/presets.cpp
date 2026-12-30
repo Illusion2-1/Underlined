@@ -52,11 +52,12 @@ QVariantMap draft(QVariantMap values, const ApiCatalog &catalog, const Languages
         || (patch.ocr && languages.supportedId("ocr", *patch.ocr) != *patch.ocr)
         || (patch.uiLanguage && languages.supportedId("ui", *patch.uiLanguage) != *patch.uiLanguage))
         return {};
-    const auto usesModel = [](const ApiInfo *info) {
-        return info && !info->keyEnv.isEmpty() && info->capabilities.testFlag(Capability::Inference);
-    };
-    if (patch.model && !usesModel(service) && !usesModel(dictionary))
-        return {};
+    if (patch.model) {
+        const auto *target = service->usesModel() ? service : dictionary;
+        if (!target || !target->usesModel())
+            return {};
+        values.insert("models", QVariantMap{{target->id, *patch.model}});
+    }
     if (values.contains("chatgptModel") && !service->chatgpt && !(dictionary && dictionary->chatgpt))
         return {};
     if (patch.offlineModel
