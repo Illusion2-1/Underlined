@@ -1,10 +1,7 @@
 #pragma once
 
-#include "oauth.h"
-#include "profiles.h"
-#include "core/domain/types.h"
-#include "services/network/httprequester.h"
-#include <QPointer>
+#include "accounthttp.h"
+#include "authflow.h"
 
 namespace ChatGpt {
 class Client final : public ChatGptAccount
@@ -12,49 +9,30 @@ class Client final : public ChatGptAccount
     Q_OBJECT
 public:
     Client(QNetworkAccessManager &network, const QString &directory);
-    ~Client() override;
     QVariantMap state() const override;
-    void prepare() override;
+    void prepare() override { if (!listing) auth.prepare(); }
     void signIn(int account, bool consent, Browser open) override;
-    void cancel() override;
-    void signOut() override;
+    void cancel() override { auth.cancel(); }
+    void signOut() override { if (!listing) auth.signOut(); }
     void loadModels() override;
     void chooseModel(const QString &slug) override;
 
-    using Continue = std::function<void(TextResult)>;
-    void access(QObject *context, Continue next);
+    void access(QObject *context, AuthFlow::Continue next);
+    bool hasModel(const QString &slug) const;
     QString model() const;
     QString problem() const;
-    HttpRequester::Failure failure(QNetworkReply *reply, const QJsonObject &body);
-
-signals:
-    void refreshed(TextResult result);
+    HttpRequester::Failure failure(QNetworkReply *reply, const QJsonObject &body) { return http.failure(reply, body); }
 
 private:
-    enum Stage { Idle, Authorizing, Exchanging, Refreshing, Listing, Revoking };
-    Q_ENUM(Stage)
-    using Handler = std::function<void(QNetworkReply *, const QJsonObject &)>;
-    void send(const QNetworkRequest &req, const QMap<QString, QString> &fields, Handler handler);
-    void authorize(const QString &id, bool consent, const Browser &open);
-    void exchange(const QString &id, const QString &nonce, const QMap<QString, QString> &fields);
-    void storeTokens(const QString &id, QJsonObject tokens, const QJsonObject &claims);
-    void revoke(int attempt);
-    bool discardTokens(bool unconfirmed = false);
-    void finish(QString error = {});
-    bool enabled() const;
-    QJsonObject profile() const { return profiles.account(current); }
-    QJsonObject tokens() const { return profile()["tokens"].toObject(); }
+    bool busy() const { return listing || auth.busy(); }
+    void finishListing(const QString &error);
 
-    QNetworkAccessManager &network;
     Profiles profiles;
-    Stage stage = Idle;
-    Authorization *auth = nullptr;
-    Browser retryBrowser;
-    QPointer<QNetworkReply> pending;
-    QString current;
+    AccountHttp http;
+    AuthFlow auth;
     QString message;
     QVariantList models;
-    bool prepared = false;
+    bool listing = false;
     bool limited = false;
 };
 }

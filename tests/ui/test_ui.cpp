@@ -71,18 +71,42 @@ signals:
     void problem(QString message);
 };
 
-static void loadDesktop(QQmlApplicationEngine &engine, Controller &controller, DesktopActions &desktop)
+static QQuickWindow *loadDesktop(QQmlApplicationEngine &engine, Controller &controller, DesktopActions &desktop)
 {
     engine.setInitialProperties({{"controller", QVariant::fromValue(&controller)},
                                  {"desktop", QVariant::fromValue(&desktop)}});
     engine.loadFromModule("Underlined", "Main");
+    return qobject_cast<QQuickWindow *>(engine.rootObjects().value(0));
 }
 
-static void loadMobile(QQmlApplicationEngine &engine, Controller &controller, MobileInput &input)
+static QQuickWindow *loadMobile(QQmlApplicationEngine &engine, Controller &controller, MobileInput &input)
 {
     engine.setInitialProperties({{"controller", QVariant::fromValue(&controller)},
                                  {"mobile", QVariant::fromValue(&input)}, {"width", 320}, {"height", 568}});
     engine.load(QUrl("qrc:/qt/qml/Underlined/Mobile.qml"));
+    return qobject_cast<QQuickWindow *>(engine.rootObjects().value(0));
+}
+
+static auto panelClick(QQuickWindow *root, bool mobile = false)
+{
+    return [root, mobile](const QString &name) {
+        auto *button = findItem(root->contentItem(), name);
+        QVERIFY2(button && button->isVisible() && button->isEnabled(), qPrintable(name));
+        if (mobile)
+            QVERIFY(QMetaObject::invokeMethod(button, "clicked"));
+        else
+            QTest::mouseClick(root, Qt::LeftButton, {}, button->mapToScene(button->boundingRect().center()).toPoint());
+    };
+}
+
+static auto panelPreview(QQuickWindow *root, int delay = 100)
+{
+    return [root, delay](const QString &path) {
+        if (qEnvironmentVariableIsSet("UNDERLINED_PREVIEW")) {
+            QTest::qWait(delay);
+            root->grabWindow().save(path);
+        }
+    };
 }
 
 static void platformRows()
@@ -214,12 +238,7 @@ private slots:
         QTRY_VERIFY(!controller.keyringBusy());
         MobileInput input;
         QQmlApplicationEngine engine;
-        if (mobile)
-            loadMobile(engine, controller, input);
-        else
-            loadDesktop(engine, controller, desktop);
-        QVERIFY(!engine.rootObjects().isEmpty());
-        auto *root = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        auto *root = mobile ? loadMobile(engine, controller, input) : loadDesktop(engine, controller, desktop);
         QVERIFY(root && QTest::qWaitForWindowExposed(root));
         auto *setup = root->findChild<QObject *>("setup");
         QVERIFY(setup);
@@ -778,9 +797,7 @@ private slots:
             QVERIFY(!controller.setLogLevel("off"));
             QVERIFY(!controller.setLogLevel("unknown"));
             QQmlApplicationEngine engine;
-            loadDesktop(engine, controller, desktop);
-            QVERIFY(!engine.rootObjects().isEmpty());
-            auto *root = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+            auto *root = loadDesktop(engine, controller, desktop);
             QVERIFY(root && QTest::qWaitForWindowExposed(root));
             root->setProperty("editing", true);
             QTRY_COMPARE(root->property("slide").toDouble(), 1.0);
@@ -851,12 +868,7 @@ private slots:
         DesktopActions desktop(controller, screen, keys);
         MobileInput input;
         QQmlApplicationEngine engine;
-        if (mobile)
-            loadMobile(engine, controller, input);
-        else
-            loadDesktop(engine, controller, desktop);
-        QVERIFY(!engine.rootObjects().isEmpty());
-        auto *root = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        auto *root = mobile ? loadMobile(engine, controller, input) : loadDesktop(engine, controller, desktop);
         QVERIFY(root);
         auto *window = mobile ? root : root->findChild<QQuickWindow *>("popup");
         QVERIFY(window);
@@ -929,9 +941,9 @@ private slots:
         Controller controller(session, glossary, factory.catalog());
         DesktopActions desktop(controller, screen, keys);
         QQmlApplicationEngine engine;
-        loadDesktop(engine, controller, desktop);
-        QVERIFY(!engine.rootObjects().isEmpty());
-        auto *popup = engine.rootObjects().first()->findChild<QQuickWindow *>("popup");
+        auto *root = loadDesktop(engine, controller, desktop);
+        QVERIFY(root);
+        auto *popup = root->findChild<QQuickWindow *>("popup");
         QVERIFY(popup);
         auto *body = findItem(popup->contentItem(), "resultText");
         auto *copy = findItem(popup->contentItem(), "copyResult");
@@ -1008,9 +1020,7 @@ private slots:
         Controller controller(session, glossary, factory.catalog());
         DesktopActions desktop(controller, screen, keys);
         QQmlApplicationEngine engine;
-        loadDesktop(engine, controller, desktop);
-        QVERIFY(!engine.rootObjects().isEmpty());
-        auto *root = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        auto *root = loadDesktop(engine, controller, desktop);
         QVERIFY(root);
         root->setProperty("editing", true);
         QTRY_COMPARE(root->property("slide").toDouble(), 1.0);
@@ -1155,9 +1165,7 @@ private slots:
         QCOMPARE(network.request.url(), QUrl("https://api.openai.com/v1/models"));
         QCOMPARE(network.request.rawHeader("Authorization"), "Bearer only-oauth");
         QQmlApplicationEngine engine;
-        loadDesktop(engine, controller, desktop);
-        QVERIFY(!engine.rootObjects().isEmpty());
-        auto *root = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        auto *root = loadDesktop(engine, controller, desktop);
         QVERIFY(root);
         const auto item = [&](const char *name) { return findItem(root->contentItem(), name); };
         root->setProperty("editing", true);
@@ -1239,12 +1247,7 @@ private slots:
         DesktopActions desktop(controller, screen, keys);
         MobileInput input;
         QQmlApplicationEngine engine;
-        if (mobile)
-            loadMobile(engine, controller, input);
-        else
-            loadDesktop(engine, controller, desktop);
-        QVERIFY(!engine.rootObjects().isEmpty());
-        auto *root = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        auto *root = mobile ? loadMobile(engine, controller, input) : loadDesktop(engine, controller, desktop);
         QVERIFY(root && QTest::qWaitForWindowExposed(root));
         if (mobile) {
             QVERIFY(QMetaObject::invokeMethod(root, "openSettings", Q_ARG(QString, QString()), Q_ARG(QString, QString())));
@@ -1317,9 +1320,7 @@ private slots:
             Controller controller(session, glossary, factory.catalog());
             DesktopActions desktop(controller, screen, keys);
             QQmlApplicationEngine engine;
-            loadDesktop(engine, controller, desktop);
-            QVERIFY(!engine.rootObjects().isEmpty());
-            auto *root = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+            auto *root = loadDesktop(engine, controller, desktop);
             QVERIFY(root);
             root->setProperty("editing", true);
             QTRY_COMPARE(root->property("slide").toDouble(), 1.0);
@@ -1392,9 +1393,7 @@ private slots:
         QCOMPARE(vault->writes, 0);
 
         QQmlApplicationEngine engine;
-        loadDesktop(engine, restored, desktop);
-        QVERIFY(!engine.rootObjects().isEmpty());
-        auto *root = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        auto *root = loadDesktop(engine, restored, desktop);
         QVERIFY(root);
         root->setProperty("editing", true);
         auto *provider = findItem(root->contentItem(), "provider");
@@ -1521,9 +1520,7 @@ private slots:
         DesktopActions desktop(controller, screen, keys);
         controller.apply({{"translationId", "deepl-free"}, {"keys", QVariantMap{{"DEEPL_AUTH_KEY", "test"}}}});
         QQmlApplicationEngine engine;
-        loadDesktop(engine, controller, desktop);
-        QVERIFY(!engine.rootObjects().isEmpty());
-        auto *root = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        auto *root = loadDesktop(engine, controller, desktop);
         QVERIFY(root && QTest::qWaitForWindowExposed(root));
         auto *popup = root->findChild<QQuickWindow *>("popup");
         QVERIFY(popup);
@@ -1628,16 +1625,11 @@ private slots:
         TestShortcuts keys;
         DesktopActions desktop(controller, screen, keys);
         QQmlApplicationEngine engine;
-        loadDesktop(engine, controller, desktop);
-        QVERIFY(!engine.rootObjects().isEmpty());
-        auto *root = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        auto *root = loadDesktop(engine, controller, desktop);
         QVERIFY(root && QTest::qWaitForWindowExposed(root));
         auto item = [root](const QString &name) { return findItem(root->contentItem(), name); };
-        auto click = [&](const QString &name) {
-            auto *button = item(name);
-            QVERIFY2(button && button->isVisible() && button->isEnabled(), qPrintable(name));
-            QTest::mouseClick(root, Qt::LeftButton, {}, button->mapToScene(button->boundingRect().center()).toPoint());
-        };
+        const auto click = panelClick(root);
+        const auto screenshot = panelPreview(root);
         click("tab-3");
         QTRY_COMPARE(root->property("slide").toDouble(), 3.0);
         click("historyPreview");
@@ -1653,10 +1645,7 @@ private slots:
         QVERIFY(!network.reply);
         QVERIFY(controller.lastHistoryCall().isEmpty());
         QTRY_VERIFY(item("historyHit-0"));
-        if (qEnvironmentVariableIsSet("UNDERLINED_PREVIEW")) {
-            QTest::qWait(100);
-            root->grabWindow().save("history-preview.png");
-        }
+        screenshot("history-preview.png");
         click("closeHistoryPreview");
         QVERIFY(controller.setHistory(500, "FIFO", true));
         controller.begin(CaptureMode::Text);
@@ -1682,10 +1671,7 @@ private slots:
         QTRY_VERIFY(item("historyRecent") && item("historyRecent")->isVisible());
         click("historyRecent");
         QTRY_VERIFY(item("historyToolQuery")->property("text").toString().contains("last signal"));
-        if (qEnvironmentVariableIsSet("UNDERLINED_PREVIEW")) {
-            QTest::qWait(100);
-            root->grabWindow().save("history-recent.png");
-        }
+        screenshot("history-recent.png");
         QVERIFY(controller.clearHistory());
         QVERIFY(controller.lastHistoryCall().isEmpty());
         QTRY_VERIFY(!item("historyHit-0"));
@@ -1729,16 +1715,11 @@ private slots:
         TestShortcuts keys;
         DesktopActions desktop(controller, screen, keys);
         QQmlApplicationEngine engine;
-        loadDesktop(engine, controller, desktop);
-        QVERIFY(!engine.rootObjects().isEmpty());
-        auto *root = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        auto *root = loadDesktop(engine, controller, desktop);
         QVERIFY(root && QTest::qWaitForWindowExposed(root));
         auto item = [root](const QString &name) { return findItem(root->contentItem(), name); };
-        auto click = [&](const QString &name) {
-            auto *button = item(name);
-            QVERIFY2(button && button->isVisible() && button->isEnabled(), qPrintable(name));
-            QTest::mouseClick(root, Qt::LeftButton, {}, button->mapToScene(button->boundingRect().center()).toPoint());
-        };
+        const auto click = panelClick(root);
+        const auto preview = panelPreview(root);
         click("tab-3");
         QTRY_COMPARE(root->property("slide").toDouble(), 3.0);
         QCOMPARE(item("historyList")->property("count").toInt(), 2);
@@ -1760,10 +1741,7 @@ private slots:
         item("historyLimit")->setProperty("value", 1);
         item("historyEviction")->setProperty("currentIndex", 1);
         item("historyAllowModel")->setProperty("checked", true);
-        if (qEnvironmentVariableIsSet("UNDERLINED_PREVIEW")) {
-            QTest::qWait(100);
-            root->grabWindow().save("history-settings.png");
-        }
+        preview("history-settings.png");
         click("historySave");
         QTRY_COMPARE(controller.historyEntries().size(), 1);
         QCOMPARE(controller.historySettings()["eviction"].toString(), "LRU");
@@ -1794,10 +1772,7 @@ private slots:
         QTRY_COMPARE(root->property("slide").toDouble(), 3.0);
         click("historySettings");
         QTRY_VERIFY(item("historySave") && item("historySave")->isVisible());
-        if (qEnvironmentVariableIsSet("UNDERLINED_PREVIEW")) {
-            QTest::qWait(100);
-            root->grabWindow().save("history-settings-en.png");
-        }
+        preview("history-settings-en.png");
         QVERIFY(item("historySave")->mapToScene({0, item("historySave")->height()}).y() < root->height());
         UserSettings restored(services.catalog(), {});
         QCOMPARE(restored.current().vector.baseUrl, "https://search.example/v1");
@@ -1825,22 +1800,11 @@ private slots:
         Controller controller(session, glossary, factory.catalog());
         DesktopActions desktop(controller, screen, keys);
         QQmlApplicationEngine engine;
-        loadDesktop(engine, controller, desktop);
-        QVERIFY(!engine.rootObjects().isEmpty());
-        auto *root = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        auto *root = loadDesktop(engine, controller, desktop);
         QVERIFY(root && QTest::qWaitForWindowExposed(root));
         auto item = [root](const QString &name) { return findItem(root->contentItem(), name); };
-        auto click = [&](const QString &name) {
-            auto *button = item(name);
-            QVERIFY2(button && button->isVisible() && button->isEnabled(), qPrintable(name));
-            QTest::mouseClick(root, Qt::LeftButton, {}, button->mapToScene(button->boundingRect().center()).toPoint());
-        };
-        auto preview = [root](const QString &path) {
-            if (qEnvironmentVariableIsSet("UNDERLINED_PREVIEW")) {
-                QTest::qWait(120);
-                root->grabWindow().save(path);
-            }
-        };
+        const auto click = panelClick(root);
+        const auto preview = panelPreview(root, 120);
         click("tab-2");
         QTRY_COMPARE(root->property("slide").toDouble(), 2.0);
         QVERIFY(item("glossaryPanel")->isVisible());
@@ -1957,6 +1921,7 @@ private slots:
         item("glossaryName")->setProperty("text", "Shared");
         click("saveGlossary");
         QTRY_COMPARE(glossary.snapshot().active.name, "Shared");
+        QVERIFY(!controller.saveGlossary(0, "Repeated", {}, 2, {}, "default", true));
         QCOMPARE(glossary.snapshot().entries().size(), 4);
         QVERIFY(glossary.snapshot().active.reasoningEfforts.isEmpty());
         QVERIFY(glossary.snapshot().find("Novas")->translation.isEmpty());
@@ -1985,29 +1950,17 @@ private slots:
         Session session(capture, factory, &glossary);
         FakeNetwork network;
         Controller controller(session, glossary, makeApiFactory(network).catalog());
-        controller.begin(CaptureMode::Text);
-        capture.select("Eos sent one last signal.");
-        QVERIFY(!factory.calls.last().history);
-        emit factory.current->finished(LookupOutput{"曙光号发出了最后一个信号。"});
-        controller.begin(CaptureMode::Ocr);
-        capture.select("A misty morning by the lake.");
-        emit factory.current->finished(LookupOutput{"湖畔的清晨，薄雾弥漫。"});
-        controller.dismiss();
+        emit session.translated("Eos sent one last signal.", "曙光号发出了最后一个信号。");
+        emit session.translated("A misty morning by the lake.", "湖畔的清晨，薄雾弥漫。");
         const auto entries = controller.historyEntries();
         QCOMPARE(entries.size(), 2);
 
         MobileInput input;
         QQmlApplicationEngine engine;
-        loadMobile(engine, controller, input);
-        QVERIFY(!engine.rootObjects().isEmpty());
-        auto *root = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        auto *root = loadMobile(engine, controller, input);
         QVERIFY(root && QTest::qWaitForWindowExposed(root));
         const auto item = [root](const QString &name) { return findItem(root->contentItem(), name); };
-        const auto click = [&](const QString &name) {
-            auto *button = item(name);
-            QVERIFY2(button && button->isVisible() && button->isEnabled(), qPrintable(name));
-            QVERIFY(QMetaObject::invokeMethod(button, "clicked"));
-        };
+        const auto click = panelClick(root, true);
         const auto back = [root] { QVERIFY(QMetaObject::invokeMethod(root, "back")); };
         const auto choose = [root](const QString &sheet, const QString &option) {
             auto *actions = root->findChild<QObject *>(sheet);
@@ -2015,12 +1968,7 @@ private slots:
             QVERIFY(QMetaObject::invokeMethod(actions, "close"));
             QVERIFY(QMetaObject::invokeMethod(actions, "chosen", Q_ARG(QString, option)));
         };
-        const auto preview = [root](const QString &name) {
-            if (qEnvironmentVariableIsSet("UNDERLINED_PREVIEW")) {
-                QTest::qWait(200);
-                root->grabWindow().save(name);
-            }
-        };
+        const auto preview = panelPreview(root, 200);
         item("mobileSource")->setProperty("text", "Unfinished draft");
         click("openHistory");
         QTRY_VERIFY(item("historyList"));
@@ -2078,6 +2026,7 @@ private slots:
         click("deleteHistory");
         choose("historyDeleteConfirm", "delete");
         QCOMPARE(controller.historyEntries().size(), 1);
+        QVERIFY(controller.lastHistoryCall().isEmpty());
         click("historySettings");
         item("historyLimit")->setProperty("text", "0");
         click("historySave");
@@ -2101,9 +2050,7 @@ private slots:
         Controller controller(session, glossary, factory.catalog());
         MobileInput input;
         QQmlApplicationEngine engine;
-        loadMobile(engine, controller, input);
-        QVERIFY(!engine.rootObjects().isEmpty());
-        auto *root = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        auto *root = loadMobile(engine, controller, input);
         QVERIFY(root && QTest::qWaitForWindowExposed(root));
         const auto item = [root](const QString &name) { return findItem(root->contentItem(), name); };
         item("mobileSource")->setProperty("text", "Voyage");
@@ -2160,22 +2107,11 @@ private slots:
         Controller controller(session, glossary, makeApiFactory(network).catalog());
         MobileInput input;
         QQmlApplicationEngine engine;
-        loadMobile(engine, controller, input);
-        QVERIFY(!engine.rootObjects().isEmpty());
-        auto *root = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        auto *root = loadMobile(engine, controller, input);
         QVERIFY(root && QTest::qWaitForWindowExposed(root));
         const auto item = [root](const QString &name) { return findItem(root->contentItem(), name); };
-        const auto click = [&](const QString &name) {
-            auto *button = item(name);
-            QVERIFY2(button && button->isVisible() && button->isEnabled(), qPrintable(name));
-            QVERIFY(QMetaObject::invokeMethod(button, "clicked"));
-        };
-        const auto preview = [root](const QString &name) {
-            if (qEnvironmentVariableIsSet("UNDERLINED_PREVIEW")) {
-                QTest::qWait(100);
-                root->grabWindow().save(name);
-            }
-        };
+        const auto click = panelClick(root, true);
+        const auto preview = panelPreview(root);
         preview("mobile-home-tools.png");
         emit input.received("Nova", 0, {}, false);
         emit session.present({{}, View::Translation, "新星号", ResultState::Complete, true});
@@ -2278,9 +2214,7 @@ private slots:
         Controller controller(session, glossary, makeApiFactory(network).catalog());
         MobileInput input;
         QQmlApplicationEngine engine;
-        loadMobile(engine, controller, input);
-        QVERIFY(!engine.rootObjects().isEmpty());
-        auto *root = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        auto *root = loadMobile(engine, controller, input);
         QVERIFY(root && QTest::qWaitForWindowExposed(root));
         auto *source = findItem(root->contentItem(), "mobileSource");
         QVERIFY(source);
@@ -2415,9 +2349,7 @@ private slots:
         QTRY_VERIFY(!controller.keyringBusy());
         MobileInput input;
         QQmlApplicationEngine engine;
-        loadMobile(engine, controller, input);
-        QVERIFY(!engine.rootObjects().isEmpty());
-        auto *root = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        auto *root = loadMobile(engine, controller, input);
         QVERIFY(root && QTest::qWaitForWindowExposed(root));
         QVERIFY(QMetaObject::invokeMethod(root, "openSettings", Q_ARG(QString, QString()), Q_ARG(QString, QString())));
         auto *language = findItem(root->contentItem(), "language");
@@ -2486,9 +2418,7 @@ private slots:
         Controller controller(session, glossary, makeApiFactory(network).catalog());
         MobileInput input;
         QQmlApplicationEngine engine;
-        loadMobile(engine, controller, input);
-        QVERIFY(!engine.rootObjects().isEmpty());
-        auto *root = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        auto *root = loadMobile(engine, controller, input);
         QVERIFY(root && QTest::qWaitForWindowExposed(root));
         auto *sheet = root->findChild<QObject *>("quickChoices");
         QVERIFY(sheet);
@@ -2530,9 +2460,7 @@ private slots:
         MobileInput input;
         connect(&input, &MobileInput::requested, &controller, &Controller::begin);
         QQmlApplicationEngine engine;
-        loadMobile(engine, controller, input);
-        QVERIFY(!engine.rootObjects().isEmpty());
-        auto *root = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        auto *root = loadMobile(engine, controller, input);
         QVERIFY(root && QTest::qWaitForWindowExposed(root));
         auto *source = findItem(root->contentItem(), "mobileSource");
         auto *picture = findItem(root->contentItem(), "imageSelection");
@@ -2693,9 +2621,7 @@ private slots:
         QTRY_VERIFY(!controller.keyringBusy());
         keys->bind();
         QQmlApplicationEngine engine;
-        loadDesktop(engine, controller, desktop);
-        QVERIFY(!engine.rootObjects().isEmpty());
-        auto *root = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        auto *root = loadDesktop(engine, controller, desktop);
         QVERIFY(root);
         auto *overlay = root->findChild<QQuickWindow *>("overlay");
         auto *popup = root->findChild<QQuickWindow *>("popup");

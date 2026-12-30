@@ -1,6 +1,6 @@
 target_link_libraries(underlined_decoder PRIVATE underlined_core Qt6::Concurrent)
 add_library(underlined_inference STATIC
-    vectorapi.h inference/input.h inference/inferencerun.h inference/inferencerun.cpp
+    credential.h vectorapi.h inference/input.h inference/inferencerun.h inference/inferencerun.cpp
     inference/translationconstraints.h inference/translationconstraints.cpp
     inference/discovery.h inference/discovery.cpp
     inference/outcome.h inference/drafthistory.h inference/drafthistory.cpp
@@ -13,8 +13,10 @@ target_link_libraries(underlined_inference PUBLIC underlined_core)
 
 add_library(underlined_services STATIC
     apifactory.h apifactory.cpp providers.h
+    network/http.h network/http.cpp
     network/httprequester.h network/httprequester.cpp
     network/networktrace.h network/networktrace.cpp
+    inference/inputmapper.h inference/inputmapper.cpp
     inference/historylookup.h inference/historylookup.cpp
     inference/stream.h inference/stream.cpp
     inference/streambody.h inference/streambody.cpp
@@ -24,6 +26,8 @@ add_library(underlined_services STATIC
     inference/openai/responses.cpp
     inference/openai/stream.h inference/openai/stream.cpp
     inference/chatgpt/client.h inference/chatgpt/client.cpp
+    inference/chatgpt/accounthttp.h inference/chatgpt/accounthttp.cpp
+    inference/chatgpt/authflow.h inference/chatgpt/authflow.cpp
     inference/chatgpt/oauth.h inference/chatgpt/oauth.cpp
     inference/chatgpt/profiles.h inference/chatgpt/profiles.cpp
     inference/chatgpt/responses.cpp

@@ -103,10 +103,14 @@ Log::write(Log::Debug, "capture.reading", {{"session", sessionId}});
 | --- | --- |
 | [SettingsPatch](src/ui/settingspatch.h) | 表示非密钥字段的局部修改，区分未传值、显式清空和指定值 |
 | [SettingsFlow](src/ui/settingsflow.cpp) | 协调候选校验、密钥加载和写入、设置生效与保存结果 |
+| [HistoryFlow](src/ui/historyflow.cpp) | 记录最终译文，管理历史策略、异步预览和最近一次模型检索，向会话提供 `HistoryReader` |
+| [GlossaryFlow](src/ui/glossaryflow.cpp) | 协调术语表文件预览、导入确认和导出，词条编辑仍由 `GlossaryService` 处理 |
 | [UserSettings](src/ui/settings.cpp) | 维护当前设置和界面语言，校验修改副本，读写向导状态，按白名单写入普通配置和日志等级 |
 | [Credentials](src/ui/credentials.cpp) | 读取环境变量，异步读写系统密钥管理器，区分已保存、临时和已移除的密钥 |
 | [UsageTracker](src/ui/usagetracker.cpp) | 记录用量，跨日通知界面，维护内存配额并取消过期查询 |
 | [UiModels](src/ui/uimodels.cpp) | 把词典、术语表、偏好设置和离线模型数据转换成 QML 所需的列表和映射 |
+
+桌面历史与术语面板共用 [PanelControls](src/ui/qml/PanelControls.qml) 的操作按钮和文本框。面板自行设置布局、内容和点击行为。共享控件仅编入桌面应用，不依赖面板内的 `id`。
 
 `Controller::apply` 将表单或移动端快捷选择的输入拆成 `SettingsPatch` 与 `Credentials::Changes`。未传入的字段保留当前值，空地址清除该服务的覆盖值，`reasoningEffort=default` 只清除所选翻译服务的推理强度。空密钥表示保留，移除操作使用单独的列表。
 
@@ -142,7 +146,7 @@ QML 加载后，`Controller::startSetup` 调用 `UserSettings::setupNeeded`，�
 
 ## 翻译历史
 
-[Controller](src/ui/controller.cpp) 在桌面和 Android 上创建 [SqliteHistory](src/storage/sqlitehistory.cpp)，监听会话首次接受最终译文的 `translated` 信号。记录文本和 OCR 的成功翻译，不保存直传图片。相同语言方向、原文和译文复用一条记录，重复翻译更新翻译时间并计一次访问。历史页按翻译时间倒序展示，点击、复制和返回给模型的记录更新访问序号和计数，浏览列表本身不计访问。FIFO 按首次插入顺序淘汰，LRU 按访问序号淘汰，LFU 按次数淘汰、同次数先淘汰更久未访问的记录。写入和淘汰使用同一事务。
+[HistoryFlow](src/ui/historyflow.cpp) 在桌面和 Android 上创建 [SqliteHistory](src/storage/sqlitehistory.cpp)，监听会话首次接受最终译文的 `translated` 信号。记录文本和 OCR 的成功翻译，不保存直传图片。相同语言方向、原文和译文复用一条记录，重复翻译更新翻译时间并计一次访问。历史页按翻译时间倒序展示，点击、复制和返回给模型的记录更新访问序号和计数，浏览列表本身不计访问。FIFO 按首次插入顺序淘汰，LRU 按访问序号淘汰，LFU 按次数淘汰、同次数先淘汰更久未访问的记录。写入和淘汰使用同一事务。
 
 [桌面历史页](src/ui/qml/HistoryPanel.qml)与[移动历史页](src/ui/qml/MobileHistory.qml)共用 [HistoryView](src/ui/qml/HistoryView.qml) 的快照、筛选和语言名称。Android 输入页底部的时钟按钮打开历史列表，返回列表时保留搜索词和滚动位置。历史设置单独保存，降低上限需要删除记录时先确认。模型访问默认关闭。
 
@@ -182,7 +186,9 @@ QML 加载后，`Controller::startSetup` 调用 `UserSettings::setupNeeded`，�
 
 使用密钥的推理服务通过 `ApiInfo.defaultModel` 声明默认模型。模型按服务 ID 存储在 `models/<id>`，OpenAI Responses 沿用旧键 `model`。预设和导入链接的 `model` 优先用于翻译服务；如果只有词典使用 API 模型，则用于词典。后台定译优先使用术语表为该服务指定的模型。
 
-[HttpRequester](src/services/network/httprequester.cpp) 处理普通 JSON 请求。[Inference::Stream](src/services/inference/stream.cpp) 以模板方法统一超时、取消、计量和多轮调度，每轮从独立的 [StreamBody](src/services/inference/streambody.cpp) 逐个取出 SSE 事件，终止或换轮后不再消费旧响应。[InferenceInput](src/services/inference/input.h) 统一判断翻译任务、摘要和历史检索是否适用。各协议分别处理认证、事件和工具历史，最终转换为 [LookupOutput](src/core/domain/lookupresult.h)。
+[Http::send](src/services/network/http.cpp) 统一禁止自动重定向，按[请求策略](src/services/network/http.h) 设置客户端标识、总时限和传输空闲时限。普通查询和账号请求的总时限为 45 秒，配额与向量检索为 15 秒，流请求为 120 秒。流、账号和模型下载另有 45 秒空闲时限，下载不限总时长。适配器保留认证头、Cookie 策略和响应处理；POST 默认使用 JSON，OAuth 显式指定表单类型。
+
+[HttpRequester](src/services/network/httprequester.cpp) 处理普通 JSON 请求。[Inference::Stream](src/services/inference/stream.cpp) 以模板方法统一取消、计量和多轮调度，每轮从独立的 [StreamBody](src/services/inference/streambody.cpp) 逐个取出 SSE 事件，终止或换轮后不再消费旧响应。[InferenceInput](src/services/inference/input.h) 统一判断翻译任务、摘要和历史检索是否适用。各协议分别处理认证、事件和工具历史，最终转换为 [LookupOutput](src/core/domain/lookupresult.h)。
 
 ## 内嵌离线翻译
 
@@ -197,12 +203,14 @@ QML 加载后，`Controller::startSetup` 调用 `UserSettings::setupNeeded`，�
 [ChatGPT 适配器](src/services/inference/chatgpt) 的 ID 是 `chatgpt`。`keyEnv` 和 `defaultBaseUrl` 均为空，工厂跳过自定义地址解析。OAuth 令牌由适配器独立管理，账号接口只向界面传递显示信息和操作状态。仅在选择此服务时初始化，选用离线翻译时不会因保留的词典选项而连接 ChatGPT。
 
 1. [授权](src/services/inference/chatgpt/oauth.cpp) 遵循 [OpenAI 动态注册和登录流程](https://developers.openai.com/siwc/token-sharing-open-source/sign-in)。首次注册使用稳定的 UUID 主机标识，收到回调先校验 state 和注册信息，保存签发的 client ID 后再用 PKCE 换取令牌。签名依据 OpenAI 的 JWKS 用 mbedcrypto 验证，同时校验签发者、受众、有效时间、nonce 和已绑定的主体。仅有身份授权时禁止推理。
-2. [账号](src/services/inference/chatgpt/client.cpp) 按已签发的 client ID 区分注册，校验成功后才切换账号。按[会话指南](https://developers.openai.com/siwc/token-sharing-open-source/profiles-and-sessions)在即将过期时按需刷新令牌，使用文件锁串行化刷新和[原子写入](src/services/inference/chatgpt/profiles.cpp)。退出时停止请求并尝试撤销会话。认证、密钥集与撤销地址固定为 [OpenAI 发现文档](https://auth.openai.com/.well-known/openid-configuration)公布的 HTTPS 地址。
+2. [AuthFlow](src/services/inference/chatgpt/authflow.cpp) 按已签发的 client ID 区分注册，校验成功后才切换账号。按[会话指南](https://developers.openai.com/siwc/token-sharing-open-source/profiles-and-sessions)在即将过期时按需刷新令牌，使用文件锁串行化刷新和[原子写入](src/services/inference/chatgpt/profiles.cpp)。退出时停止请求并尝试撤销会话。认证、密钥集与撤销地址固定为 [OpenAI 发现文档](https://auth.openai.com/.well-known/openid-configuration)公布的 HTTPS 地址。
 3. [模型与推理](https://developers.openai.com/siwc/token-sharing-open-source/models-and-inference)固定使用 `GET https://api.openai.com/v1/models` 和 `POST https://api.openai.com/v1/responses`，不跟随重定向。只展示 `visibility=list` 的模型。遵循[预览限制](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations)，输入是用户消息数组，函数放入 `underlined` 命名空间，使用 `tool_choice: required`、`store: false` 和 `stream: true`。仅在 SSE 收到 `response.completed` 后复用下述工具校验。流中断、失败或不完整时丢弃部分内容。
+
+[Client](src/services/inference/chatgpt/client.cpp) 向界面暴露账号状态，管理可选模型与用量限制。它和 `AuthFlow` 共用 [AccountHttp](src/services/inference/chatgpt/accounthttp.cpp) 串行发送账号请求。加载模型需要刷新令牌时，界面保持忙碌，推理请求可以等待同一次刷新；等待方销毁后不再接收令牌。推理的 SSE 传输不占用账号请求通道。
 
 ## 推理任务和工具
 
-[ApiFactory](src/services/apifactory.cpp) 根据视图和首次查询标记选择 `Translation`、`Dictionary` 或 `Both`。后台定译使用独立的 `Lookup::resolution` 传入描述、语境和模型，工厂只把它分派给支持定译的翻译服务。
+[ApiFactory](src/services/apifactory.cpp) 注册推理适配器时，将服务 ID、默认模型和能力交给 [InputMapper](src/services/inference/inputmapper.cpp)。工厂校验请求并选择地址与密钥，映射器按任务生成 `InferenceInput`。`Dictionary` 不继承翻译策略、术语或历史；`Translation` 与 `Both` 按能力和授权附加这些数据。后台定译只分派给支持定译的服务，`Glossary` 从 `Lookup::resolution` 读取描述、语境、模型和推理强度。
 
 [InferenceRun](src/services/inference/inferencerun.cpp) 为一次查询调度各轮请求。翻译依次经过可选的收词（`Discovery`）和分步（`Thinking`），进入写入（`Writing`）。开启循环检查后，首稿写入会转入审稿（`Review`）。单独查词典（`Dictionary`）和后台定译（`Resolution`）直接输出。切换结果视图和缺项补查仍由会话负责。
 
@@ -266,7 +274,7 @@ QML 加载后，`Controller::startSetup` 调用 `UserSettings::setupNeeded`，�
 
 [桌面端](src/ui/qml/GlossaryPanel.qml)和[移动端](src/ui/qml/MobileGlossary.qml)共用 [GlossaryView](src/ui/qml/GlossaryView.qml) 的筛选、状态、导入预览和导出反馈。桌面端用 `QtQuick.Dialogs` 选择文件；Android 通过 `AndroidInput` 调用系统文档选择器，直接读写获授权的单个 `content://` URI，不需要访问整个存储目录。结果页收词只预填编辑器，原词已存在时打开已有词条，不自动覆盖译法。
 
-[GlossaryFile](src/storage/glossaryfile.cpp) 读写独立的 `underlined.glossary` 版本 1 JSON 文件。[示例文件](examples/glossary.json) 展示了可分享字段。导出按原词条 ID 升序读取活动表的所有语言，保留自动译法冲突时的优先顺序，用 `QSaveFile` 原子保存。导入先检查文件版本、字段、长度、目标语言和重复词条。预览期间由控制器暂存已解析的词条，取消时释放。确认后，在同一个 SQLite 事务中创建新表、写入词条并切换活动表。与新建术语表一样，成功后会取消过期的推理任务。
+[GlossaryFile](src/storage/glossaryfile.cpp) 读写独立的 `underlined.glossary` 版本 1 JSON 文件。[示例文件](examples/glossary.json) 展示了可分享字段。导出按原词条 ID 升序读取活动表的所有语言，保留自动译法冲突时的优先顺序，用 `QSaveFile` 原子保存。导入先检查文件版本、字段、长度、目标语言和重复词条。[GlossaryFlow](src/ui/glossaryflow.cpp) 暂存预览时解析的词条，取消或导入成功后释放。确认后，在同一个 SQLite 事务中创建新表、写入词条并切换活动表。与新建术语表一样，成功后会取消过期的推理任务。
 
 控制器在加载设置、凭据或切换账号时更新 [GlossaryService](src/core/application/glossaryservice.cpp) 的配置。[SqliteGlossary](src/storage/sqliteglossary.cpp) 读写 SQLite 文件 `glossaries.sqlite`。`books` 用部分唯一索引限制活动表数量。`terms` 按术语表、目标语言和原词唯一，空译法表示待定。`contexts` 以词条 ID 外键关联，按词条和规范化选区的 SHA-256 指纹去重，级联删除。每条摘要最长 480 个 UTF-16 单元，每词最多 20 条。列表只加载条数，打开词条或发起定译时才按 ID 读取摘要。
 
@@ -282,6 +290,8 @@ QML 加载后，`Controller::startSetup` 调用 `UserSettings::setupNeeded`，�
 4. 达到阈值后，[GlossaryResolver](src/core/application/glossaryresolver.cpp) 使用独立请求器串行处理活动表中当前目标语言的达标词。每次 `Glossary` 推理任务提供一个词、关联摘要、全局描述和可选的 `references`，仅允许 `write_glossary`。优先引用待定词中的已定术语，其次是摘要中提到的术语，再次是含共同单词的术语。最多 8 条，原词与译法合计不超过 1000 个 UTF-16 单元。定译请求单独统计用量，不更新结果框和翻译计数。失败的词保留语境，可手动重试。关闭结果框不影响后台定译，切表、人工编辑、修改服务设置或切换账号会取消过期任务。写回时再次检查活动表、描述、词条 ID、原词、语言和待定状态。
 
 ## 扩展与测试
+
+按行为而非类名组织测试。重构时复查旧断言，删除失效或重复的路径，保留不同入口特有的契约。例如历史排序直接验证 `HistoryRanking`，配置组合只检查工具选择，完整请求只验证一次本地检索回放；桌面和移动端分别验证文件选择、取消等平台行为。新增回归优先扩展已有场景，不为每个内部组件复制整套流程。
 
 1. 在 [src/services](src/services) 的对应目录新增适配器，在 [makeApiFactory](src/services/providers.h) 中注册并更新 [服务层构建文件](src/services/CMakeLists.txt)。同一视图的服务 ID 必须唯一。密钥字段留空表示无需密钥，使用同一环境变量名的服务共享凭据。设置页和仪表盘根据目录生成选项。
 2. 新推理服务按声明的能力处理对应的 `Translation`、`Dictionary`、`Both` 或 `Glossary` 任务，在适配器内部将目标协议转换为统一结果。可以复用现有 HTTP 请求器，也可以实现自定义 `Requester`，在销毁时终止未完成的操作。

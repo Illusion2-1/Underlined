@@ -49,12 +49,9 @@ void registerChatGpt(ApiFactory &factory, QNetworkAccessManager &network)
         auto selected = input;
         selected.model = client->model();
         if (input.task == InferenceTask::Glossary && !input.resolution.model.isEmpty()) {
-            const auto models = client->state()["models"].toList();
-            for (const auto &model : models)
-                if (model.toMap()["id"] == input.resolution.model)
-                    selected.model = input.resolution.model;
-            if (selected.model != input.resolution.model)
+            if (!client->hasModel(input.resolution.model))
                 return tl::make_unexpected(qtTrId("chatgpt.modelsError"));
+            selected.model = input.resolution.model;
         }
         return std::unique_ptr<Requester>(new ChatGptStream(network, client, selected));
     }, ApiFactory::defaultInference | Capability::ImageInput);

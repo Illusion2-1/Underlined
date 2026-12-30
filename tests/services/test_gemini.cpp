@@ -92,8 +92,6 @@ private slots:
         QCOMPARE(network.request.rawHeader("x-goog-api-key"), "studio");
         QVERIFY(!network.request.hasRawHeader("Authorization"));
         QVERIFY(!network.body.contains("studio") && !network.body.contains("unrelated"));
-        QCOMPARE(network.request.attribute(QNetworkRequest::RedirectPolicyAttribute).toInt(),
-                 int(QNetworkRequest::ManualRedirectPolicy));
         request->reset();
         QVERIFY(network.reply->aborted);
     }
@@ -109,7 +107,6 @@ private slots:
         QSignalSpy done(request->get(), &Requester::finished);
         (*request)->start();
         QCOMPARE(network.request.url().host(), "generativelanguage.googleapis.com");
-        QCOMPARE(network.request.rawHeader("Accept"), "text/event-stream");
         QCOMPARE(body()["contents"][0]["parts"][0]["text"].toString(), "stone");
         QVERIFY(body()["systemInstruction"]["parts"][0]["text"].toString().contains("FR"));
         QCOMPARE(body()["toolConfig"]["functionCallingConfig"]["mode"].toString(), "ANY");

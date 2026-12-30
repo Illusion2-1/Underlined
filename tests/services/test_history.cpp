@@ -102,22 +102,17 @@ private slots:
         FakeNetwork network;
         auto factory = makeApiFactory(network);
         auto q = lookup(history);
-        q.settings.history.allowModel = false;
         q.settings.vector = {"https://search.example/v2", "embed", "rerank"};
         q.settings.apiKeys[VectorConfig::keyEnv] = "search-secret";
         QVERIFY(VectorApi::fromSettings(q.settings).ready());
-        auto request = factory.create(q);
-        QVERIFY(request);
-        (*request)->start();
-        QVERIFY(!network.body.contains("vector_similarity_rrf"));
-        QVERIFY(!network.body.contains("vectored_sematic_search"));
-
-        q.settings.history = {0, "FIFO", true};
-        auto disabled = factory.create(q);
-        QVERIFY(disabled);
-        (*disabled)->start();
-        QVERIFY(!network.body.contains("vectored_sematic_search"));
-        QVERIFY(!network.body.contains("vector_similarity_rrf"));
+        for (const auto &policy : {HistoryPolicy{}, HistoryPolicy{0, "FIFO", true}}) {
+            q.settings.history = policy;
+            auto request = factory.create(q);
+            QVERIFY(request);
+            (*request)->start();
+            QVERIFY(!network.body.contains("vector_similarity_rrf"));
+            QVERIFY(!network.body.contains("vectored_sematic_search"));
+        }
 
         InferenceInput input;
         input.history = history;
@@ -126,10 +121,10 @@ private slots:
         QVERIFY(!image.plan().tools.find("vector_similarity_rrf"));
         QVERIFY(!image.plan().instructions.contains("history search"));
         input.jpeg.clear();
-        input.task = InferenceTask::Dictionary;
-        QVERIFY(!Inference::InferenceRun(input).plan().tools.find("vector_similarity_rrf"));
-        input.task = InferenceTask::Glossary;
-        QVERIFY(!Inference::InferenceRun(input).plan().tools.find("vector_similarity_rrf"));
+        for (auto task : {InferenceTask::Dictionary, InferenceTask::Glossary}) {
+            input.task = task;
+            QVERIFY(!Inference::InferenceRun(input).plan().tools.find("vector_similarity_rrf"));
+        }
         input.task = InferenceTask::Translation;
         input.policy.loopConfirm = true;
         input.vectorApi.embeddingModel = "embed";
@@ -152,34 +147,37 @@ private slots:
         QVERIFY(codec.plan().tools.find("write_translation"));
     }
 
-    void localSearch_data()
+    void incompleteVectorConfigUsesLocalTool()
     {
-        QTest::addColumn<QString>("url");
-        QTest::addColumn<QString>("key");
-        QTest::addColumn<QString>("rerank");
-        QTest::newRow("legacy-models") << QString{} << QString{} << QString("rank");
-        QTest::newRow("no-url") << QString{} << QString("search-secret") << QString("rank");
-        QTest::newRow("no-key") << QString("https://search.example") << QString{} << QString("rank");
-        QTest::newRow("unsafe-url") << QString("http://search.example") << QString("search-secret") << QString("rank");
-        QTest::newRow("no-rerank") << QString("https://search.example") << QString("search-secret") << QString{};
+        FakeNetwork network;
+        auto factory = makeApiFactory(network);
+        auto q = lookup(history);
+        const auto check = [&](VectorConfig config, const QString &key) {
+            q.settings.vector = config;
+            q.settings.apiKeys[VectorConfig::keyEnv] = key;
+            auto request = factory.create(q);
+            QVERIFY(request);
+            (*request)->start();
+            QVERIFY(network.body.contains("vector_similarity_rrf"));
+            QVERIFY(!network.body.contains("vectored_sematic_search"));
+            QVERIFY(!network.body.contains("石头"));
+        };
+        check({{}, "embed", "rank"}, {});
+        check({{}, "embed", "rank"}, "key");
+        check({"http://search.example", "embed", "rank"}, "key");
+        check({"https://search.example", "embed", "rank"}, {});
+        check({"https://search.example", "embed", "rank"}, "key\r\n");
+        check({"https://search.example", {}, "rank"}, "key");
+        check({"https://search.example", "embed", {}}, "key");
     }
 
     void localSearch()
     {
-        QFETCH(QString, url);
-        QFETCH(QString, key);
-        QFETCH(QString, rerank);
         FakeNetwork network;
         auto factory = makeApiFactory(network);
-        auto q = lookup(history);
-        q.settings.vector = {url, "embed", rerank};
-        q.settings.apiKeys[VectorConfig::keyEnv] = key;
-        auto request = factory.create(q);
+        auto request = factory.create(lookup(history));
         QVERIFY(request);
         (*request)->start();
-        QVERIFY(network.body.contains("vector_similarity_rrf"));
-        QVERIFY(!network.body.contains("vectored_sematic_search"));
-        QVERIFY(!network.body.contains("石头"));
         network.reply->respond(call("vector_similarity_rrf", {{"query", "STONE"}}));
         QTRY_COMPARE(examples(network).size(), 1);
         QCOMPARE(examples(network).at(0)["translation"].toString(), "石头");
@@ -190,29 +188,20 @@ private slots:
         QSignalSpy done(request->get(), &Requester::finished);
         network.reply->respond(call("write_translation", {{"translation", "石墙"}}));
         QCOMPARE(done.size(), 1);
+        QVERIFY(done.first().first().value<LookupResult>());
     }
 
     void localRanking()
     {
         QVERIFY(history->record(QString(900, 'x') + "seashore", "海岸", "EN-US", "ZH-HANS"));
-        FakeNetwork network;
-        auto factory = makeApiFactory(network);
         const auto find = [&](const QString &query) {
-            auto request = factory.create(lookup(history));
-            QVERIFY(request);
-            (*request)->start();
-            network.reply->respond(call("vector_similarity_rrf", {{"query", query}}));
-            QTRY_COMPARE((*request)->usage().requests, 2);
+            return HistoryRanking::match(history->entries("ZH-HANS"), query).local;
         };
-        find("seashore");
-        const auto excerpt = examples(network).at(0)["source"].toString();
+        const auto excerpt = find("seashore").value(0).source;
         QVERIFY(excerpt.size() <= 500 && excerpt.contains("seashore"));
-        find("墙");
-        QCOMPARE(examples(network).at(0)["source"].toString(), "wall");
-        find("stoned");
-        QCOMPARE(examples(network).at(0)["source"].toString(), "stone");
-        find("xyzzy");
-        QVERIFY(examples(network).isEmpty());
+        QCOMPARE(find("墙").value(0).source, "wall");
+        QCOMPARE(find("stoned").value(0).source, "stone");
+        QVERIFY(find("xyzzy").isEmpty());
     }
 
     void rejectMixedSearchAndWriting()

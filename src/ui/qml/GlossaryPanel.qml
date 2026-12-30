@@ -34,16 +34,9 @@ GlossaryView {
         textFormat: Text.PlainText
         elide: Text.ElideRight
     }
-    component Field: TextField {
-        Layout.fillWidth: true
+    component Field: PanelControls.Field {
         Layout.preferredWidth: 1
-        implicitHeight: 38
-        leftPadding: 12; rightPadding: 12
-        selectByMouse: true
-        color: "#202a42"; placeholderTextColor: "#8590a6"; font.pixelSize: 14
-        background: Rectangle {
-            radius: 9; color: "#f9fafe"; border.color: parent.activeFocus ? "#5149dd" : "#dfe4ef"
-        }
+        rightPadding: 12; font.pixelSize: 14
     }
     component Choice: ComboBox {
         Layout.fillWidth: true; Layout.preferredWidth: 1
@@ -52,25 +45,6 @@ GlossaryView {
         palette.buttonText: "#202a42"; palette.highlight: "#5149dd"
         background: Rectangle {
             radius: 9; color: "#f9fafe"; border.color: parent.activeFocus ? "#5149dd" : "#dfe4ef"
-        }
-    }
-    component Action: Button {
-        id: action
-        property bool primary: false
-        property bool danger: false
-        implicitHeight: 36
-        leftPadding: 14; rightPadding: 14
-        opacity: enabled ? 1 : 0.45
-        background: Rectangle {
-            radius: 9
-            color: action.primary ? (action.hovered ? "#433acb" : "#5149dd")
-                   : action.hovered ? "#f1f0ff" : "white"
-            border.color: action.primary || action.visualFocus ? "#5149dd" : "#dfe4ef"
-        }
-        contentItem: Caption {
-            text: action.text; font.weight: Font.DemiBold
-            color: action.primary ? "white" : action.danger ? "#b53946" : "#5149dd"
-            horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter
         }
     }
     component Card: Rectangle {
@@ -113,13 +87,13 @@ GlossaryView {
                             pending.checked = false
                         }
                     }
-                    Action {
+                    PanelControls.Action {
                         objectName: "editGlossary"
                         visible: page.active
                         text: qsTrId("glossary.editAction")
                         onClicked: editor.edit(page.book)
                     }
-                    Action {
+                    PanelControls.Action {
                         objectName: "exportGlossary"
                         visible: page.active
                         text: qsTrId("glossary.export")
@@ -131,12 +105,12 @@ GlossaryView {
                             saveFile.open()
                         }
                     }
-                    Action {
+                    PanelControls.Action {
                         objectName: "importGlossary"
                         text: qsTrId("glossary.import")
                         onClicked: openFile.open()
                     }
-                    Action {
+                    PanelControls.Action {
                         objectName: "newGlossary"
                         primary: !page.active
                         text: page.active ? qsTrId("glossary.newAction") : qsTrId("glossary.create")
@@ -155,7 +129,7 @@ GlossaryView {
                         color: "#5149dd"; font.weight: Font.Medium
                         text: page.summary
                     }
-                    Action {
+                    PanelControls.Action {
                         visible: page.hasCandidates && !page.status.resolving
                         text: qsTrId("glossary.resolve")
                         onClicked: page.controller.retryGlossary()
@@ -234,7 +208,7 @@ GlossaryView {
                         text: qsTrId("glossary.onlyPending")
                         font.pixelSize: 13; palette.text: "#475571"; palette.highlight: "#5149dd"
                     }
-                    Action {
+                    PanelControls.Action {
                         objectName: "newTerm"
                         primary: true
                         text: qsTrId("glossary.add")
@@ -408,13 +382,13 @@ GlossaryView {
             Caption { visible: !!text; color: "#b53946"; text: editor.problem; Layout.fillWidth: true }
             RowLayout {
                 Layout.topMargin: 6
-                Action {
+                PanelControls.Action {
                     visible: editor.bookId > 0; danger: true; text: qsTrId("glossary.delete")
                     onClicked: removal.confirm(true, editor.bookId)
                 }
                 Item { Layout.fillWidth: true }
-                Action { text: qsTrId("glossary.cancel"); onClicked: editor.close() }
-                Action {
+                PanelControls.Action { text: qsTrId("glossary.cancel"); onClicked: editor.close() }
+                PanelControls.Action {
                     objectName: "saveGlossary"
                     primary: true; enabled: !!titleField.text.trim() && description.length <= 2000
                     text: editor.importing ? qsTrId("glossary.importEnable")
@@ -494,13 +468,13 @@ GlossaryView {
             Caption { visible: !!text; color: "#b53946"; text: termEditor.problem; Layout.fillWidth: true }
             RowLayout {
                 Layout.topMargin: 6
-                Action {
+                PanelControls.Action {
                     visible: termEditor.termId > 0; danger: true; text: qsTrId("glossary.delete")
                     onClicked: removal.confirm(false, termEditor.termId)
                 }
                 Item { Layout.fillWidth: true }
-                Action { text: qsTrId("glossary.cancel"); onClicked: termEditor.close() }
-                Action {
+                PanelControls.Action { text: qsTrId("glossary.cancel"); onClicked: termEditor.close() }
+                PanelControls.Action {
                     objectName: "saveTerm"
                     primary: true; enabled: !!source.text.trim()
                     text: qsTrId("glossary.save")
@@ -531,8 +505,8 @@ GlossaryView {
             }
             RowLayout {
                 Item { Layout.fillWidth: true }
-                Action { text: qsTrId("glossary.cancel"); onClicked: removal.close() }
-                Action {
+                PanelControls.Action { text: qsTrId("glossary.cancel"); onClicked: removal.close() }
+                PanelControls.Action {
                     danger: true; text: qsTrId("glossary.delete")
                     onClicked: {
                         if (removal.wholeBook)

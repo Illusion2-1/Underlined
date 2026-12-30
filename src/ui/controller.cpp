@@ -2,28 +2,21 @@
 #include "presets.h"
 #include "uimodels.h"
 #include "core/log.h"
-#include "storage/glossaryfile.h"
-#include "storage/sqlitehistory.h"
 #include <QClipboard>
-#include <QDateTime>
 #include <QDesktopServices>
-#include <QDir>
-#include <QFutureWatcher>
 #include <QGuiApplication>
-#include <QRegularExpression>
-#include <QStandardPaths>
-#include <QtConcurrentRun>
 
 Controller::Controller(Session &session, GlossaryService &terms,
                        const ApiCatalog &catalog,
                        std::shared_ptr<CredentialStore> vault)
     : session(session), terms(terms), catalog(catalog),
       credentials(this->catalog, std::move(vault)), config(this->catalog, credentials.initialKeys()),
+      history(session, config, this->catalog), books(terms, config.languages()),
       tracker(this->catalog), settingsFlow(config, credentials, session, terms, tracker)
 {
-    history = std::make_shared<SqliteHistory>();
-    if (!history->configure(config.current().history))
-        Log::write(Log::Warning, "history.open_failed");
+    connect(&history, &HistoryFlow::changed, this, &Controller::historyChanged);
+    connect(&history, &HistoryFlow::callChanged, this, &Controller::historyCallChanged);
+    connect(&history, &HistoryFlow::previewReady, this, &Controller::historyPreviewReady);
     for (const auto &info : catalog.services) {
         if (info.chatgpt) {
             account = info.chatgpt;
@@ -59,24 +52,7 @@ Controller::Controller(Session &session, GlossaryService &terms,
     connect(&tracker, &UsageTracker::usageChanged, this, &Controller::usageChanged);
     connect(&tracker, &UsageTracker::quotasChanged, this, &Controller::quotasChanged);
     connect(&session, &Session::measured, &tracker, &UsageTracker::record);
-    connect(&session, &Session::historySearched, this, [this](const HistoryReport &report) {
-        lastCall = UiModels::historyReport(report);
-        lastCall["time"] = QDateTime::currentDateTime();
-        emit historyCallChanged();
-    });
-    connect(&session, &Session::translated, this, [this](const QString &source, const QString &translation) {
-        const auto &settings = config.current();
-        if (history && settings.history.limit && !source.isEmpty()) {
-            auto from = settings.sourceLanguage;
-            auto target = settings.language;
-            if (this->catalog.offline(settings)) {
-                from = UiModels::offlineLanguage(settings.offlineModel.section('_', 0, 0));
-                target = UiModels::offlineLanguage(settings.offlineModel.section('_', 1));
-            }
-            if (!history->record(source, translation, from, target))
-                Log::write(Log::Warning, "history.write_failed");
-            emit historyChanged();
-        }
+    connect(&session, &Session::translated, this, [this] {
         ++completed;
         emit countChanged();
     });
@@ -92,88 +68,7 @@ Controller::Controller(Session &session, GlossaryService &terms,
 
 void Controller::begin(CaptureMode mode)
 {
-    session.begin(mode, config.current(), history);
-}
-
-void Controller::previewHistory(const QString &query)
-{
-    const auto generation = ++previewGeneration;
-    const auto phrase = query.simplified();
-    if (!history || phrase.isEmpty() || phrase.size() > 256)
-        return;
-    const auto &settings = config.current();
-    const auto target = catalog.offline(settings)
-        ? UiModels::offlineLanguage(settings.offlineModel.section('_', 1)) : settings.language;
-    auto *worker = new QFutureWatcher<HistoryRanking::Matches>(this);
-    connect(worker, &QFutureWatcherBase::finished, this, [this, worker, generation, phrase, target] {
-        worker->deleteLater();
-        if (generation == previewGeneration)
-            emit historyPreviewReady(UiModels::historyReport({{}, phrase, target, worker->result().local}));
-    });
-    // A user preview never touches the history access counters or invokes an API.
-    worker->setFuture(QtConcurrent::run(HistoryRanking::match, history->entries(target), phrase));
-}
-
-void Controller::forgetHistorySearch()
-{
-    ++previewGeneration;
-    lastCall.clear();
-    emit historyCallChanged();
-}
-
-QVariantMap Controller::historySettings() const
-{
-    const auto &policy = config.current().history;
-    return {{"limit", policy.limit}, {"maximum", HistoryPolicy::maximum}, {"eviction", policy.eviction},
-            {"allowModel", policy.allowModel}, {"available", history && history->available()}};
-}
-
-QVariantList Controller::historyEntries() const
-{
-    QVariantList rows;
-    if (history) {
-        for (const auto &entry : history->entries())
-            rows.append(QVariantMap{{"id", entry.id}, {"source", entry.source}, {"translation", entry.translation},
-                                    {"from", entry.from}, {"target", entry.target},
-                                    {"time", QDateTime::fromMSecsSinceEpoch(entry.timestamp)}});
-    }
-    return rows;
-}
-
-bool Controller::setHistory(int limit, const QString &eviction, bool allowModel)
-{
-    if (!history || credentials.busy() || !config.setHistory(limit, eviction, allowModel))
-        return false;
-    session.dismiss();
-    forgetHistorySearch();
-    const bool ok = history->configure(config.current().history);
-    emit historyChanged();
-    return ok;
-}
-
-bool Controller::readHistory(qint64 id)
-{
-    return history && history->touch({id});
-}
-
-bool Controller::removeHistory(qint64 id)
-{
-    if (!history || !history->remove(id))
-        return false;
-    session.dismiss();
-    forgetHistorySearch();
-    emit historyChanged();
-    return true;
-}
-
-bool Controller::clearHistory()
-{
-    if (!history || !history->clear())
-        return false;
-    session.dismiss();
-    forgetHistorySearch();
-    emit historyChanged();
-    return true;
+    session.begin(mode, config.current(), history.reader());
 }
 
 QVariantList Controller::usage() const
@@ -194,63 +89,6 @@ QVariantMap Controller::glossary() const
 QVariantMap Controller::glossaryStatus() const
 {
     return {{"resolving", terms.resolving()}, {"failed", terms.failed()}, {"error", terms.error()}};
-}
-
-QVariantMap Controller::previewGlossary(const QUrl &file)
-{
-    pendingImport.reset();
-    auto contents = GlossaryFile::read(file);
-    if (!contents)
-        return {{"error", contents.error()}};
-    QMap<QString, int> counts;
-    for (const auto &term : std::as_const(contents->terms))
-        ++counts[term.language];
-    QStringList languages;
-    const auto targets = config.languages().options("targets");
-    for (const auto &target : targets) {
-        const auto option = target.toMap();
-        const auto count = counts.take(option["id"].toString());
-        if (count)
-            languages << QStringLiteral("%1 (%2)").arg(option["label"].toString()).arg(count);
-    }
-    if (!counts.isEmpty())
-        return {{"error", qtTrId("glossary.unsupportedLanguage").arg(counts.firstKey())}};
-    // Commit exactly what was previewed, even if the file is moved or changed.
-    pendingImport = std::move(contents->terms);
-    return {{"name", terms.availableName(contents->name)}, {"description", contents->description},
-            {"threshold", contents->threshold}, {"languages", languages.join("  ·  ")},
-            {"termCount", pendingImport->size()}};
-}
-
-bool Controller::saveGlossary(int id, const QString &name, const QString &description, int threshold,
-                              const QString &model, const QString &effort, bool importing)
-{
-    if (!importing)
-        return terms.saveBook(id, name, description, threshold, model, effort);
-    if (id || !pendingImport || !terms.saveBook(0, name, description, threshold, model, effort, *pendingImport))
-        return false;
-    pendingImport.reset();
-    return true;
-}
-
-QUrl Controller::glossaryExportUrl() const
-{
-    auto name = terms.snapshot().active.name.left(72);
-    if (!name.isEmpty() && name.back().isHighSurrogate())
-        name.chop(1);
-    name.replace(QRegularExpression(R"([\\/:*?"<>|\x00-\x1f])"), "_");
-    QDir directory(QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation));
-    if (!directory.exists())
-        directory = QDir::home();
-    return QUrl::fromLocalFile(directory.filePath("Underlined - " + name + ".json"));
-}
-
-QString Controller::exportGlossary(const QUrl &file) const
-{
-    QList<SharedTerm> rows;
-    if (!terms.sharedTerms(rows))
-        return qtTrId("glossary.storage");
-    return GlossaryFile::write(file, terms.snapshot().active, rows);
 }
 
 QVariantMap Controller::preferences() const

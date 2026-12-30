@@ -1,5 +1,7 @@
 #include "apifactory.h"
 #include "core/log.h"
+#include "inference/inputmapper.h"
+#include <utility>
 
 namespace {
 bool registrationFailed(const char *kind, const ApiInfo &info, bool hasAdapter)
@@ -14,7 +16,7 @@ bool ApiFactory::addTranslation(ApiInfo info, TranslationAdapter adapter)
 {
     if (info.id.isEmpty() || !adapter || translations.contains(info.id))
         return registrationFailed("translation", info, bool(adapter));
-    const auto build = [adapter](const Lookup &q, const QString &key, const QUrl &baseUrl) {
+    const auto build = [adapter = std::move(adapter)](const Lookup &q, const QString &key, const QUrl &baseUrl) {
         return adapter({q.text, q.settings.language, key, baseUrl, q.settings.offlineModel, q.glossary.matches,
                         q.settings.sourceLanguage});
     };
@@ -41,32 +43,9 @@ bool ApiFactory::addInference(ApiInfo info, InferenceAdapter adapter, Capabiliti
         return false;
     }
     info.capabilities = features | Capability::Inference;
-    const auto build = [adapter, features, id = info.id, fallback = info.defaultModel](
-                           const Lookup &q, const QString &key, const QUrl &baseUrl) {
-        const auto &settings = q.settings;
-        const auto model = settings.modelFor(id, fallback);
-        if (q.resolution) {
-            auto term = *q.resolution;
-            if (!features.testFlag(Capability::ReasoningEffort)
-                || !Settings::effortLevels.contains(term.reasoningEffort))
-                term.reasoningEffort.clear();
-            return adapter({q.text, settings.language, term.model.isEmpty() ? model : term.model,
-                            key, InferenceTask::Glossary, baseUrl, term.reasoningEffort, {}, term});
-        }
-        const bool translating = q.view == View::Translation;
-        const auto task = !translating ? InferenceTask::Dictionary
-                        : q.wantsBoth(features) ? InferenceTask::Both : InferenceTask::Translation;
-        const auto effort = translating && features.testFlag(Capability::ReasoningEffort)
-            ? settings.reasoningEfforts.value(settings.translator) : QString{};
-        const auto glossary = translating && features.testFlag(Capability::GlossaryDiscovery)
-            ? q.glossary : Terminology{};
-        InferenceInput input{q.text, settings.language, model, key, task, baseUrl, effort, glossary, {}, q.jpeg,
-                             translating ? settings.translationPolicy : TranslationPolicy{}, settings.sourceLanguage};
-        if (translating && q.history && settings.history.permitsSearch() && q.jpeg.isEmpty()) {
-            input.history = q.history;
-            input.vectorApi = VectorApi::fromSettings(settings);
-        }
-        return adapter(input);
+    const Inference::InputMapper mapper{info.id, info.defaultModel, features};
+    const auto build = [adapter = std::move(adapter), mapper](const Lookup &q, const QString &key, const QUrl &baseUrl) {
+        return adapter(mapper.map(q, key, baseUrl));
     };
     Entry entry{info.keyEnv, info.defaultBaseUrl, build};
     if (translates)
@@ -81,7 +60,7 @@ bool ApiFactory::addDictionary(ApiInfo info, DictionaryAdapter adapter)
 {
     if (info.id.isEmpty() || !adapter || dictionaries.contains(info.id))
         return registrationFailed("dictionary", info, bool(adapter));
-    const auto build = [adapter](const Lookup &q, const QString &key, const QUrl &) {
+    const auto build = [adapter = std::move(adapter)](const Lookup &q, const QString &key, const QUrl &) {
         return adapter({q.text, key});
     };
     info.capabilities = Capability::Dictionary;

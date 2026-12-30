@@ -1,7 +1,7 @@
 #include "stream.h"
 #include "core/log.h"
+#include "services/network/http.h"
 #include <QJsonArray>
-#include <QTimer>
 
 namespace {
 Quota rate(const QNetworkReply &reply, const QByteArray &unit)
@@ -43,11 +43,7 @@ void Stream::send(QNetworkRequest request, const QJsonObject &body, bool summary
 {
     if (finishedStream)
         return;
-    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
-    request.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
     request.setRawHeader("Accept", "text/event-stream");
-    request.setRawHeader("User-Agent", "Underlined/0.1");
-    request.setTransferTimeout(45000);
     const auto bytes = QJsonDocument(body).toJson(QJsonDocument::Compact);
     if (metrics.sent)
         ++metrics.requests;
@@ -57,8 +53,7 @@ void Stream::send(QNetworkRequest request, const QJsonObject &body, bool summary
         tools.append(tool->name);
     trace.start(traceId, metrics.requests, "POST", bytes.size(),
                 {{"service", service}, {"tools", tools}, {"summary", summary}});
-    reply = network.post(request, bytes);
-    QTimer::singleShot(120000, reply, &QNetworkReply::abort);
+    reply = Http::send(network, request, Http::stream, bytes);
     connect(reply, &QIODevice::readyRead, this, [this] { read(false); });
     connect(reply, &QNetworkReply::finished, this, [this] { read(true); });
 }

@@ -14,25 +14,6 @@ HistoryView {
         textFormat: Text.PlainText
         elide: Text.ElideRight
     }
-    component Action: Button {
-        id: action
-        property bool danger: false
-        property bool primary: false
-        implicitHeight: 36
-        horizontalPadding: 14
-        opacity: enabled ? 1 : 0.45
-        background: Rectangle {
-            radius: 9
-            color: action.primary ? (action.hovered ? "#433acb" : "#5149dd")
-                                  : action.hovered ? "#f1f0ff" : "white"
-            border.color: action.primary || action.visualFocus ? "#5149dd" : "#dfe4ef"
-        }
-        contentItem: LabelText {
-            text: action.text; font.weight: Font.DemiBold
-            color: action.primary ? "white" : action.danger ? "#b53946" : "#5149dd"
-            horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter
-        }
-    }
     component Panel: Rectangle {
         color: "white"; radius: 16; border.color: "#dfe4ee"
         Layout.fillHeight: true
@@ -53,19 +34,19 @@ HistoryView {
         }
         LabelText { text: page.rows.length + " / " + page.config.limit }
         Item { Layout.fillWidth: true }
-        Action {
+        PanelControls.Action {
             objectName: "historyPreview"
             enabled: page.config.available
             text: qsTrId("history.preview")
             onClicked: preview.open()
         }
-        Action {
+        PanelControls.Action {
             objectName: "clearHistory"
             enabled: page.rows.length > 0
             text: qsTrId("history.clear"); danger: true
             onClicked: confirm.ask(0)
         }
-        Action {
+        PanelControls.Action {
             objectName: "historySettings"
             text: qsTrId("history.settings")
             enabled: !page.controller.keyringBusy
@@ -89,16 +70,10 @@ HistoryView {
             ColumnLayout {
                 anchors { fill: parent; margins: 12 }
                 spacing: 10
-                TextField {
+                PanelControls.Field {
                     id: search
                     objectName: "historySearch"
-                    Layout.fillWidth: true; implicitHeight: 38
-                    leftPadding: 12; selectByMouse: true
                     placeholderText: qsTrId("history.search")
-                    color: "#202a42"; placeholderTextColor: "#8590a6"
-                    background: Rectangle {
-                        radius: 9; color: "#f9fafe"; border.color: search.activeFocus ? "#5149dd" : "#dfe4ef"
-                    }
                 }
                 ListView {
                     id: list
@@ -171,12 +146,12 @@ HistoryView {
                     }
                 }
                 RowLayout {
-                    Action {
+                    PanelControls.Action {
                         text: qsTrId("glossary.delete"); danger: true
                         onClicked: confirm.ask(page.entry.id)
                     }
                     Item { Layout.fillWidth: true }
-                    Action {
+                    PanelControls.Action {
                         text: qsTrId("history.copy")
                         primary: true
                         onClicked: {
@@ -224,7 +199,7 @@ HistoryView {
             controller: page.controller
         }
         footer: Actions {
-            Action {
+            PanelControls.Action {
                 objectName: "closeHistoryPreview"
                 text: qsTrId("history.close")
                 onClicked: preview.close()
@@ -237,8 +212,8 @@ HistoryView {
         function ask(value: double) { entryId = value; open() }
         title: entryId ? qsTrId("history.deleteOne") : qsTrId("history.deleteAll")
         footer: Actions {
-            Action { text: qsTrId("glossary.cancel"); onClicked: confirm.close() }
-            Action {
+            PanelControls.Action { text: qsTrId("glossary.cancel"); onClicked: confirm.close() }
+            PanelControls.Action {
                 text: qsTrId("glossary.delete"); danger: true
                 onClicked: {
                     page.failed = !(confirm.entryId ? page.controller.removeHistory(confirm.entryId)
@@ -305,8 +280,8 @@ HistoryView {
             SettingsControls.Hint { text: qsTrId("history.privacy") }
         }
         footer: Actions {
-            Action { text: qsTrId("glossary.cancel"); onClicked: settings.close() }
-            Action {
+            PanelControls.Action { text: qsTrId("glossary.cancel"); onClicked: settings.close() }
+            PanelControls.Action {
                 objectName: "historySave"
                 primary: true
                 text: qsTrId("glossary.save")

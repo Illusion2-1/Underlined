@@ -1,11 +1,12 @@
 #include "services/providers.h"
 #include "core/log.h"
+#include "services/credential.h"
+#include "services/network/http.h"
 #include "services/network/httprequester.h"
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QRegularExpression>
 #include <QSet>
-#include <QTimer>
 #include <QXmlStreamReader>
 #include <QXmlStreamWriter>
 
@@ -23,16 +24,13 @@ Quota characters(const QJsonObject &data, const QString &prefix)
 void fetchUsage(QNetworkAccessManager &network, const QUrl &base, const QString &key,
                 QObject *context, QuotaCallback done)
 {
-    if (key.trimmed().isEmpty() || key.contains('\r') || key.contains('\n')) {
+    if (!usableCredential(key)) {
         Log::write(Log::Debug, "deepl.quota_failed", {{"reason", "invalid_key"}});
         return done(tl::make_unexpected(qtTrId("error.key")));
     }
     QNetworkRequest request(base.resolved(QUrl("usage")));
-    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
     request.setRawHeader("Authorization", "DeepL-Auth-Key " + key.trimmed().toUtf8());
-    request.setRawHeader("User-Agent", "Underlined/0.1");
-    auto *reply = network.get(request);
-    QTimer::singleShot(15000, reply, &QNetworkReply::abort);
+    auto *reply = Http::send(network, request, Http::quota);
     QObject::connect(context, &QObject::destroyed, reply, [reply, context] {
         reply->disconnect(context);
         if (!reply->isFinished())

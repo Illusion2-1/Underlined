@@ -1,5 +1,7 @@
 #pragma once
 
+#include "glossaryflow.h"
+#include "historyflow.h"
 #include "resultmodel.h"
 #include "settingsflow.h"
 #include "usagetracker.h"
@@ -7,9 +9,6 @@
 #include "core/application/glossaryservice.h"
 #include <QUrl>
 #include <QtQml/qqmlregistration.h>
-#include <optional>
-
-class SqliteHistory;
 
 class Controller final : public QObject
 {
@@ -41,26 +40,28 @@ public:
     bool keyringBusy() const { return credentials.busy(); }
     Q_INVOKABLE void refreshQuota();
     QVariantMap preferences() const;
-    QVariantMap historySettings() const;
-    QVariantMap lastHistoryCall() const { return lastCall; }
-    Q_INVOKABLE void previewHistory(const QString &query);
-    Q_INVOKABLE QVariantList historyEntries() const;
-    Q_INVOKABLE bool setHistory(int limit, const QString &eviction, bool allowModel);
-    Q_INVOKABLE bool readHistory(qint64 id);
-    Q_INVOKABLE bool removeHistory(qint64 id);
-    Q_INVOKABLE bool clearHistory();
+    QVariantMap historySettings() const { return history.settings(); }
+    QVariantMap lastHistoryCall() const { return history.lastCall(); }
+    Q_INVOKABLE void previewHistory(const QString &query) { history.preview(query); }
+    Q_INVOKABLE QVariantList historyEntries() const { return history.entries(); }
+    Q_INVOKABLE bool setHistory(int limit, const QString &eviction, bool allowModel)
+    { return !keyringBusy() && history.configure(limit, eviction, allowModel); }
+    Q_INVOKABLE bool readHistory(qint64 id) { return history.read(id); }
+    Q_INVOKABLE bool removeHistory(qint64 id) { return history.remove(id); }
+    Q_INVOKABLE bool clearHistory() { return history.clear(); }
     void startSetup();
     Q_INVOKABLE bool skipSetup();
     Q_INVOKABLE void importLink(const QString &link);
     QVariantMap glossary() const;
     QVariantMap glossaryStatus() const;
-    Q_INVOKABLE QVariantMap previewGlossary(const QUrl &file);
-    Q_INVOKABLE void discardGlossaryImport() { pendingImport.reset(); }
-    Q_INVOKABLE QUrl glossaryExportUrl() const;
-    Q_INVOKABLE QString exportGlossary(const QUrl &file) const;
+    Q_INVOKABLE QVariantMap previewGlossary(const QUrl &file) { return books.preview(file); }
+    Q_INVOKABLE void discardGlossaryImport() { books.discard(); }
+    Q_INVOKABLE QUrl glossaryExportUrl() const { return books.exportUrl(); }
+    Q_INVOKABLE QString exportGlossary(const QUrl &file) const { return books.exportTo(file); }
     Q_INVOKABLE bool saveGlossary(int id, const QString &name, const QString &description,
                                   int threshold, const QString &model, const QString &effort = {},
-                                  bool importing = false);
+                                  bool importing = false)
+    { return books.save(id, name, description, threshold, model, effort, importing); }
     Q_INVOKABLE bool activateGlossary(int id) { return terms.activate(id); }
     Q_INVOKABLE bool removeGlossary(int id) { return terms.removeBook(id); }
     Q_INVOKABLE QStringList termContexts(int id) const { return terms.contexts(id); }
@@ -117,16 +118,13 @@ signals:
     void hidden();
     void resultChanged();
 private:
-    void forgetHistorySearch();
     Session &session;
     GlossaryService &terms;
-    std::optional<QList<SharedTerm>> pendingImport;
     const ApiCatalog catalog;
     Credentials credentials;
     UserSettings config;
-    std::shared_ptr<SqliteHistory> history;
-    QVariantMap lastCall;
-    quint64 previewGeneration = 0;
+    HistoryFlow history;
+    GlossaryFlow books;
     UsageTracker tracker;
     std::shared_ptr<OfflineModels> models;
     std::shared_ptr<ChatGptAccount> account;

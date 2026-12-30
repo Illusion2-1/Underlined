@@ -491,7 +491,6 @@ private slots:
         session.begin(CaptureMode::Text, config);
         capture.select("stone");
         QCOMPARE(network.request.url(), QUrl("https://gateway.example/v1/responses"));
-        QCOMPARE(network.request.rawHeader("Accept"), "text/event-stream");
         const auto body = QJsonDocument::fromJson(network.body);
         QCOMPARE(body["reasoning"]["effort"].toString(), "high");
         QCOMPARE(body["reasoning"]["summary"].toString(), "auto");

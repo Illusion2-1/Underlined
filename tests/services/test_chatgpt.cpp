@@ -101,6 +101,7 @@ class Tests : public QObject
         callback(query, value(query, "client_id") == "dynamic_agent_client"
                         ? "code=short%2Bcode&client_id=" + id.toLatin1() : QByteArray("code=short%2Bcode"));
         QCOMPARE(network.request.url(), QUrl("https://auth.openai.com/api/accounts/oauth/token"));
+        QCOMPARE(network.request.rawHeader("Content-Type"), "application/x-www-form-urlencoded");
         const QUrlQuery fields(QString::fromLatin1(network.body));
         QCOMPARE(value(fields, "client_id"), id);
         QCOMPARE(value(fields, "code"), "short+code");
@@ -119,15 +120,20 @@ class Tests : public QObject
         network.reply->respond(json(jwks));
     }
 
-    void seed(int seconds = 3600)
+    void prepare(ChatGptAccount &client, FakeNetwork &network, bool expiring = false)
     {
         ChatGpt::Profiles profiles(AppSettings::directory());
         QVERIFY(profiles.begin());
         profiles.data["active"] = "oaiapp_first";
-        QJsonObject tokens{{"scope", scope}, {"expires_in", seconds}, {"saved_at", QDateTime::currentSecsSinceEpoch()},
+        QJsonObject tokens{{"scope", scope}, {"expires_in", expiring ? 5 : 3600}, {"saved_at", QDateTime::currentSecsSinceEpoch()},
                            {"access_token", "access-secret"}, {"refresh_token", "refresh-secret"}};
         profiles.put("oaiapp_first", {{"tokens", tokens}, {"sub", "subject"}, {"model", "model-a"}});
         QVERIFY(profiles.save());
+        profiles.end();
+        client.prepare();
+        QVERIFY(network.reply);
+        if (!expiring)
+            network.reply->respond(catalog);
     }
 
 private slots:
@@ -243,6 +249,9 @@ private slots:
     {
         FakeNetwork network;
         ChatGpt::Client client(network, AppSettings::directory());
+        connect(&client, &ChatGptAccount::changed, &client, &ChatGptAccount::cancel, Qt::SingleShotConnection);
+        QVERIFY(login(client).isEmpty());
+        QVERIFY(!client.state()["busy"].toBool());
         callback(login(client), "error=access_denied");
         QCOMPARE(client.state()["error"].toString(), "chatgpt.denied");
         callback(login(client), "code=unregistered");
@@ -267,21 +276,28 @@ private slots:
 
     void refreshAndRecovery()
     {
-        seed(5);
         FakeNetwork network;
         ChatGpt::Client client(network, AppSettings::directory());
-        client.prepare();
+        bool idle = false;
+        connect(&client, &ChatGptAccount::changed, &client, [&] { idle |= !client.state()["busy"].toBool(); });
+        prepare(client, network, true);
         auto *refresh = network.reply;
         QCOMPARE(network.request.url(), QUrl(ChatGpt::tokenUrl));
         QVERIFY(network.body.contains("grant_type=refresh_token") && network.body.contains("refresh_token=refresh-secret"));
         QVERIFY(!network.body.contains("scope"));
         QString token;
         client.access(this, [&](TextResult result) { if (result) token = *result; });
+        {
+            QObject cancelled;
+            client.access(&cancelled, [](TextResult) { QFAIL("Destroyed refresh waiter called"); });
+        }
         QCOMPARE(network.reply, refresh);
         refresh->respond(R"({"token_type":"Bearer","access_token":"new","refresh_token":"rotated","expires_in":15})");
         QCOMPARE(token, "new");
         QCOMPARE(network.request.rawHeader("Authorization"), "Bearer new");
+        QVERIFY(!idle);
         network.reply->respond(catalog);
+        QVERIFY(idle);
         client.loadModels();
         QVERIFY(network.body.contains("refresh_token=rotated"));
         network.reply->respond("{}", 503);
@@ -289,18 +305,17 @@ private slots:
         client.loadModels();
         network.reply->respond(R"({"error":{"code":"refresh_token_reused"}})", 400);
         QVERIFY(!client.state()["signedIn"].toBool());
+        QVERIFY(client.state()["models"].toList().isEmpty());
         QCOMPARE(value(login(client, 0), "client_id"), "oaiapp_first");
         client.cancel();
     }
 
     void closeDuringSignOut()
     {
-        seed();
         FakeNetwork network;
         {
             ChatGpt::Client client(network, AppSettings::directory());
-            client.prepare();
-            network.reply->respond(catalog);
+            prepare(client, network);
             client.signOut();
             network.reply->respond({}, 503);
             network.reply = nullptr;
@@ -317,14 +332,11 @@ private slots:
 
     void glossaryToolTurns()
     {
-        seed();
         FakeNetwork network;
         auto factory = makeApiFactory(network);
         const auto *info = factory.catalog().find(View::Dictionary, "chatgpt");
         QVERIFY(info && info->chatgpt);
-        const auto client = info->chatgpt;
-        client->prepare();
-        network.reply->respond(catalog);
+        prepare(*info->chatgpt, network);
         FakeCapture capture;
         SqliteGlossary repository;
         GlossaryService glossary(factory, repository);
@@ -359,19 +371,17 @@ private slots:
         QCOMPARE(network.request.url(), QUrl("https://api.openai.com/v1/responses"));
         send("write_glossary", R"({"translation":"晨星"})");
         QCOMPARE(glossary.lookup("Eos").matches.first().translation, "晨星");
-        QCOMPARE(client->state()["model"].toString(), "model-a");
+        QCOMPARE(info->chatgpt->state()["model"].toString(), "model-a");
     }
 
     void fixedEndpointAndStreaming()
     {
-        seed();
         FakeNetwork network;
         auto factory = makeApiFactory(network);
         const auto *info = factory.catalog().find(View::Dictionary, "chatgpt");
         QVERIFY(info && info->chatgpt);
         QVERIFY(info->defaultBaseUrl.isEmpty() && info->keyEnv.isEmpty());
-        info->chatgpt->prepare();
-        network.reply->respond(catalog);
+        prepare(*info->chatgpt, network);
         FakeCapture capture;
         Session session(capture, factory);
         Presentation last{};
@@ -387,6 +397,9 @@ private slots:
         QCOMPARE(network.request.rawHeader("Authorization"), "Bearer access-secret");
         QCOMPARE(network.request.attribute(QNetworkRequest::RedirectPolicyAttribute).toInt(),
                  int(QNetworkRequest::ManualRedirectPolicy));
+        for (auto attr : {QNetworkRequest::CookieLoadControlAttribute, QNetworkRequest::CookieSaveControlAttribute,
+                          QNetworkRequest::AuthenticationReuseAttribute})
+            QCOMPARE(network.request.attribute(attr).toInt(), int(QNetworkRequest::Manual));
         const auto body = QJsonDocument::fromJson(network.body);
         QCOMPARE(body["model"].toString(), "model-a");
         QCOMPARE(body["reasoning"]["effort"].toString(), "medium");

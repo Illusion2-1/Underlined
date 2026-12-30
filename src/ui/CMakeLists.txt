@@ -29,7 +29,7 @@ if(ANDROID)
 else()
     set(icon underlined.svg)
     set(UNDERLINED_MOBILE_VIEWS "${mobile_views}" PARENT_SCOPE)
-    list(APPEND views qml/Main.qml qml/Dashboard.qml qml/GlossaryPanel.qml qml/HistoryPanel.qml
+    list(APPEND views qml/Main.qml qml/Dashboard.qml qml/PanelControls.qml qml/GlossaryPanel.qml qml/HistoryPanel.qml
         qml/ShortcutSettings.qml qml/Selection.qml qml/Result.qml)
 endif()
 foreach(view IN LISTS views)
@@ -48,6 +48,8 @@ qt_add_qml_module(underlined_ui STATIC
         settings.h settings.cpp
         settingspatch.h settingspatch.cpp
         settingsflow.h settingsflow.cpp
+        historyflow.h historyflow.cpp
+        glossaryflow.h glossaryflow.cpp
         presets.h presets.cpp
         credentials.h credentials.cpp
         usagetracker.h usagetracker.cpp

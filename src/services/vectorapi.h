@@ -1,5 +1,6 @@
 #pragma once
 
+#include "credential.h"
 #include "core/ports/apicatalog.h"
 
 struct VectorApi {
@@ -17,7 +18,7 @@ struct VectorApi {
 
     bool ready() const
     {
-        return baseUrl.isValid() && !apiKey.trimmed().isEmpty() && !apiKey.contains('\n') && !apiKey.contains('\r')
+        return baseUrl.isValid() && usableCredential(apiKey)
             && !embeddingModel.trimmed().isEmpty() && !rerankModel.trimmed().isEmpty();
     }
 };

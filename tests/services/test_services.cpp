@@ -3,6 +3,21 @@
 #include "services/providers.h"
 #include <QtTest>
 
+static auto recordInputs(QList<InferenceInput> &inputs)
+{
+    return [&inputs](const InferenceInput &input) {
+        inputs << input;
+        return std::unique_ptr<Requester>(new FakeRequester);
+    };
+}
+
+static Settings deepLSettings()
+{
+    Settings settings{"deepl-free", "free-dictionary"};
+    settings.apiKeys = {{"DEEPL_AUTH_KEY", "test"}, {"OPENAI_API_KEY", "other"}};
+    return settings;
+}
+
 class Tests : public QObject
 {
     Q_OBJECT
@@ -34,6 +49,11 @@ private slots:
         QSignalSpy done(request->get(), &Requester::finished);
         (*request)->start();
         auto *reply = network.reply;
+        QCOMPARE(network.request.rawHeader("Accept"), "text/event-stream");
+        QCOMPARE(network.request.rawHeader("Content-Type"), "application/json");
+        QCOMPARE(network.request.transferTimeout(), 45000);
+        QCOMPARE(network.request.attribute(QNetworkRequest::RedirectPolicyAttribute).toInt(),
+                 int(QNetworkRequest::ManualRedirectPolicy));
 
         // Multi-line event split across reads, followed by a second event in the same read.
         reply->chunk(": keep-alive\r\ndata: {\r\nda");
@@ -67,9 +87,7 @@ private slots:
         }));
         FakeCapture capture;
         Session session(capture, factory);
-        Settings settings;
-        settings.translator = settings.dictionary = "shared";
-        session.begin(CaptureMode::Text, settings);
+        session.begin(CaptureMode::Text, {"shared", "shared"});
         capture.select("stone");
         QVERIFY(translation && translation->started && !dictionary);
         QSignalSpy presentations(&session, &Session::present);
@@ -83,17 +101,13 @@ private slots:
     {
         ApiFactory factory;
         QList<InferenceInput> inputs;
-        const auto infer = [&](const InferenceInput &input) {
-            inputs << input;
-            return std::unique_ptr<Requester>(new FakeRequester);
-        };
+        const auto infer = recordInputs(inputs);
         const ApiInfo info{"limited", "Limited"};
         QVERIFY(!factory.addInference(info, infer, Capability::Translation | Capability::CombinedLookup));
         QVERIFY(!factory.addInference(info, infer, Capability::Dictionary | Capability::GlossaryResolution));
         QVERIFY(factory.catalog().services.isEmpty());
         QVERIFY(factory.addInference(info, infer, Capability::Translation | Capability::Dictionary));
-        Settings settings;
-        settings.translator = settings.dictionary = info.id;
+        Settings settings{info.id, info.id};
         settings.reasoningEfforts[info.id] = "high";
         Lookup query{View::Translation, "stone", settings};
         query.glossary = {true, "private", {{0, "stone", "石头"}}};
@@ -125,10 +139,7 @@ private slots:
     {
         ApiFactory factory;
         QList<InferenceInput> prompts;
-        const auto infer = [&](const InferenceInput &input) {
-            prompts << input;
-            return std::unique_ptr<Requester>(new FakeRequester);
-        };
+        const auto infer = recordInputs(prompts);
         ApiInfo info{"other-model", "Other", "OTHER_KEY", "Other"};
         QVERIFY(factory.addInference(info, infer));
         QVERIFY(!factory.addInference(info, infer));
@@ -145,6 +156,9 @@ private slots:
         query.settings.model = "another-model";
         query.settings.sourceLanguage = "FR";
         query.settings.language = "JA";
+        query.settings.reasoningEfforts[info.id] = "low";
+        query.settings.translationPolicy.sequentialThinking = true;
+        query.glossary.enabled = true;
         QVERIFY(factory.create(query));
         query.view = View::Dictionary;
         QVERIFY(factory.create(query));
@@ -155,7 +169,11 @@ private slots:
         QCOMPARE(prompts.first().sourceLanguage, "FR");
         QCOMPARE(prompts.first().language, "JA");
         QCOMPARE(prompts.first().task, InferenceTask::Both);
+        QCOMPARE(prompts.first().reasoningEffort, "low");
+        QVERIFY(prompts.first().glossary.enabled && prompts.first().policy.sequentialThinking);
         QCOMPARE(prompts.last().task, InferenceTask::Dictionary);
+        QVERIFY(prompts.last().reasoningEffort.isEmpty() && !prompts.last().glossary.enabled);
+        QVERIFY(!prompts.last().policy.sequentialThinking);
         query.settings.dictionary = "unknown";
         QVERIFY(!factory.create(query));
         QCOMPARE(prompts.size(), 2);
@@ -165,23 +183,19 @@ private slots:
     {
         FakeNetwork network;
         auto factory = makeApiFactory(network);
-        Settings settings;
-        settings.apiKeys = {{"DEEPL_AUTH_KEY", "test"}};
+        auto settings = deepLSettings();
         settings.language = "FR";
-        for (const auto *provider : {"deepl-free", "deepl-pro"}) {
-            settings.translator = provider;
-            for (const auto *source : {"AUTO", "EN-US", "ZH-HANT", "JA"}) {
-                settings.sourceLanguage = source;
-                auto request = factory.create({View::Translation, "test", settings});
-                QVERIFY(request);
-                (*request)->start();
-                const auto body = QJsonDocument::fromJson(network.body).object();
-                QCOMPARE(body["target_lang"].toString(), "FR");
-                if (settings.sourceLanguage == "AUTO")
-                    QVERIFY(!body.contains("source_lang"));
-                else
-                    QCOMPARE(body["source_lang"].toString(), settings.sourceLanguage.left(2));
-            }
+        for (const auto *source : {"AUTO", "EN-US", "ZH-HANT", "JA"}) {
+            settings.sourceLanguage = source;
+            auto request = factory.create({View::Translation, "test", settings});
+            QVERIFY(request);
+            (*request)->start();
+            const auto body = QJsonDocument::fromJson(network.body).object();
+            QCOMPARE(body["target_lang"].toString(), "FR");
+            if (settings.sourceLanguage == "AUTO")
+                QVERIFY(!body.contains("source_lang"));
+            else
+                QCOMPARE(body["source_lang"].toString(), settings.sourceLanguage.left(2));
         }
     }
 
@@ -189,15 +203,12 @@ private slots:
     {
         ApiFactory factory;
         QList<InferenceInput> inputs;
-        const auto infer = [&](const InferenceInput &input) {
-            inputs << input;
-            return std::unique_ptr<Requester>(new FakeRequester);
-        };
+        const auto infer = recordInputs(inputs);
         QVERIFY(factory.addInference({"test", "Test"}, infer));
         QVERIFY(factory.addInference({"simple", "Simple"}, infer,
                                      Capability::Translation | Capability::GlossaryResolution));
-        Settings settings;
-        settings.translator = settings.dictionary = "test";
+        Settings settings{"test", "test"};
+        settings.models["test"] = "translation-model";
         settings.reasoningEfforts["test"] = "high";
         Lookup query{View::Translation, "Eos", settings};
         query.resolution = TermResolutionInput{"Voyage", {"a ship"}, "editor"};
@@ -210,7 +221,7 @@ private slots:
         query.resolution->model.clear();
         query.resolution->reasoningEffort = "invalid";
         QVERIFY(factory.create(query));
-        QCOMPARE(inputs.last().model, settings.model);
+        QCOMPARE(inputs.last().model, "translation-model");
         QVERIFY(inputs.last().reasoningEffort.isEmpty());
         query.settings.translator = "simple";
         query.resolution->reasoningEffort = "medium";
@@ -229,10 +240,8 @@ private slots:
     {
         FakeNetwork network;
         auto factory = makeApiFactory(network);
-        Settings settings;
-        settings.translator = "deepl-free";
+        auto settings = deepLSettings();
         settings.dictionary = "openai-responses";
-        settings.apiKeys = {{"DEEPL_AUTH_KEY", "test"}, {"OPENAI_API_KEY", "other"}};
         settings.baseUrls = {{"deepl-free", " https://gateway.example/translate/v2/ "},
                              {"deepl-pro", "https://pro.example///"},
                              {"openai-responses", "http://127.0.0.1:8080/proxy/v1"}};
@@ -242,8 +251,6 @@ private slots:
             (*request)->start();
             QCOMPARE(network.request.url(), QUrl(url));
             QCOMPARE(network.request.rawHeader("Authorization"), auth);
-            QCOMPARE(network.request.attribute(QNetworkRequest::RedirectPolicyAttribute).toInt(),
-                     int(QNetworkRequest::ManualRedirectPolicy));
         };
         check(View::Translation, "https://gateway.example/translate/v2/translate", "DeepL-Auth-Key test");
         check(View::Dictionary, "http://127.0.0.1:8080/proxy/v1/responses", "Bearer other");
@@ -271,11 +278,7 @@ private slots:
         connect(&session, &Session::present, this, [&](Presentation data) { latest = data; });
         RequestUsage usage;
         connect(&session, &Session::measured, this, [&](RequestUsage value) { usage = value; });
-        Settings settings;
-        settings.translator = "deepl-free";
-        settings.dictionary = "free-dictionary";
-        settings.apiKeys = {{"DEEPL_AUTH_KEY", "test"}};
-        session.begin(CaptureMode::Text, settings);
+        session.begin(CaptureMode::Text, deepLSettings());
         capture.select("stone");
         const auto body = network.body;
         network.reply->fail(QNetworkReply::HostNotFoundError);
@@ -321,15 +324,15 @@ private slots:
         Session session(capture, factory);
         Presentation latest{};
         connect(&session, &Session::present, this, [&](Presentation data) { latest = data; });
-        Settings settings;
-        settings.translator = "deepl-free";
-        settings.dictionary = "free-dictionary";
-        settings.apiKeys = {{"DEEPL_AUTH_KEY", "test"}, {"OPENAI_API_KEY", "other"}};
+        auto settings = deepLSettings();
         session.begin(CaptureMode::Text, settings);
         capture.select("stone");
         QVERIFY(network.reply);
         QCOMPARE(network.request.url().host(), "api-free.deepl.com");
         QCOMPARE(network.request.rawHeader("Authorization"), "DeepL-Auth-Key test");
+        QCOMPARE(network.request.rawHeader("Content-Type"), "application/json");
+        QCOMPARE(network.request.attribute(QNetworkRequest::RedirectPolicyAttribute).toInt(),
+                 int(QNetworkRequest::ManualRedirectPolicy));
         auto *cancelled = network.reply;
         settings.translator = "deepl-pro";
         session.begin(CaptureMode::Text, settings);
@@ -342,6 +345,7 @@ private slots:
         session.toggle();
         QCOMPARE(network.operation, QNetworkAccessManager::GetOperation);
         QVERIFY(!network.request.hasRawHeader("Authorization"));
+        QVERIFY(!network.request.hasRawHeader("Content-Type"));
         network.reply->respond(R"([{"word":"stone","meanings":[
             {"partOfSpeech":"noun","definitions":[{"definition":"rock"},{"definition":"weight"}]}]}])");
         QCOMPARE(latest.entries.size(), 1);

@@ -1,12 +1,13 @@
 #include "httprequester.h"
+#include "http.h"
 #include "core/log.h"
+#include "services/credential.h"
 #include <QJsonObject>
-#include <QTimer>
 #include <utility>
 
 bool HttpRequester::validKey(const QString &key)
 {
-    if (!key.trimmed().isEmpty() && !key.contains('\n') && !key.contains('\r'))
+    if (usableCredential(key))
         return true;
     Log::write(Log::Warning, "http.invalid_key", {{"missing", key.trimmed().isEmpty()}});
     return false;
@@ -19,7 +20,6 @@ CreatedRequest HttpRequester::postJson(QNetworkAccessManager &network, const QUr
     if (!validKey(key))
         return tl::make_unexpected(qtTrId("error.key"));
     QNetworkRequest request(url);
-    request.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
     request.setRawHeader("Authorization", scheme + " " + key.trimmed().toUtf8());
     auto *operation = new HttpRequester(
         network, request, QJsonDocument(data).toJson(QJsonDocument::Compact), parse, {});
@@ -51,11 +51,8 @@ HttpRequester::~HttpRequester()
 
 void HttpRequester::start()
 {
-    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
-    request.setRawHeader("User-Agent", "Underlined/0.1");
     trace.start(traceId, 1, body.isEmpty() ? "GET" : "POST", body.size());
-    pending = body.isEmpty() ? network.get(request) : network.post(request, body);
-    QTimer::singleShot(45000, pending, &QNetworkReply::abort);
+    pending = Http::send(network, request, Http::lookup, body);
     connect(pending, &QIODevice::readyRead, this, [this] { trace.firstByte(); }, Qt::SingleShotConnection);
     connect(pending, &QNetworkReply::finished, this, [this] {
         auto *reply = std::exchange(pending, nullptr);

@@ -1,6 +1,7 @@
 #include "models.h"
 #include "storage/appsettings.h"
 #include "core/log.h"
+#include "services/network/http.h"
 #include "services/providers.h"
 #include <QDir>
 #include <QFutureWatcher>
@@ -163,10 +164,7 @@ void Models::nextFile()
     if (!file.open(QIODevice::WriteOnly))
         return finish("offline.storageError");
     const QString base = "https://firefox-settings-attachments.cdn.mozilla.net/main-workspace/translations-models/";
-    QNetworkRequest request(QUrl(base + part.attachment));
-    request.setTransferTimeout(45000);
-    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
-    reply = network.get(request);
+    reply = Http::send(network, QNetworkRequest(QUrl(base + part.attachment)), Http::download);
     reply->setReadBufferSize(256 * 1024);
     connect(reply, &QIODevice::readyRead, this, [this] { consume(); });
     connect(reply, &QNetworkReply::finished, this, [this] {

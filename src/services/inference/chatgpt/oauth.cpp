@@ -89,12 +89,9 @@ QJsonObject verifyIdentity(const QString &jwt, const QJsonObject &jwks, const QS
 QNetworkRequest request(const QUrl &url, const QString &token)
 {
     QNetworkRequest req(url);
-    req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
     req.setAttribute(QNetworkRequest::CookieLoadControlAttribute, QNetworkRequest::Manual);
     req.setAttribute(QNetworkRequest::CookieSaveControlAttribute, QNetworkRequest::Manual);
     req.setAttribute(QNetworkRequest::AuthenticationReuseAttribute, QNetworkRequest::Manual);
-    req.setTransferTimeout(45000);
-    req.setRawHeader("User-Agent", "Underlined/0.1");
     if (!token.isEmpty())
         req.setRawHeader("Authorization", "Bearer " + token.toUtf8());
     return req;

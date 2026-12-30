@@ -1,10 +1,10 @@
 #include "historylookup.h"
+#include "services/network/http.h"
 #include <QFutureWatcher>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QNetworkReply>
 #include <QSet>
-#include <QTimer>
 #include <QtConcurrentRun>
 #include <cmath>
 #include <numeric>
@@ -57,14 +57,11 @@ void HistoryLookup::start(const HistorySearch &search, std::function<void(Histor
 void HistoryLookup::post(const QString &route, const QJsonObject &body, std::function<void(QJsonObject)> receive)
 {
     QNetworkRequest request(api.baseUrl.resolved(QUrl(route)));
-    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
-    request.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
     request.setRawHeader("Authorization", "Bearer " + api.apiKey.trimmed().toUtf8());
     const auto bytes = QJsonDocument(body).toJson(QJsonDocument::Compact);
     ++usage.requests;
     usage.sent += bytes.size();
-    pending = network.post(request, bytes);
-    QTimer::singleShot(15000, pending, &QNetworkReply::abort);
+    pending = Http::send(network, request, Http::vectorSearch, bytes);
     connect(pending, &QNetworkReply::finished, this, [this, receive] {
         auto *reply = pending.data();
         pending = nullptr;
