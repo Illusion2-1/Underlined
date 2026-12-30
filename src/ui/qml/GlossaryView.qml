@@ -8,8 +8,7 @@ Item {
     property bool pendingOnly: false
     readonly property var dataSet: controller.glossary
     readonly property var status: controller.glossaryStatus
-    readonly property bool hasCandidates: dataSet.resolution && dataSet.entries.some(row =>
-        !row.translation && !row.inheritedFrom && row.contextCount >= book.threshold)
+    readonly property bool hasCandidates: dataSet.hasCandidates
     readonly property var book: dataSet.book
     readonly property var config: controller.preferences
     readonly property bool active: dataSet.active > 0

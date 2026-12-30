@@ -38,6 +38,7 @@ QVariantList dictionary(const QList<DictionaryEntry> &entries)
 
 QVariantMap glossary(const GlossaryService &terms, const QString &translator)
 {
+    using namespace Qt::StringLiterals;
     const auto &data = terms.snapshot();
     const auto &book = data.active;
     QVariantList books;
@@ -51,17 +52,21 @@ QVariantMap glossary(const GlossaryService &terms, const QString &translator)
     }
     QVariantList entries;
     entries.reserve(data.entries().size());
+    bool hasCandidates = false;
     for (const auto &entry : data.entries()) {
         const auto *effective = data.effective(entry.source);
-        QVariantMap row{{"id", entry.id}, {"source", entry.source}, {"translation", effective->translation},
-                        {"automatic", entry.automatic}, {"contextCount", entry.contextCount}};
+        QVariantMap row{{u"id"_s, entry.id}, {u"source"_s, entry.source}, {u"translation"_s, effective->translation},
+                        {u"automatic"_s, entry.automatic}, {u"contextCount"_s, entry.contextCount}};
         if (effective != &entry) {
-            row.insert("inheritedFrom", effective->source);
-            row.insert("savedTranslation", entry.translation);
+            row.insert(u"inheritedFrom"_s, effective->source);
+            row.insert(u"savedTranslation"_s, entry.translation);
+        } else if (entry.translation.isEmpty() && entry.contextCount >= book.threshold) {
+            hasCandidates = true;
         }
         entries.append(row);
     }
     return {{"books", books}, {"active", book.id}, {"book", current}, {"entries", entries},
+            {"hasCandidates", terms.canResolve() && hasCandidates},
             {"language", data.language}, {"discovery", terms.canDiscover()}, {"resolution", terms.canResolve()},
             {"supportsEffort", terms.canSetEffort()}};
 }

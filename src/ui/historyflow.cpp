@@ -71,11 +71,14 @@ QVariantMap HistoryFlow::settings() const
 
 QVariantList HistoryFlow::entries() const
 {
+    using namespace Qt::StringLiterals;
+    const auto entries = store->entries();
     QVariantList rows;
-    for (const auto &entry : store->entries())
-        rows.append(QVariantMap{{"id", entry.id}, {"source", entry.source}, {"translation", entry.translation},
-                                {"from", entry.from}, {"target", entry.target},
-                                {"time", QDateTime::fromMSecsSinceEpoch(entry.timestamp)}});
+    rows.reserve(entries.size());
+    for (const auto &entry : entries)
+        rows.append(QVariantMap{{u"id"_s, entry.id}, {u"source"_s, entry.source}, {u"translation"_s, entry.translation},
+                                {u"from"_s, entry.from}, {u"target"_s, entry.target},
+                                {u"time"_s, QDateTime::fromMSecsSinceEpoch(entry.timestamp)}});
     return rows;
 }
 

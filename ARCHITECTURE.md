@@ -238,7 +238,7 @@ QML 加载后，`Controller::startSetup` 调用 `UserSettings::setupNeeded`，�
 
 桌面与移动端共用 [ResultBody](src/ui/qml/ResultBody.qml)。Android 端通过 Qt Quick 的 `Text` 显示纯文本，正文随 `Flickable` 内容移动，场景图复用字形。滚动时无需逐帧重绘并上传整个视口。草稿追加、修订和确认时保留阅读位置，进度条提示请求仍在进行，工具调用明细不占用阅读区。
 
-桌面端通过 [TextReveal](src/ui/textreveal.cpp) 按字素簇安排出字时间，追加时沿用已出现字符的时间戳，修订时用 Myers 差异算法保留未改动的片段。编辑距离超过 256 时保留公共前后缀，重新呈现中间区域。待显示队列约束在 620 毫秒内。[TranslationText](src/ui/translationtext.cpp) 用同一份 `QTextLayout` 绘制浅灰字和延迟上浮的深色字，绘制范围限于可见区域。桌面端将正文起点对齐到物理像素，按窗口的实际设备像素比绘制字形，关闭纹理的二次平滑。动画由帧时钟驱动，复制和确认直接使用完整文本，不等待动画结束。
+桌面端通过 [TextReveal](src/ui/textreveal.cpp) 按字素簇安排出字时间，追加时沿用已出现字符的时间戳，修订时用 Myers 差异算法保留未改动的片段。编辑距离超过 256 时保留公共前后缀，重新呈现中间区域。待显示队列约束在 620 毫秒内。[TranslationText](src/ui/translationtext.cpp) 用同一份 `QTextLayout` 绘制浅灰字和延迟上浮的深色字，绘制范围限于可见区域。桌面端将正文起点对齐到物理像素，按窗口的实际设备像素比绘制字形，关闭纹理的二次平滑。可见行的动画结束后，帧时钟仍为屏外文字计时，但不再触发重绘。滚动或重新排版时按当前进度绘制。复制和确认直接使用完整文本，不等待动画结束。
 
 [Codec](src/services/inference/openai/codec.cpp) 负责请求体、命名空间、工具调用及历史回放，遵循 [Responses 函数调用协议](https://developers.openai.com/api/docs/guides/function-calling)。程序仅接受完成的响应，从 `function_call.arguments` 解码 JSON。两条认证路径都使用 `store: false`。收到 `ToolReply` 时，保留原始用户消息（含图片），依次追加服务返回的推理项、工具调用及对应 `call_id` 的 `function_call_output`。普通纠正复用上一次有效历史。普通消息、推理内容和 Markdown 都不作为译文来源。
 

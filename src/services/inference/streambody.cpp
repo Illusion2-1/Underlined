@@ -16,13 +16,13 @@ std::optional<QJsonObject> StreamBody::nextEvent()
             offset = 0;
             return std::nullopt;
         }
-        const auto line = buffer.mid(offset, newline - offset).trimmed();
+        const auto line = QByteArrayView(buffer).sliced(offset, newline - offset).trimmed();
         offset = newline + 1;
         if (line.startsWith("data:")) {
             startedEvents = true;
             if (!data.isEmpty())
                 data += '\n';
-            data += line.mid(5).trimmed();
+            data += line.sliced(5).trimmed();
         } else if (line.isEmpty() && !data.isEmpty()) {
             const auto event = QJsonDocument::fromJson(data).object();
             data.clear();

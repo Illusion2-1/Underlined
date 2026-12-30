@@ -83,6 +83,7 @@ bool SqliteGlossary::load(GlossarySnapshot &snapshot, const QString &language)
         return false;
 
     QSqlQuery query(connection.database());
+    query.setForwardOnly(true);
     if (!query.exec("SELECT id,name,description,threshold,active FROM books ORDER BY id"))
         return false;
     while (query.next()) {
@@ -138,6 +139,7 @@ bool SqliteGlossary::sharedTerms(int bookId, QList<SharedTerm> &terms) const
 {
     // Re-create in original order so the oldest automatic variant still wins.
     QSqlQuery query(connection.database());
+    query.setForwardOnly(true);
     if (!run(query, "SELECT language,source,translation,automatic FROM terms WHERE book=? ORDER BY id", {bookId}))
         return false;
     terms.clear();

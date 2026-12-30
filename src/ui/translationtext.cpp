@@ -55,7 +55,10 @@ void TranslationText::advance()
         running = active;
         emit animatingChanged();
     }
-    update();
+    // Keep time for offscreen glyphs, but only repaint if the last visible
+    // frame still contained an animation. Layout and scrolling update separately.
+    if (viewportAnimating)
+        update();
 }
 
 void TranslationText::layoutText()
@@ -64,6 +67,7 @@ void TranslationText::layoutText()
         layout.setText({});
         layout.clearLayout();
         setImplicitHeight(0);
+        update();
         return;
     }
     auto font = QGuiApplication::font();
@@ -98,6 +102,7 @@ void TranslationText::paint(QPainter *painter)
     // The texture covers the viewport, even for very long translations.
     painter->translate(0, -y());
     painter->setPen(ink);
+    viewportAnimating = false;
     for (int i = 0; i < layout.lineCount(); ++i) {
         const auto line = layout.lineAt(i);
         if (line.y() > y() + height())
@@ -110,6 +115,7 @@ void TranslationText::paint(QPainter *painter)
             line.draw(painter, {});
             continue;
         }
+        viewportAnimating = true;
         const auto runs = line.glyphRuns(-1, -1, QTextLayout::DefaultRetrievalFlags | QTextLayout::RetrieveStringIndexes);
         for (const auto &run : runs)
             drawRun(*painter, line, run);

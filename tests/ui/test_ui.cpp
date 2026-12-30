@@ -11,6 +11,7 @@
 #include "services/inference/chatgpt/profiles.h"
 #include "ui/controller.h"
 #include "ui/presets.h"
+#include "ui/translationtext.h"
 #include <QClipboard>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -1408,6 +1409,51 @@ private slots:
         QCOMPARE(findItem(root->contentItem(), "language")->property("currentValue").toString(), "ES");
         QVERIFY(restored.preferences()["translators"].toList().first().toMap()["ready"].toBool());
         QVERIFY(!disconnected.reply);
+    }
+
+    void offscreenReveal()
+    {
+        struct CountedText : TranslationText {
+            int paints = 0;
+            void paint(QPainter *painter) override
+            {
+                ++paints;
+                TranslationText::paint(painter);
+            }
+        };
+        QQuickWindow window;
+        window.resize(200, 80);
+        CountedText body;
+        body.setParentItem(window.contentItem());
+        body.setSize({180, 18});
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        const auto settled = [&] {
+            body.advance();
+            return !body.animating();
+        };
+
+        body.display("A\n", true);
+        QTRY_VERIFY(settled());
+        const auto first = window.grabWindow();
+        QVERIFY(!first.isNull());
+        body.display("A\nSecond line", true);
+        QCOMPARE(window.grabWindow(), first);
+        const int initialPaints = body.paints;
+        body.advance();
+        QCOMPARE(window.grabWindow(), first);
+        QCOMPARE(body.paints, initialPaints);
+
+        // Scrolling to the new line must resume painting, including its final frame.
+        body.setY(body.implicitHeight() / 2);
+        window.grabWindow();
+        QVERIFY(body.paints > initialPaints);
+        const auto scrolled = body.paints;
+        QTRY_VERIFY(settled());
+        const auto last = window.grabWindow();
+        QVERIFY(body.paints > scrolled);
+        body.display(body.text(), false);
+        QCOMPARE(window.grabWindow(), last);
     }
 
     void popupResize()

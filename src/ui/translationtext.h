@@ -36,4 +36,5 @@ private:
     QElapsedTimer clock;
     qint64 now = 0;
     bool running = false;
+    bool viewportAnimating = false;
 };

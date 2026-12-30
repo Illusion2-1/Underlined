@@ -67,6 +67,7 @@ QList<HistoryEntry> SqliteHistory::entries(const QString &target) const
     if (!ready)
         return rows;
     QSqlQuery query(connection.database());
+    query.setForwardOnly(true);
     QString sql = "SELECT id,source,translation,lang,target,stamp FROM history";
     if (!target.isEmpty())
         sql += " WHERE target=?";
