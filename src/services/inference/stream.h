@@ -2,6 +2,7 @@
 
 #include "historylookup.h"
 #include "inferencerun.h"
+#include "streambody.h"
 #include "services/network/httprequester.h"
 
 namespace Inference {
@@ -46,9 +47,7 @@ private:
     int events = 0;
     bool previewStarted = false;
     bool summaryStarted = false;
-    QByteArray buffer;
-    QByteArray data;
-    bool startedEvents = false;
+    StreamBody responseBody;
     bool finishedStream = false;
 };
 }

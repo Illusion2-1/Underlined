@@ -1,12 +1,34 @@
 #pragma once
 
+#include "history.h"
 #include "core/domain/types.h"
 #include "core/domain/historyranking.h"
+#include "core/domain/terminology.h"
 #include "core/domain/usage.h"
 #include "core/domain/lookupresult.h"
 #include <QObject>
 #include <atomic>
 #include <memory>
+#include <optional>
+
+struct Lookup {
+    View view;
+    QString text;
+    Settings settings;
+    bool initial = true;
+    Terminology glossary;
+    std::optional<TermResolutionInput> resolution;
+    QByteArray jpeg;
+    std::shared_ptr<HistoryReader> history;
+
+    bool wantsBoth(Capabilities capabilities) const
+    {
+        // A review loop produces one confirmed translation. Fetch a dictionary on demand.
+        return !settings.translationPolicy.loopConfirm && jpeg.isEmpty() && !resolution && initial && view == View::Translation
+            && capabilities.testFlag(Capability::CombinedLookup) && !settings.translator.isEmpty()
+            && settings.translator == settings.dictionary;
+    }
+};
 
 // One operation per lookup. Destroying an unfinished requester cancels it.
 class Requester : public QObject

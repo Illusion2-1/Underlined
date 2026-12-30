@@ -114,7 +114,8 @@ bool UserSettings::setLogLevel(const QString &level)
 
 bool UserSettings::setHistory(int limit, const QString &eviction, bool allowModel)
 {
-    if (limit < 0 || limit > HistoryPolicy::maximum || !HistoryPolicy::policies.contains(eviction))
+    const HistoryPolicy policy{limit, eviction, allowModel};
+    if (!policy.valid())
         return false;
     AppSettings store;
     store.setValue("history/limit", limit);
@@ -123,9 +124,7 @@ bool UserSettings::setHistory(int limit, const QString &eviction, bool allowMode
     store.sync();
     if (store.status() != QSettings::NoError)
         return false;
-    active.history.limit = limit;
-    active.history.eviction = eviction;
-    active.history.allowModel = allowModel;
+    active.history = policy;
     return true;
 }
 

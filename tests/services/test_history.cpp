@@ -87,6 +87,16 @@ private slots:
         QVERIFY(history->entries().isEmpty());
     }
 
+    void invalidPolicyKeepsHistory()
+    {
+        QVERIFY(!history->configure({0, "unknown"}));
+        QVERIFY(!history->configure({-1, "FIFO"}));
+        QVERIFY(!history->configure({HistoryPolicy::maximum + 1, "LRU"}));
+        QCOMPARE(history->entries().size(), 3);
+        QVERIFY(history->record("new", "nouveau", "AUTO", "FR"));
+        QCOMPARE(history->entries().size(), 4);
+    }
+
     void permissionAndToolScope()
     {
         FakeNetwork network;
@@ -102,8 +112,20 @@ private slots:
         QVERIFY(!network.body.contains("vector_similarity_rrf"));
         QVERIFY(!network.body.contains("vectored_sematic_search"));
 
+        q.settings.history = {0, "FIFO", true};
+        auto disabled = factory.create(q);
+        QVERIFY(disabled);
+        (*disabled)->start();
+        QVERIFY(!network.body.contains("vectored_sematic_search"));
+        QVERIFY(!network.body.contains("vector_similarity_rrf"));
+
         InferenceInput input;
         input.history = history;
+        input.jpeg = "image";
+        Inference::InferenceRun image(input);
+        QVERIFY(!image.plan().tools.find("vector_similarity_rrf"));
+        QVERIFY(!image.plan().instructions.contains("history search"));
+        input.jpeg.clear();
         input.task = InferenceTask::Dictionary;
         QVERIFY(!Inference::InferenceRun(input).plan().tools.find("vector_similarity_rrf"));
         input.task = InferenceTask::Glossary;

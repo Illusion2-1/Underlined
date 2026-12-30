@@ -11,7 +11,7 @@ bool validNamespace(Route route, const QJsonValue &item)
 Codec::Codec(const InferenceInput &input, Route route)
     : run(input), route(route), model(input.model.trimmed()),
       effort(Settings::effortLevels.contains(input.reasoningEffort) ? input.reasoningEffort : QString{}),
-      summary((input.task == InferenceTask::Translation || input.task == InferenceTask::Both) && effort != "none")
+      summary(input.wantsSummary())
 {
 }
 

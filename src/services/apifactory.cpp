@@ -62,8 +62,7 @@ bool ApiFactory::addInference(ApiInfo info, InferenceAdapter adapter, Capabiliti
             ? q.glossary : Terminology{};
         InferenceInput input{q.text, settings.language, model, key, task, baseUrl, effort, glossary, {}, q.jpeg,
                              translating ? settings.translationPolicy : TranslationPolicy{}, settings.sourceLanguage};
-        const auto &history = settings.history;
-        if (translating && q.history && history.allowModel && history.limit > 0 && q.jpeg.isEmpty()) {
+        if (translating && q.history && settings.history.permitsSearch() && q.jpeg.isEmpty()) {
             input.history = q.history;
             input.vectorApi = VectorApi::fromSettings(settings);
         }

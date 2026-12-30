@@ -98,7 +98,7 @@ void Session::begin(CaptureMode mode, const Settings &settings, std::shared_ptr<
     captureMode = mode;
     phase = Phase::Selecting;
     query = {View::Translation, {}, settings};
-    if (settings.history.allowModel && settings.history.limit > 0)
+    if (settings.history.permitsSearch())
         query.history = std::move(history);
     capabilities = factory.translationCapabilities(settings.translator);
     if (mode == CaptureMode::Image && !capabilities.testFlag(Capability::ImageInput))

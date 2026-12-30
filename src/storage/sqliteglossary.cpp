@@ -1,12 +1,8 @@
 #include "sqliteglossary.h"
-#include "appsettings.h"
 #include <QCryptographicHash>
-#include <QDir>
-#include <QFile>
 #include <QSqlDatabase>
 #include <QSqlError>
 #include <QSqlQuery>
-#include <QUuid>
 
 namespace {
 bool run(QSqlQuery &query, const QString &sql, const QVariantList &values = {})
@@ -22,36 +18,9 @@ bool run(QSqlQuery &query, const QString &sql, const QVariantList &values = {})
 }
 }
 
-SqliteGlossary::SqliteGlossary() : connection(QUuid::createUuid().toString())
-{
-}
-
-SqliteGlossary::~SqliteGlossary()
-{
-    if (QSqlDatabase::contains(connection))
-        QSqlDatabase::removeDatabase(connection);
-}
-
-bool SqliteGlossary::open()
-{
-    const QDir directory(AppSettings::directory());
-    if (!directory.mkpath("."))
-        return false;
-    const auto path = directory.filePath("glossaries.sqlite");
-    auto db = QSqlDatabase::addDatabase("QSQLITE", connection);
-    db.setDatabaseName(path);
-    if (!db.open())
-        return false;
-#ifdef Q_OS_UNIX
-    if (!QFile::setPermissions(path, QFile::ReadOwner | QFile::WriteOwner))
-        return false;
-#endif
-    return execute("PRAGMA foreign_keys=ON") && transaction([this] { return initializeSchema(); });
-}
-
 bool SqliteGlossary::initializeSchema()
 {
-    QSqlQuery query(QSqlDatabase::database(connection));
+    QSqlQuery query(connection.database());
     if (!query.exec("PRAGMA user_version") || !query.next())
         return false;
     const int version = query.value(0).toInt();
@@ -66,7 +35,7 @@ bool SqliteGlossary::initializeSchema()
 
 bool SqliteGlossary::createModelTable()
 {
-    QSqlQuery query(QSqlDatabase::database(connection));
+    QSqlQuery query(connection.database());
     // Version zero covers both new installations and the original unversioned schema.
     if (!execute("CREATE TABLE IF NOT EXISTS books (id INTEGER PRIMARY KEY AUTOINCREMENT,"
                  "name TEXT NOT NULL UNIQUE, description TEXT NOT NULL, threshold INTEGER NOT NULL,"
@@ -100,32 +69,20 @@ bool SqliteGlossary::createModelTable()
 
 bool SqliteGlossary::execute(const QString &sql, const QVariantList &values) const
 {
-    QSqlQuery query(QSqlDatabase::database(connection));
+    QSqlQuery query(connection.database());
     return run(query, sql, values);
-}
-
-bool SqliteGlossary::transaction(const std::function<bool()> &action)
-{
-    auto db = QSqlDatabase::database(connection);
-    if (!db.transaction())
-        return false;
-    if (action() && db.commit())
-        return true;
-    db.rollback();
-    return false;
 }
 
 bool SqliteGlossary::load(GlossarySnapshot &snapshot, const QString &language)
 {
     snapshot = {};
     snapshot.language = language;
-    if (!QSqlDatabase::contains(connection) && !open()) {
-        if (QSqlDatabase::contains(connection))
-            QSqlDatabase::removeDatabase(connection);
+    if (!connection.ensureOpen("glossaries.sqlite", [this] {
+            return execute("PRAGMA foreign_keys=ON") && connection.transaction([this] { return initializeSchema(); });
+        }))
         return false;
-    }
 
-    QSqlQuery query(QSqlDatabase::database(connection));
+    QSqlQuery query(connection.database());
     if (!query.exec("SELECT id,name,description,threshold,active FROM books ORDER BY id"))
         return false;
     while (query.next()) {
@@ -167,7 +124,7 @@ bool SqliteGlossary::load(GlossarySnapshot &snapshot, const QString &language)
 QStringList SqliteGlossary::contexts(int active, const QString &language, int termId) const
 {
     // Fetch summaries only for a single editor or resolution, never the whole book.
-    QSqlQuery query(QSqlDatabase::database(connection));
+    QSqlQuery query(connection.database());
     QStringList summaries;
     if (run(query, "SELECT summary FROM contexts c JOIN terms t ON t.id=c.term "
                    "WHERE t.id=? AND book=? AND language=? ORDER BY c.rowid", {termId, active, language})) {
@@ -180,7 +137,7 @@ QStringList SqliteGlossary::contexts(int active, const QString &language, int te
 bool SqliteGlossary::sharedTerms(int bookId, QList<SharedTerm> &terms) const
 {
     // Re-create in original order so the oldest automatic variant still wins.
-    QSqlQuery query(QSqlDatabase::database(connection));
+    QSqlQuery query(connection.database());
     if (!run(query, "SELECT language,source,translation,automatic FROM terms WHERE book=? ORDER BY id", {bookId}))
         return false;
     terms.clear();
@@ -195,8 +152,8 @@ bool SqliteGlossary::saveBook(const GlossaryBook &book, const QList<SharedTerm> 
     if (book.id && !initial.isEmpty())
         return false;
     const QVariantList fields{book.name, book.description, book.threshold};
-    return transaction([&] {
-        QSqlQuery query(QSqlDatabase::database(connection));
+    return connection.transaction([&] {
+        QSqlQuery query(connection.database());
         int id = book.id;
         if (id) {
             if (!run(query, "UPDATE books SET name=?,description=?,threshold=? WHERE id=? AND active=1",
@@ -239,7 +196,7 @@ bool SqliteGlossary::saveBook(const GlossaryBook &book, const QList<SharedTerm> 
 
 bool SqliteGlossary::activate(int id)
 {
-    return transaction([&] {
+    return connection.transaction([&] {
         return execute("UPDATE books SET active=0 WHERE active=1")
             && (!id || execute("UPDATE books SET active=1 WHERE id=?", {id}));
     });
@@ -247,12 +204,12 @@ bool SqliteGlossary::activate(int id)
 
 bool SqliteGlossary::removeBook(int id)
 {
-    return transaction([&] { return execute("DELETE FROM books WHERE id=? AND active=1", {id}); });
+    return connection.transaction([&] { return execute("DELETE FROM books WHERE id=? AND active=1", {id}); });
 }
 
 bool SqliteGlossary::saveTerm(int bookId, const QString &language, const GlossaryTerm &term, bool clearContexts)
 {
-    return transaction([&] {
+    return connection.transaction([&] {
         if (!term.id)
             return execute("INSERT INTO terms(book,language,source,translation) VALUES(?,?,?,?)",
                            {bookId, language, term.source, term.translation});
@@ -265,7 +222,7 @@ bool SqliteGlossary::saveTerm(int bookId, const QString &language, const Glossar
 
 bool SqliteGlossary::removeTerm(int bookId, const QString &language, int id)
 {
-    return transaction([&] {
+    return connection.transaction([&] {
         return execute("DELETE FROM terms WHERE id=? AND book=? AND language=?", {id, bookId, language});
     });
 }
@@ -274,7 +231,7 @@ bool SqliteGlossary::record(int active, const QString &language, const QString &
                             const QList<TermObservation> &observations)
 {
     const auto fingerprint = QCryptographicHash::hash(source.simplified().toUtf8(), QCryptographicHash::Sha256);
-    return transaction([&] {
+    return connection.transaction([&] {
         for (const auto &item : observations) {
             const QVariantList key{active, language, item.source};
             if (!execute("INSERT OR IGNORE INTO terms(book,language,source) VALUES(?,?,?)", key)
@@ -290,7 +247,7 @@ bool SqliteGlossary::record(int active, const QString &language, const QString &
 
 bool SqliteGlossary::resolve(const TermResolution &term)
 {
-    return transaction([&] {
+    return connection.transaction([&] {
         return execute("UPDATE terms SET translation=?,automatic=1 WHERE id=? AND book=? AND language=? "
                        "AND source=? AND translation='' AND book IN "
                        "(SELECT id FROM books WHERE active=1 AND description=?)",

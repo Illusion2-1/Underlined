@@ -5,7 +5,7 @@
 | 目录 | CMake 目标 | 职责 |
 | --- | --- | --- |
 | [src/core](src/core) | `underlined_core` | 会话状态、取词和请求工厂接口、服务目录与结果类型 |
-| [src/storage](src/storage) | `underlined_storage` | SQLite 术语仓库、配置文件与用量统计 |
+| [src/storage](src/storage) | `underlined_storage` | SQLite 术语和历史仓库、配置文件与用量统计 |
 | [src/services/inference](src/services/inference) | `underlined_inference` | 推理计划、工具定义与参数校验、多轮调用 |
 | [src/services](src/services) | `underlined_services` | 请求工厂、翻译、推理和词典适配器、HTTP 传输 |
 | [Bergamot / Marian](cmake/bergamot/CMakeLists.txt) | `underlined_decoder` | 进程内 CPU 推理、模型加载和释放 |
@@ -17,13 +17,31 @@
 
 核心层分为三个目录。
 
-- [domain](src/core/domain) 定义查询、结果、用量、术语表快照和匹配规则。
-- [ports](src/core/ports) 定义取词、请求器、服务目录、术语持久化和系统凭据读写接口。
+- [domain](src/core/domain) 定义设置、结果、用量、历史策略、术语表快照和匹配规则。
+- [ports](src/core/ports) 定义取词、查询与请求器、服务目录、历史检索、术语持久化和系统凭据读写接口。
 - [application](src/core/application) 负责划词会话、术语管理与后台定译的生命周期。应用入口将同一个术语服务注入会话和控制器，控制器负责向 QML 暴露数据。
 
 [应用入口](src/app/main.cpp) 在桌面端注入 `Controller` 和 `DesktopActions`，在 Android 端注入 `Controller` 和 `AndroidInput`。共享的 `underlined_ui` 只依赖核心层、存储层和 Qt。桌面应用通过 `underlined_desktop_ui` 连接共享 UI 与桌面后端，Android 应用直接链接 `underlined_android`。
 
 桌面端和 Android 端分别实现取词接口。存储层实现 [GlossaryRepository](src/core/ports/glossaryrepository.h)，每次修改在一个事务中完成。推理计划和工具可以仅链接核心层运行。具体网络协议和认证实现在 `underlined_services` 中，界面层和服务适配器通过存储层访问本地配置。
+
+## 依赖边界与 SOLID 检查
+
+原生构建后运行 `ctest --test-dir build/linux-x64 -R '^architecture$' --output-on-failure`（其他平台替换构建目录）。[架构测试](tests/architecture.cmake) 随 `make test` 执行，检查 `src` 下 C++ 源文件和头文件的直接项目引用，以及 `underlined_core` 和 `underlined_inference` 的直接链接。它不分析宏生成的引用、QML 绑定或运行时行为。
+
+- 核心层内部依赖方向为 `application → ports → domain`，应用服务也可直接使用领域类型。`domain` 不依赖端口。[历史策略和记录](src/core/domain/history.h) 是值类型；[Lookup](src/core/ports/requestfactory.h) 携带 `HistoryReader`，属于请求端口。
+- `storage` 和 `platform` 只引用自身与核心层。桌面与 Android 后端可使用 `platform`，不互相引用。`ui` 与 `services` 可使用存储和核心层，不互相引用。跨层组装放在 `app`。
+- 推理计划与协议适配器位于同一目录，按 [CMake 目标的源文件列表](src/services/CMakeLists.txt) 区分。`underlined_inference` 只能引用自身和核心层，不能引入网络、存储或具体协议。
+
+其余原则按变更场景检查，不能仅凭类的行数判断：
+
+| 原则 | 评审问题与验证方式 |
+| --- | --- |
+| 单一职责 | 改动协议分帧是否要改会话或工具？改 SQLite 权限是否要分别改两个仓库？分帧归 `StreamBody`，连接、权限和事务归 [SqliteConnection](src/storage/sqliteconnection.cpp)，表结构与淘汰规则仍由各仓库维护。 |
+| 开闭 | 同类服务能否只增加适配器、注册和测试，而不在 `Session` 中判断服务 ID？新能力应显式声明，不能假设所有推理服务都支持。 |
+| 里氏替换 | [请求器契约测试](tests/services/test_services.cpp) 对 OpenAI 和 Gemini 回放分片，要求同次读取合并预览、失败只结束一次、忽略过期事件。新流协议应加入同一组用例。 |
+| 接口隔离 | 模型检索只拿 [HistoryReader](src/core/ports/history.h) 的读取和访问计数能力，不应获得删除、更改保留策略等管理权限。 |
+| 依赖倒置 | 核心流程能否用 [测试替身](tests/support/fakes.h) 运行而无需 Qt Network 或 SQLite？新增外部能力先确定调用方需要的最小契约。 |
 
 ## 应用日志
 
@@ -156,7 +174,7 @@ QML 加载后，`Controller::startSetup` 调用 `UserSettings::setupNeeded`，�
 
 `addInference` 的第三个参数声明服务能力。省略时使用 `defaultInference`，只支持文本输入。处理图像的翻译适配器需另行声明 `Capability::ImageInput`。传入显式集合时，至少要有 `Translation` 或 `Dictionary`，工厂自动标记 `Inference`。例如，支持流式翻译和独立查词的适配器可传入 `Capability::Translation | Capability::Dictionary | Capability::Streaming`。
 
-- `CombinedLookup` 要求同一适配器支持两种视图。仅当首次翻译的两个服务 ID 相同且已声明合并能力时，[Lookup::wantsBoth](src/core/domain/types.h) 才允许会话和工厂共用一次请求。两个独立适配器可以在不同视图使用同一个 ID。
+- `CombinedLookup` 要求同一适配器支持两种视图。仅当首次翻译的两个服务 ID 相同且已声明合并能力时，[Lookup::wantsBoth](src/core/ports/requestfactory.h) 才允许会话和工厂共用一次请求。两个独立适配器可以在不同视图使用同一个 ID。
 - `GlossaryDiscovery` 允许翻译时发送术语信息并记录语境，`GlossaryResolution` 允许后台定译，`ReasoningEffort` 允许传入翻译推理强度。三者均要求支持翻译，可分别启用。`Streaming` 控制会话是否接收译文预览。
 - 普通翻译适配器通过 `ApiInfo.offline` 提供离线模型管理器，工厂据此标记 `Offline`。离线模式禁用词典，保留原在线服务设置。
 
@@ -164,7 +182,7 @@ QML 加载后，`Controller::startSetup` 调用 `UserSettings::setupNeeded`，�
 
 使用密钥的推理服务通过 `ApiInfo.defaultModel` 声明默认模型。模型按服务 ID 存储在 `models/<id>`，OpenAI Responses 沿用旧键 `model`。预设和导入链接的 `model` 优先用于翻译服务；如果只有词典使用 API 模型，则用于词典。后台定译优先使用术语表为该服务指定的模型。
 
-[HttpRequester](src/services/network/httprequester.cpp) 处理普通 JSON 请求，[Inference::Stream](src/services/inference/stream.cpp) 负责 SSE 分帧、超时、取消、计量和多轮调度。各协议分别处理认证、事件和工具历史，最终转换为 [LookupOutput](src/core/domain/lookupresult.h)。
+[HttpRequester](src/services/network/httprequester.cpp) 处理普通 JSON 请求。[Inference::Stream](src/services/inference/stream.cpp) 以模板方法统一超时、取消、计量和多轮调度，每轮从独立的 [StreamBody](src/services/inference/streambody.cpp) 逐个取出 SSE 事件，终止或换轮后不再消费旧响应。[InferenceInput](src/services/inference/input.h) 统一判断翻译任务、摘要和历史检索是否适用。各协议分别处理认证、事件和工具历史，最终转换为 [LookupOutput](src/core/domain/lookupresult.h)。
 
 ## 内嵌离线翻译
 

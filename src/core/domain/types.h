@@ -1,15 +1,12 @@
 #pragma once
 
-#include "terminology.h"
+#include "history.h"
 #include "translationpolicy.h"
-#include "core/ports/history.h"
 #include <QFlags>
 #include <QHash>
 #include <QPoint>
 #include <QString>
 #include <QStringList>
-#include <memory>
-#include <optional>
 #include <tl/expected.hpp>
 
 enum class CaptureMode { Text, Ocr, Image };
@@ -61,22 +58,3 @@ struct Settings {
 };
 
 using TextResult = tl::expected<QString, QString>;
-
-struct Lookup {
-    View view;
-    QString text;
-    Settings settings;
-    bool initial = true;
-    Terminology glossary;
-    std::optional<TermResolutionInput> resolution;
-    QByteArray jpeg;
-    std::shared_ptr<HistoryReader> history;
-
-    bool wantsBoth(Capabilities capabilities) const
-    {
-        // A review loop produces one confirmed translation. Fetch a dictionary on demand.
-        return !settings.translationPolicy.loopConfirm && jpeg.isEmpty() && !resolution && initial && view == View::Translation
-            && capabilities.testFlag(Capability::CombinedLookup) && !settings.translator.isEmpty()
-            && settings.translator == settings.dictionary;
-    }
-};

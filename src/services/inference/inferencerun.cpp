@@ -28,7 +28,7 @@ InferenceRun::InferenceRun(const InferenceInput &input)
         current.tools.specs.append(&writeDictionary());
         current.tools.parallel = true;
     }
-    if (input.history && input.jpeg.isEmpty())
+    if (input.canSearchHistory())
         current.tools.specs.append(input.vectorApi.ready() ? &semanticHistory() : &localHistory());
     if (loop)
         current.preview = PreviewMode::TranslationOnly;

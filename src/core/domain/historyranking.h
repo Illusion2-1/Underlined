@@ -1,6 +1,6 @@
 #pragma once
 
-#include "core/ports/history.h"
+#include "history.h"
 
 struct HistoryHit {
     qint64 id;

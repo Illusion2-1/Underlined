@@ -17,6 +17,7 @@ add_library(underlined_services STATIC
     network/networktrace.h network/networktrace.cpp
     inference/historylookup.h inference/historylookup.cpp
     inference/stream.h inference/stream.cpp
+    inference/streambody.h inference/streambody.cpp
     inference/progress.h inference/progress.cpp
     inference/gemini/codec.h inference/gemini/codec.cpp
     inference/gemini/generate.cpp

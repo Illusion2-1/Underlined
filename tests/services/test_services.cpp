@@ -7,6 +7,52 @@ class Tests : public QObject
 {
     Q_OBJECT
 private slots:
+    void streamContract_data()
+    {
+        QTest::addColumn<QString>("service");
+        QTest::addColumn<QByteArray>("draft");
+        QTest::newRow("responses") << QString("openai-responses")
+            << QByteArray(R"({"type":"response.output_text.delta","delta":"part"})");
+        QTest::newRow("gemini") << QString("gemini")
+            << QByteArray(R"({"candidates":[{"content":{"parts":[{"text":"part"}]}}]})");
+    }
+
+    void streamContract()
+    {
+        QFETCH(QString, service);
+        QFETCH(QByteArray, draft);
+        FakeNetwork network;
+        const auto factory = makeApiFactory(network);
+        Lookup query{View::Translation, "source", {}};
+        query.settings.translator = service;
+        const auto *info = factory.catalog().find(View::Translation, service);
+        QVERIFY(info);
+        query.settings.apiKeys[info->keyEnv] = "test";
+        auto request = factory.create(query);
+        QVERIFY(request);
+        QSignalSpy preview(request->get(), &Requester::preview);
+        QSignalSpy done(request->get(), &Requester::finished);
+        (*request)->start();
+        auto *reply = network.reply;
+
+        // Multi-line event split across reads, followed by a second event in the same read.
+        reply->chunk(": keep-alive\r\ndata: {\r\nda");
+        QVERIFY(preview.isEmpty());
+        reply->chunk("ta: " + draft.mid(1) + "\r\n\r\ndata: " + draft + "\n\n");
+        QCOMPARE(preview.size(), 1);
+        QCOMPARE(preview.first().first().toString(), "partpart");
+        QVERIFY(done.isEmpty());
+
+        reply->chunk("data: invalid\n\ndata: " + draft + "\n\n");
+        QCOMPARE(done.size(), 1);
+        QVERIFY(!done.first().first().value<LookupResult>());
+        QCOMPARE((*request)->usage().failureReason, "invalid_event");
+        QVERIFY(reply->aborted);
+        reply->respond("data: " + draft + "\n\n");
+        QCOMPARE(done.size(), 1);
+        QCOMPARE(preview.size(), 1);
+    }
+
     void independentAdaptersWithSameId()
     {
         ApiFactory factory;

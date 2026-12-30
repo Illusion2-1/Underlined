@@ -1,12 +1,12 @@
 #pragma once
 
+#include "sqliteconnection.h"
 #include "core/ports/history.h"
 
 class SqliteHistory final : public HistoryReader
 {
 public:
     SqliteHistory();
-    ~SqliteHistory() override;
     bool configure(const HistoryPolicy &policy);
     bool record(const QString &source, const QString &translation, const QString &from, const QString &target);
     QList<HistoryEntry> entries(const QString &target = {}) const override;
@@ -16,9 +16,8 @@ public:
     bool available() const { return ready; }
 
 private:
-    Q_DISABLE_COPY(SqliteHistory)
     bool trim(bool recording = false);
-    QString connection;
+    SqliteConnection connection;
     HistoryPolicy policy;
     bool ready = false;
 };

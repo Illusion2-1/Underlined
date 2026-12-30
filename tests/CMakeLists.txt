@@ -1,3 +1,11 @@
+get_target_property(inference_sources underlined_inference SOURCES)
+get_target_property(core_links underlined_core LINK_LIBRARIES)
+get_target_property(inference_links underlined_inference LINK_LIBRARIES)
+add_test(NAME architecture COMMAND "${CMAKE_COMMAND}"
+    "-DCORE_LINKS=${core_links}" "-DINFERENCE_LINKS=${inference_links}"
+    "-DINFERENCE_SOURCES=${inference_sources}"
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/architecture.cmake")
+
 function(underlined_test name source)
     qt_add_executable(test_${name} ${source})
     target_include_directories(test_${name} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")

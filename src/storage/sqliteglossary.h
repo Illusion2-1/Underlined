@@ -1,16 +1,12 @@
 #pragma once
 
+#include "sqliteconnection.h"
 #include "core/ports/glossaryrepository.h"
 #include <QVariantList>
-#include <functional>
 
 class SqliteGlossary final : public GlossaryRepository
 {
 public:
-    SqliteGlossary();
-    ~SqliteGlossary() override;
-    Q_DISABLE_COPY(SqliteGlossary)
-
     bool load(GlossarySnapshot &snapshot, const QString &language) override;
     QStringList contexts(int bookId, const QString &language, int termId) const override;
     bool sharedTerms(int bookId, QList<SharedTerm> &terms) const override;
@@ -25,10 +21,8 @@ public:
     bool resolve(const TermResolution &resolution) override;
 
 private:
-    bool open();
     bool initializeSchema();
     bool createModelTable();
     bool execute(const QString &sql, const QVariantList &values = {}) const;
-    bool transaction(const std::function<bool()> &action);
-    const QString connection;
+    SqliteConnection connection;
 };

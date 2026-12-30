@@ -9,7 +9,7 @@ QJsonObject thinkingConfig(const InferenceInput &input)
 {
     const auto &effort = input.reasoningEffort;
     QJsonObject config;
-    if ((input.task == InferenceTask::Translation || input.task == InferenceTask::Both) && effort != "none")
+    if (input.wantsSummary())
         config["includeThoughts"] = true;
     if (!Settings::effortLevels.contains(effort))
         return config;

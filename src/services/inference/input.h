@@ -24,4 +24,8 @@ struct InferenceInput {
     QString sourceLanguage = "AUTO";
     std::shared_ptr<HistoryReader> history;
     VectorApi vectorApi;
+
+    bool translates() const { return task == InferenceTask::Translation || task == InferenceTask::Both; }
+    bool wantsSummary() const { return translates() && reasoningEffort != "none"; }
+    bool canSearchHistory() const { return translates() && history && jpeg.isEmpty(); }
 };

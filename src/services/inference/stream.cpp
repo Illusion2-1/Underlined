@@ -18,10 +18,10 @@ Quota rate(const QNetworkReply &reply, const QByteArray &unit)
 
 namespace Inference {
 Stream::Stream(QNetworkAccessManager &network, const InferenceInput &input, const QString &service, bool apiKey)
-    : translating(input.task == InferenceTask::Translation || input.task == InferenceTask::Both),
+    : translating(input.translates()),
       network(network), service(service), apiKey(apiKey)
 {
-    if (translating && input.history)
+    if (input.canSearchHistory())
         history = std::make_unique<Inference::HistoryLookup>(network, input, metrics);
 }
 
@@ -84,14 +84,12 @@ void Stream::restart(const char *outcome, const char *reason)
 {
     stop(outcome, reason);
     finishedStream = false;
-    startedEvents = false;
+    responseBody = {};
     received = 0;
     tokens = -1;
     events = 0;
     previewStarted = false;
     summaryStarted = false;
-    buffer.clear();
-    data.clear();
     const auto lines = resetTurn();
     // Regular corrections clear the preview. Review keeps the last saved version.
     QPointer<Stream> guard(this);
@@ -152,7 +150,7 @@ void Stream::read(bool end)
         trace.firstByte();
     received += bytes.size();
     metrics.received += bytes.size();
-    buffer += bytes;
+    responseBody.append(bytes);
     metrics.httpStatus = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
     metrics.networkError = reply->error();
     if (apiKey) {
@@ -161,46 +159,29 @@ void Stream::read(bool end)
     }
     if (metrics.httpStatus != 200 || reply->error() != QNetworkReply::NoError) {
         if (end)
-            failResponse(QJsonDocument::fromJson(buffer).object());
+            failResponse(responseBody.json().object());
         return;
     }
     // Some BYOK gateways ignore stream=true. Accept their single complete JSON
     // response without issuing another request. SIWC always requires the terminal SSE event.
-    if (!startedEvents && apiKey && QByteArrayView(buffer).trimmed().startsWith('{')) {
+    if (apiKey && responseBody.looksLikeJson()) {
         if (end)
-            completeJson(QJsonDocument::fromJson(buffer));
+            completeJson(responseBody.json());
         return;
     }
 
-    // Split only complete SSE lines so a UTF-8 sequence may span network reads.
-    qsizetype offset = 0;
     bool changed = false;
-    while (true) {
-        const auto newline = buffer.indexOf('\n', offset);
-        if (newline < 0)
-            break;
-        const auto line = buffer.mid(offset, newline - offset).trimmed();
-        offset = newline + 1;
-        if (line.startsWith("data:")) {
-            startedEvents = true;
-            if (!data.isEmpty())
-                data += '\n';
-            data += line.mid(5).trimmed();
-        } else if (line.isEmpty() && !data.isEmpty()) {
-            const auto event = QJsonDocument::fromJson(data).object();
-            data.clear();
-            ++events;
-            if (event.isEmpty())
-                return fail({qtTrId("error.incomplete"), true, "invalid_event"});
-            // A terminal event can synchronously start another turn or destroy this request.
-            QPointer<Stream> guard(this);
-            const auto turn = reply.data();
-            changed |= consume(event);
-            if (!guard || reply != turn)
-                return;
-        }
+    while (const auto event = responseBody.nextEvent()) {
+        ++events;
+        if (event->isEmpty())
+            return fail({qtTrId("error.incomplete"), true, "invalid_event"});
+        // A terminal event can synchronously start another turn or destroy this request.
+        QPointer<Stream> guard(this);
+        const auto turn = reply.data();
+        changed |= consume(*event);
+        if (!guard || reply != turn)
+            return;
     }
-    buffer.remove(0, offset);
     if (end)
         return fail({qtTrId("error.incomplete"), true, "incomplete_stream"});
 
