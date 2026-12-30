@@ -118,6 +118,9 @@ private slots:
         input.vectorApi = VectorApi::fromSettings(q.settings);
         OpenAI::Codec withSearch(input, OpenAI::Route::ChatGpt);
         QVERIFY(withSearch.plan().tools.find("vectored_sematic_search"));
+        QVERIFY(!withSearch.plan().tools.find("vector_similarity_rrf"));
+        const auto local = call("vector_similarity_rrf", {{"query", "wall"}});
+        QVERIFY(std::holds_alternative<Inference::Failure>(withSearch.complete(QJsonDocument::fromJson(local))));
         auto result = codec.complete(QJsonDocument::fromJson(call("vector_similarity_rrf", {{"query", " "}})));
         QVERIFY(std::holds_alternative<Inference::Failure>(result));
         result = codec.complete(QJsonDocument::fromJson(call("vector_similarity_rrf", {{"query", "wall"}})));
@@ -226,6 +229,7 @@ private slots:
         connect(request->get(), &Requester::historySearched, this, [&](HistoryReport value) { report = value; });
         (*request)->start();
         QVERIFY(network.body.contains("vectored_sematic_search"));
+        QVERIFY(!network.body.contains("vector_similarity_rrf"));
         QCOMPARE(network.request.url(), QUrl("https://gateway.example/v1/responses"));
         QCOMPARE(network.request.rawHeader("Authorization"), "Bearer secret");
         network.reply->respond(call("vectored_sematic_search", {{"query", "stone"}}));
