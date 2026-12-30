@@ -6,6 +6,13 @@
 
 using namespace Inference;
 
+namespace {
+QJsonObject edit(const QString &before, const QString &after, int occurrence = 0)
+{
+    return {{"old", before}, {"new", after}, {"occurrence", occurrence}};
+}
+}
+
 class InferenceTests : public QObject
 {
     Q_OBJECT
@@ -280,17 +287,17 @@ private slots:
         send({"write_translation", {{"translation", "foreign text"}}});
         QCOMPARE(run.plan().preview, PreviewMode::None);
         QCOMPARE(run.plan().stage, Stage::Review);
-        QVERIFY(!run.plan().tools.parallel);
+        QVERIFY(run.plan().tools.parallel);
         QCOMPARE(run.plan().reviewDraft, "foreign text");
         const auto root = result["uuid"].toString();
         QVERIFY(!QUuid(root).isNull());
         send({"confirm-uuid", {{"uuid", root}}});
         QCOMPARE(result["validation"].toString(), "untranslated_source");
-        send({"edit-uuid", {{"uuid", root}, {"translation", "初版"}}});
+        send({"edit-uuid", {{"uuid", root}, {"edits", QJsonArray{edit("foreign text", "初版")}}}});
         const auto first = result["uuid"].toString();
         QVERIFY(first != root);
         QCOMPARE(result["parent_uuid"].toString(), root);
-        send({"edit-uuid", {{"uuid", root}, {"translation", "另一版"}}});
+        send({"edit-uuid", {{"uuid", root}, {"edits", QJsonArray{edit("foreign text", "另一版")}}}});
         QCOMPARE(result["parent_uuid"].toString(), root);
         QVERIFY(result["uuid"].toString() != first);
         send({"write_translation", {{"translation", "全新版本"}}});
@@ -307,6 +314,127 @@ private slots:
 
         InferenceRun fresh(input);
         QVERIFY(std::holds_alternative<Failure>(fresh.advance({{"confirm-uuid", {{"uuid", first}}}})));
+    }
+
+    void draftEditArguments()
+    {
+        const auto id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        const auto decode = [&](const QJsonArray &edits) {
+            return editDraft().decode({{"uuid", id}, {"edits", edits}});
+        };
+        QVERIFY(!editDraft().decode({{"uuid", id}, {"translation", "full rewrite"}}));
+        QVERIFY(!decode({}));
+        QVERIFY(!decode({edit("", "insert")}));
+        QVERIFY(!decode({edit("a", "b", -1)}));
+        QVERIFY(!decode({QJsonObject{{"old", "a"}, {"new", "b"}}}));
+        QVERIFY(!decode({QJsonObject{{"old", "a"}, {"new", 1}, {"occurrence", 0}}}));
+        QVERIFY(!decode({QJsonObject{{"old", "a"}, {"new", "b"}, {"occurrence", 0}, {"extra", 1}}}));
+        QVERIFY(decode({edit("\n", "")}));
+        QJsonArray batch;
+        for (int i = 1; i <= 32; ++i)
+            batch.append(edit("a", "b", i));
+        QVERIFY(decode(batch));
+        batch.append(edit("a", "b", 33));
+        QVERIFY(!decode(batch));
+    }
+
+    void draftEditsUseParentPositions()
+    {
+        InferenceInput input;
+        input.policy.loopConfirm = true;
+        input.language = "ZH-HANS";
+        InferenceRun run(input);
+        const QString parent = "  黎明。\r\n\r\n白鹭飞过。\n白鹭飞过。  ";
+        const auto saved = run.advance({{"write_translation", {{"translation", parent}}}});
+        const auto id = std::get<ToolReply>(saved).output["uuid"].toString();
+        const QJsonArray edits{edit("白鹭", "苍鹭", 2), edit("黎明", "黎明时分，白鹭醒来"),
+                               edit("飞", "", 1), edit("过", "掠过", 1)};
+        const auto outcome = run.advance({{"edit-uuid", {{"uuid", id}, {"edits", edits}}}});
+        QVERIFY(std::holds_alternative<ToolReply>(outcome));
+        const auto reply = std::get<ToolReply>(outcome).output;
+        QCOMPARE(reply["parent_uuid"].toString(), id);
+        QCOMPARE(reply["validation"].toString(), "ok");
+        QVERIFY(!reply.contains("translation"));
+        const QString revised = "  黎明时分，白鹭醒来。\r\n\r\n白鹭掠过。\n苍鹭飞过。  ";
+        QCOMPARE(run.plan().reviewDraft, revised);
+        const auto viewed = run.advance({{"view-uuid", {{"uuid", id}}}});
+        QCOMPARE(std::get<ToolReply>(viewed).output["translation"].toString(), parent);
+        const auto confirmed = run.advance({{"confirm-uuid", {{"uuid", reply["uuid"]}}}});
+        QCOMPARE(std::get<LookupOutput>(confirmed).translation, revised);
+    }
+
+    void rejectedEditsAreAtomic()
+    {
+        InferenceInput input;
+        input.policy.loopConfirm = true;
+        input.language = "ZH-HANS";
+        InferenceRun run(input);
+        const auto saved = run.advance({{"write_translation", {{"translation", "山山山河"}}}});
+        const auto id = std::get<ToolReply>(saved).output["uuid"].toString();
+        const auto patch = [&](const QJsonArray &edits) {
+            return run.advance({{"edit-uuid", {{"uuid", id}, {"edits", edits}}}});
+        };
+        const auto rejected = [&](const QJsonArray &edits, const QString &reason, int number) {
+            const auto outcome = patch(edits);
+            QVERIFY(std::holds_alternative<ToolReply>(outcome));
+            const auto reply = std::get<ToolReply>(outcome).output;
+            QCOMPARE(reply["error"].toString(), reason);
+            QCOMPARE(reply["edit_number"].toInt(), number);
+            QVERIFY(!reply.contains("uuid"));
+            QCOMPARE(run.plan().reviewDraft, "山山山河");
+        };
+        rejected({edit("山山", "峰")}, "ambiguous_match", 1);
+        rejected({edit("河", "海"), edit("海", "湖")}, "match_not_found", 2);
+        rejected({edit("山", "峰", 4)}, "match_not_found", 1);
+        rejected({edit("山河", "天地"), edit("河", "海")}, "overlapping_edits", 2);
+        rejected({edit("山山山河", " ")}, "empty_translation", 0);
+        rejected({edit("河", "河")}, "no_change", 0);
+        const auto retried = patch({edit("河", "river")});
+        const auto reply = std::get<ToolReply>(retried).output;
+        QCOMPARE(reply["validation"].toString(), "untranslated_source");
+        QCOMPARE(reply["remaining_calls"].toInt(), DraftHistory::maxTurns - 8);
+        QCOMPARE(run.plan().reviewDraft, "山山山river");
+    }
+
+    void parallelEditsShareOneParent()
+    {
+        InferenceInput input;
+        input.policy.loopConfirm = true;
+        input.language = "ZH-HANS";
+        InferenceRun run(input);
+        const auto saved = run.advance({{"write_translation", {{"translation", "白鹭飞过。\n白鹭落下。"}}}});
+        const auto id = std::get<ToolReply>(saved).output["uuid"].toString();
+        const auto patch = [&](const QJsonArray &edits) {
+            return ToolCall{"edit-uuid", {{"uuid", id}, {"edits", edits}}};
+        };
+        const auto first = patch({edit("白鹭", "一只白鹭跟着另一只白鹭", 1), edit("飞过", "掠过")});
+        const auto second = patch({edit("白鹭", "苍鹭", 2)});
+        const auto conflict = run.advance({first, patch({edit("飞", "飘")})});
+        QVERIFY(std::holds_alternative<ToolReply>(conflict));
+        const auto error = std::get<ToolReply>(conflict).output;
+        QCOMPARE(error["error"].toString(), "overlapping_edits");
+        QCOMPARE(error["call_number"].toInt(), 2);
+        QCOMPARE(error["edit_number"].toInt(), 1);
+        QCOMPARE(run.plan().reviewDraft, "白鹭飞过。\n白鹭落下。");
+
+        const auto outcome = run.advance({first, second});
+        QVERIFY(std::holds_alternative<ToolReply>(outcome));
+        const auto child = std::get<ToolReply>(outcome).output;
+        QCOMPARE(child["parent_uuid"].toString(), id);
+        QCOMPARE(child["remaining_calls"].toInt(), DraftHistory::maxTurns - 3);
+        QCOMPARE(run.plan().reviewDraft, "一只白鹭跟着另一只白鹭掠过。\n苍鹭落下。");
+
+        auto other = second;
+        other.arguments["uuid"] = child["uuid"];
+        QVERIFY(std::holds_alternative<Failure>(run.advance({first, other})));
+        QVERIFY(std::holds_alternative<Failure>(run.advance({first, {"confirm-uuid", {{"uuid", id}}}})));
+        QVERIFY(std::holds_alternative<Failure>(run.advance({{"view-uuid", {{"uuid", id}}}, first})));
+        QVERIFY(std::holds_alternative<Failure>(run.advance({first, {"write_translation", {{"translation", "重写"}}}})));
+        QJsonArray full;
+        for (int i = 1; i <= maxDraftEdits; ++i)
+            full.append(edit("白鹭", "苍鹭", i));
+        QVERIFY(std::holds_alternative<Failure>(run.advance({patch(full), first})));
+        QCOMPARE(run.plan().reviewDraft, "一只白鹭跟着另一只白鹭掠过。\n苍鹭落下。");
     }
 
     void lastReviewTurnOnlyAllowsConfirmation()

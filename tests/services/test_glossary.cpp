@@ -688,7 +688,7 @@ data: {"type":"response.function_call_arguments.delta","output_index":1,"delta":
             QVERIFY(!last.progress.join(" ").contains("Eos"));
             QCOMPARE(output()["validation"].toString(), "untranslated_source");
             QCOMPARE(body()["tool_choice"].toString(), "required");
-            QVERIFY(!body()["parallel_tool_calls"].toBool() && !body()["store"].toBool());
+            QVERIFY(body()["parallel_tool_calls"].toBool() && !body()["store"].toBool());
             QCOMPARE(body()["input"].toArray().size(), 13);
             QVERIFY(last.state == ResultState::Preview && translated.isEmpty() && glossary.snapshot().entries().isEmpty());
         };
@@ -714,21 +714,26 @@ data: {"type":"response.function_call_arguments.delta","output_index":1,"delta":
 
 data: {"type":"response.output_item.added","output_index":1,"item":{"type":"function_call","name":"edit-uuid"}}
 
-data: {"type":"response.function_call_arguments.delta","output_index":1,"delta":"{\"translation\":\"Eos 升"}
+data: {"type":"response.function_call_arguments.delta","output_index":1,"delta":"{\"edits\":[{\"old\":\"rises\",\"new\":\"升"}
 
 )");
         QCOMPARE(last.content, "Eos rises");
         QVERIFY(last.progress.last().endsWith("edit-uuid"));
-        send("edit-uuid", {{"uuid", id}, {"translation", "Eos 升起了。"}});
+        const auto editDraft = [&](const QString &uuid, const QString &before, const QString &after) {
+            const QJsonObject edit{{"old", before}, {"new", after}, {"occurrence", 0}};
+            send("edit-uuid", {{"uuid", uuid}, {"edits", QJsonArray{edit}}});
+        };
+        editDraft(id, "rises", "升起了。");
         QVERIFY(last.progress.last().endsWith("edit-uuid") && last.state == ResultState::Preview);
         QCOMPARE(last.content, "Eos 升起了。");
         const auto branch = output()["uuid"].toString();
         QCOMPARE(output()["validation"].toString(), "ok");
-        send("edit-uuid", {{"uuid", branch}, {"translation", "Eos 升起来了。"}});
+        editDraft(branch, "起", "起来");
         QCOMPARE(last.content, "Eos 升起来了。");
         send("view-uuid", {{"uuid", branch}});
         QCOMPARE(last.content, "Eos 升起来了。");
-        send("edit-uuid", {{"uuid", stale}, {"translation", "无效修改"}});
+        editDraft(stale, "rises", "无效修改");
+        QCOMPARE(output()["error"].toString(), "unknown_uuid");
         QCOMPARE(last.content, "Eos 升起来了。");
         QVERIFY(translated.isEmpty() && glossary.snapshot().entries().isEmpty());
         const auto history = body()["input"].toArray();

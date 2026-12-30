@@ -1,5 +1,6 @@
 #include "codec.h"
 #include "core/domain/types.h"
+#include <QSet>
 
 namespace OpenAI {
 bool validNamespace(Route route, const QJsonValue &item)
@@ -73,7 +74,7 @@ Inference::Outcome Codec::complete(const QJsonDocument &response)
         return run.invalid("error.incomplete");
 
     QList<Inference::ToolCall> calls;
-    QString callId;
+    QStringList callIds;
     bool unexpected = false;
     for (const QJsonValue item : items) {
         if (item["type"] != "function_call") {
@@ -81,13 +82,16 @@ Inference::Outcome Codec::complete(const QJsonDocument &response)
                 unexpected = true;
             continue;
         }
-        callId = item["call_id"].toString();
+        callIds.append(item["call_id"].toString());
         calls.append({item["name"].toString(),
                       QJsonDocument::fromJson(item["arguments"].toString().toUtf8()).object(),
                       item["status"].isUndefined() || item["status"] == "completed"});
     }
-    // Preparation requires a valid call ID before advancing to the next stage.
-    if (run.plan().isPreparation() && (unexpected || callId.isEmpty()))
+    // Parallel edits need distinct replay IDs before any draft changes.
+    const bool invalidHistory = unexpected || callIds.isEmpty() || callIds.contains(QString{})
+        || (callIds.size() > 1 && QSet<QString>(callIds.cbegin(), callIds.cend()).size() != callIds.size());
+    const bool parallelReview = run.plan().stage == Inference::Stage::Review && calls.size() > 1;
+    if ((run.plan().isPreparation() || parallelReview) && invalidHistory)
         return run.invalid("error.tool");
 
     // Retain the original text or image once. Corrections reuse the last clean
@@ -95,14 +99,14 @@ Inference::Outcome Codec::complete(const QJsonDocument &response)
     auto outcome = run.advance(calls);
     const auto *reply = std::get_if<Inference::ToolReply>(&outcome);
     if (reply || std::holds_alternative<Inference::HistorySearch>(outcome)) {
-        if (calls.size() != 1 || callId.isEmpty() || unexpected)
+        if (invalidHistory)
             return run.invalid("error.tool");
         if (history.isEmpty())
             history.append(userMessage());
         for (const QJsonValue item : items)
             if (item["type"] == "reasoning" || item["type"] == "function_call")
                 history.append(item);
-        pendingCall = callId;
+        pendingCalls = std::move(callIds);
         if (reply)
             appendOutput(reply->output);
     }
@@ -111,9 +115,10 @@ Inference::Outcome Codec::complete(const QJsonDocument &response)
 
 void Codec::appendOutput(const QJsonObject &output)
 {
-    const auto bytes = QJsonDocument(output).toJson(QJsonDocument::Compact);
-    history.append(QJsonObject{{"type", "function_call_output"}, {"call_id", pendingCall},
-                               {"output", QString::fromUtf8(bytes)}});
-    pendingCall.clear();
+    // Parallel edits share a single atomic result, but Responses needs one output per call.
+    const auto text = QString::fromUtf8(QJsonDocument(output).toJson(QJsonDocument::Compact));
+    for (const auto &id : pendingCalls)
+        history.append(QJsonObject{{"type", "function_call_output"}, {"call_id", id}, {"output", text}});
+    pendingCalls.clear();
 }
 }

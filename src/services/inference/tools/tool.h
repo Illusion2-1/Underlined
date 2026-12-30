@@ -11,10 +11,11 @@ struct Candidate { QString source; QString context; bool confirmedName; };
 struct Candidates { QList<Candidate> terms; };
 struct ThinkingStep { QString note; int number; int total; bool more; };
 struct HistorySearch { QString query; bool remote; };
+struct DraftEdit { QString before; QString after; int occurrence; };
 struct DraftAction {
     enum Type { View, Edit, Confirm } type;
     QString uuid;
-    QString text;
+    QList<DraftEdit> edits;
 };
 using ToolValue = std::variant<Translation, DictionaryEntry, GlossaryTranslation, Candidates, ThinkingStep,
                                DraftAction, HistorySearch>;
@@ -38,6 +39,7 @@ const ToolSpec &viewDraft();
 const ToolSpec &editDraft();
 const ToolSpec &confirmDraft();
 inline constexpr int maxThinkingSteps = 4;
+inline constexpr int maxDraftEdits = 32;
 QJsonObject fields(const QJsonObject &properties);
 
 struct ToolCall {
@@ -47,7 +49,7 @@ struct ToolCall {
 };
 
 // The same ordered list drives the provider's declarations and the response allowlist.
-// Each tool may be called once. A combined request can return either or both results.
+// Only edit-uuid may repeat. The review stage merges those calls into one revision.
 struct ToolSet {
     QList<const ToolSpec *> specs;
     bool parallel = false;

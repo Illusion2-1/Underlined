@@ -34,6 +34,7 @@ private:
     Outcome discover(const Candidates &candidates);
     Outcome think(const ThinkingStep &step);
     Outcome review(const ToolValue &value);
+    Outcome parallelEdits(const QList<ToolValue> &values);
     Outcome finish(QList<ToolValue> values);
 
     TranslationConstraints constraints;

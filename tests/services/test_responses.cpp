@@ -115,11 +115,66 @@ private slots:
             QCOMPARE(body["input"][2]["call_id"].toString(), "thought");
             QCOMPARE(body["input"][4]["call_id"].toString(), "draft");
             QCOMPARE(body["tool_choice"].toString(), "required");
-            QVERIFY(!body["parallel_tool_calls"].toBool());
+            QVERIFY(body["parallel_tool_calls"].toBool());
             const auto output = QJsonDocument::fromJson(body["input"][4]["output"].toString().toUtf8());
             const auto result = send("confirm-uuid", "confirm", {{"uuid", output["uuid"]}});
             QVERIFY(std::holds_alternative<LookupOutput>(result));
             QCOMPARE(std::get<LookupOutput>(result).translation, "标签");
+        }
+    }
+
+    void parallelEditHistory()
+    {
+        for (const auto route : {OpenAI::Route::ApiKey, OpenAI::Route::ChatGpt}) {
+            InferenceInput input;
+            input.policy.loopConfirm = true;
+            input.language = "ZH-HANS";
+            OpenAI::Codec codec(input, route);
+            const auto tool = [&](const QString &name, const QString &id, const QJsonObject &args) {
+                auto item = call(name, args);
+                item["call_id"] = id;
+                if (route == OpenAI::Route::ChatGpt)
+                    item["namespace"] = "underlined";
+                return item;
+            };
+            QVERIFY(!codec.requestBody()["parallel_tool_calls"].toBool());
+            const auto saved = codec.complete(response({tool("write_translation", "draft", {{"translation", "山和水"}})}));
+            const auto parent = std::get<Inference::ToolReply>(saved).output["uuid"];
+            const auto before = codec.requestBody();
+            QVERIFY(before["parallel_tool_calls"].toBool());
+            const auto edit = [&](const QString &id, const QString &oldText, const QString &newText) {
+                const QJsonObject patch{{"old", oldText}, {"new", newText}, {"occurrence", 0}};
+                return tool("edit-uuid", id, {{"uuid", parent}, {"edits", QJsonArray{patch}}});
+            };
+            const auto first = edit("a", "山", "青山");
+            const auto second = edit("b", "水", "绿水");
+            for (const auto &id : {QString{}, QString("b")}) {
+                auto invalid = first;
+                invalid["call_id"] = id;
+                const auto failure = codec.complete(response({invalid, second}));
+                QVERIFY(std::holds_alternative<Inference::Failure>(failure));
+                QCOMPARE(codec.requestBody()["input"], before["input"]);
+                QCOMPARE(codec.plan().reviewDraft, "山和水");
+            }
+            const QJsonObject reasoning{{"type", "reasoning"}, {"id", "r"}};
+            const auto edited = codec.complete(response({reasoning, first, second}));
+            QVERIFY(std::holds_alternative<Inference::ToolReply>(edited));
+            const auto history = codec.requestBody()["input"].toArray();
+            QCOMPARE(history.size(), 8);
+            QCOMPARE(history[3].toObject(), reasoning);
+            QCOMPARE(history[4].toObject(), first);
+            QCOMPARE(history[5].toObject(), second);
+            const auto child = std::get<Inference::ToolReply>(edited).output;
+            QCOMPARE(child["parent_uuid"], parent);
+            QCOMPARE(child["remaining_calls"].toInt(), Inference::DraftHistory::maxTurns - 2);
+            for (int i = 6; i < 8; ++i) {
+                QCOMPARE(history[i]["type"].toString(), "function_call_output");
+                QCOMPARE(history[i]["call_id"], history[i - 2]["call_id"]);
+                QCOMPARE(QJsonDocument::fromJson(history[i]["output"].toString().toUtf8()).object(), child);
+            }
+            const auto confirmed = codec.complete(response({tool("confirm-uuid", "done", {{"uuid", child["uuid"]}})}));
+            QVERIFY(std::holds_alternative<LookupOutput>(confirmed));
+            QCOMPARE(std::get<LookupOutput>(confirmed).translation, "青山和绿水");
         }
     }
 

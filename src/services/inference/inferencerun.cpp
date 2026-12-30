@@ -95,13 +95,45 @@ Outcome InferenceRun::review(const ToolValue &value)
         result->observations = std::move(observations);
     } else if (std::holds_alternative<ToolReply>(outcome)) {
         if (current.stage == Stage::Writing) {
-            // Only stream the initial write. Later edits replace a whole version.
+            // Only stream the initial write. Show later edits once the whole batch succeeds.
             current.stage = Stage::Review;
             current.preview = PreviewMode::None;
-            current.tools = {{&viewDraft(), &editDraft(), &confirmDraft(), &writeTranslation()}};
+            current.tools = {{&viewDraft(), &editDraft(), &confirmDraft(), &writeTranslation()}, true};
             current.instructions += Prompts::review(DraftHistory::maxTurns);
         }
         current.reviewDraft = drafts.latest();
+    }
+    return outcome;
+}
+
+Outcome InferenceRun::parallelEdits(const QList<ToolValue> &values)
+{
+    // A turn creates one child, never competing siblings or a chain of partial edits.
+    DraftAction batch{DraftAction::Edit, {}, {}};
+    for (const auto &value : values) {
+        const auto *action = std::get_if<DraftAction>(&value);
+        if (!action || action->type != DraftAction::Edit)
+            return invalid("error.unexpectedTool");
+        if (batch.uuid.isEmpty())
+            batch.uuid = action->uuid;
+        if (action->uuid != batch.uuid || batch.edits.size() + action->edits.size() > maxDraftEdits)
+            return invalid("error.draftArgs");
+        batch.edits += action->edits;
+    }
+    auto outcome = review(std::move(batch));
+    auto *reply = std::get_if<ToolReply>(&outcome);
+    if (reply && reply->output.contains("edit_number")) {
+        // Report the original call and its local edit index, not the flattened index.
+        auto number = reply->output["edit_number"].toInt();
+        for (qsizetype i = 0; i < values.size(); ++i) {
+            const auto count = std::get<DraftAction>(values[i]).edits.size();
+            if (number <= count) {
+                reply->output["call_number"] = i + 1;
+                reply->output["edit_number"] = number;
+                break;
+            }
+            number -= count;
+        }
     }
     return outcome;
 }
@@ -158,7 +190,7 @@ Outcome InferenceRun::advance(const QList<ToolCall> &calls)
     case Stage::Thinking:
         return think(std::get<ThinkingStep>(first));
     case Stage::Review:
-        return review(first);
+        return decoded->size() == 1 ? review(first) : parallelEdits(*decoded);
     case Stage::Writing:
         if (const auto *search = std::get_if<HistorySearch>(&first)) {
             if (decoded->size() != 1)

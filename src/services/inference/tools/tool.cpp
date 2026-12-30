@@ -31,7 +31,7 @@ tl::expected<QList<ToolValue>, const char *> ToolSet::decode(const QList<ToolCal
         if (!call.completed)
             return tl::make_unexpected("error.tool");
         const auto *spec = find(call.name);
-        if (!spec || seen.contains(call.name))
+        if (!spec || (seen.contains(call.name) && spec != &editDraft()))
             return tl::make_unexpected("error.unexpectedTool");
         seen.insert(call.name);
         auto value = spec->decode(call.arguments);

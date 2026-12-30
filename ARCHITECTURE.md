@@ -215,11 +215,11 @@ QML 加载后，`Controller::startSetup` 调用 `UserSettings::setupNeeded`，�
 | `sequential_thinking` | `thought`、`thoughtNumber`、`totalThoughts`、`nextThoughtNeeded` | 本次请求后续轮次的简短翻译记录 |
 | `write_translation` | `translation` 为非空字符串 | 普通模式提交译文，循环模式创建独立草稿 |
 | `view-uuid` | `uuid` | 返回草稿全文和校验结果 |
-| `edit-uuid` | `uuid`、完整的 `translation` | 新建子版本，返回新 UUID 和父 UUID |
+| `edit-uuid` | `uuid`、`edits` 数组，每项含 `old`、`new`、`occurrence` | 批量替换局部文本，返回新 UUID 和父 UUID |
 | `confirm-uuid` | `uuid` | 提交本次请求中通过校验的指定版本 |
 | `write_dictionary` | `term`、`pronunciation`、`senses`、`collocations` | `LookupOutput.entries` |
 
-每个义项包含 `part_of_speech`、`definition`、`example` 和 `example_translation`。至少一个义项必须存在，每个释义均需非空。没有读音或词性时使用空字符串。例句和译例须成对提供或同时为空，搭配允许空数组。每层对象都禁止额外属性。重复、未知或当前任务未开放的工具，以及结构错误的参数，都会使本轮响应校验失败。
+每个义项包含 `part_of_speech`、`definition`、`example` 和 `example_translation`。至少一个义项必须存在，每个释义均需非空。没有读音或词性时使用空字符串。例句和译例须成对提供或同时为空，搭配允许空数组。每层对象都禁止额外属性。除并行编辑外，同一轮不得重复调用同名工具。未知或当前任务未开放的工具，以及结构错误的参数，都会使本轮响应校验失败。
 
 - **支持合并查询的同一推理服务**。关闭循环检查时，首次文本查询的结果写入阶段同时声明翻译和词典两个输出工具，设置 `tool_choice: required`，允许并行调用这两个工具。按工具名分发，调用顺序不影响结果。模型可能只调用一个输出工具。已有的有效结果会保留，如果当前视图缺失，会额外定向请求一次，另一个视图缺失时等用户切换再请求。
 - **独立查询或补充查询**。发给 OpenAI 的请求只声明一个输出工具，禁用并行调用。使用不同服务时，首次切换到词典视图才将选区文本发送给词典服务。
@@ -230,7 +230,9 @@ QML 加载后，`Controller::startSetup` 调用 `UserSettings::setupNeeded`，�
 [TranslationPolicy](src/core/domain/translationpolicy.h) 只作用于前台大模型翻译。配置项为 `glossaryStrategy`、`sourceTolerance`、`sequentialThinking` 和 `loopConfirm`。前两项默认 `translator` 和 `names`，后两项独立且默认关闭。术语查询、分步记录、草稿和确认共用一次请求的历史，查询取消或结束后释放。严格模式单独使用时隐藏草稿，与循环检查同时开启时预览草稿，最终确认仍需通过严格校验。
 
 - **翻译前**。可选的 [分步工具](src/services/inference/tools/review.cpp) 参考 [MCP Sequential Thinking](https://github.com/modelcontextprotocol/servers/tree/main/src/sequentialthinking) 的编号和续步字段。在术语查询之后、写入之前，从 1 开始逐轮核对编号并回送本轮简短的用词决定。每步最多 480 个 UTF-16 单元，遇到 `nextThoughtNeeded=false` 或达到 4 步即进入写入阶段。
-- **循环检查**。首稿通过 `write_translation` 写入，之后每轮从写入、查看、编辑和确认中调用一个工具。[DraftHistory](src/services/inference/drafthistory.cpp) 为每次写入和编辑生成不可变的 UUID 版本，并返回校验结果和剩余轮数。可从任意旧版继续分支。未知 UUID 或校验不通过时返回错误供下一轮修正。只有 `confirm-uuid` 命中有效版本才能返回译文和语境。含首稿和确认最多 12 轮，超限后返回可重试错误。词典在切换视图时单独查询。
+- **循环检查**。首稿通过 `write_translation` 写入，之后每轮只做写入、查看、编辑或确认中的一种操作。[DraftHistory](src/services/inference/drafthistory.cpp) 为每轮写入和编辑生成不可变的 UUID 版本，并返回校验结果和剩余轮数。可从任意旧版继续分支。未知 UUID 或校验不通过时返回错误供下一轮修正。只有 `confirm-uuid` 命中有效版本才能返回译文和语境。含首稿和确认最多 12 轮，超限后返回可重试错误。词典在切换视图时单独查询。
+- **局部编辑**。`edit-uuid` 在指定父稿中精确匹配非空的 `old`。`occurrence` 为 0 时要求唯一匹配，正数表示从左到右第几处（从 1 开始，含重叠匹配）。`new` 为空表示删除，插入时在新旧文本中保留同一个短锚点。全文重写用 `write_translation`。
+- **并行编辑**。审稿阶段允许同一轮发出多个 `edit-uuid` 调用，必须指定同一个父 UUID，合计最多 32 处修改。所有修改按父稿定位，合并后只校验一次、生成一个子版本、消耗一轮。定位失败、修改范围重叠、结果为空白或没有变化时，整批不生成新版本，预览不变。定位和重叠错误通过 `edit_number` 标明调用内的序号，并行时还返回 `call_number`，均从 1 开始。每个调用必须有独立的 `call_id`，编码器按调用顺序逐一回送同一批次的结果。
 
 ## 术语表和关联语境
 

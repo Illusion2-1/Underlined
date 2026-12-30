@@ -1,4 +1,5 @@
 #include "tool.h"
+#include <QJsonArray>
 #include <QUuid>
 
 namespace Inference {
@@ -20,11 +21,22 @@ template<DraftAction::Type type>
 DecodedTool action(const QJsonObject &args)
 {
     const auto uuid = args["uuid"].toString();
-    const auto text = args["translation"].toString();
-    if (QUuid(uuid).isNull()
-        || (type == DraftAction::Edit ? args.size() != 2 || text.trimmed().isEmpty() : args.size() != 1))
+    if (QUuid(uuid).isNull() || args.size() != (type == DraftAction::Edit ? 2 : 1))
         return tl::make_unexpected("error.draftArgs");
-    return ToolValue{DraftAction{type, uuid, text}};
+    DraftAction draft{type, uuid, {}};
+    if constexpr (type == DraftAction::Edit) {
+        const auto edits = args["edits"].toArray();
+        if (edits.isEmpty() || edits.size() > maxDraftEdits)
+            return tl::make_unexpected("error.draftArgs");
+        for (const QJsonValue edit : edits) {
+            const auto before = edit["old"].toString();
+            const auto occurrence = edit["occurrence"].toInt(-1);
+            if (edit.toObject().size() != 3 || before.isEmpty() || !edit["new"].isString() || occurrence < 0)
+                return tl::make_unexpected("error.draftArgs");
+            draft.edits.append({before, edit["new"].toString(), occurrence});
+        }
+    }
+    return ToolValue{std::move(draft)};
 }
 }
 
@@ -48,9 +60,18 @@ const ToolSpec &viewDraft()
 
 const ToolSpec &editDraft()
 {
-    static const ToolSpec spec{"edit-uuid", "Branch from this UUID. Supply the complete revised translation.",
-        fields({{"uuid", uuidField}, {"translation", QJsonObject{{"type", "string"}}}}),
-        action<DraftAction::Edit>};
+    static const auto edit = fields({
+        {"old", QJsonObject{{"type", "string"}, {"minLength", 1},
+            {"description", "Short exact text from the parent draft."}}},
+        {"new", QJsonObject{{"type", "string"},
+            {"description", "Replacement; empty to delete. To insert, retain a short anchor."}}},
+        {"occurrence", QJsonObject{{"type", "integer"}, {"minimum", 0},
+            {"description", "0 requires a unique match. Otherwise count matches from 1, including overlaps."}}}
+    });
+    static const QJsonObject edits{{"type", "array"}, {"items", edit}, {"minItems", 1}, {"maxItems", maxDraftEdits}};
+    static const ToolSpec spec{"edit-uuid",
+        "Create a child draft with non-overlapping replacements. All match the same parent; all succeed or none apply.",
+        fields({{"uuid", uuidField}, {"edits", edits}}), action<DraftAction::Edit>};
     return spec;
 }
 

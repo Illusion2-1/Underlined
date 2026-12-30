@@ -955,8 +955,6 @@ private slots:
         };
         const auto running = [&] { return body->property("animating").toBool(); };
         const QString first = "清晨，薄雾笼罩着湖面。\n远处的山峰慢慢变得清晰。\n一只白鹭悄悄掠过水面。";
-        const auto second = QString(first).replace("山峰慢慢变得清晰", "山峦渐渐显出轮廓");
-        const auto third = QString(second).replace("悄悄掠过", "无声地掠过");
         announce("write_translation");
         send({{"type", "response.function_call_arguments.delta"}, {"output_index", 0},
               {"delta", "{\"translation\":\"清晨，薄雾"}});
@@ -964,18 +962,23 @@ private slots:
         finish("write_translation", {{"translation", first}});
         QCOMPARE(body->property("text").toString(), first);
         QTRY_VERIFY(!running());
-        for (const auto &version : {second, third}) {
+        auto version = first;
+        const auto revise = [&](const QString &before, const QString &after) {
             announce("edit-uuid");
             QVERIFY(!running());
-            finish("edit-uuid", {{"uuid", uuid()}, {"translation", version}});
+            const QJsonObject edit{{"old", before}, {"new", after}, {"occurrence", 0}};
+            finish("edit-uuid", {{"uuid", uuid()}, {"edits", QJsonArray{edit}}});
+            version.replace(before, after);
             QCOMPARE(body->property("text").toString(), version);
             QVERIFY(running() && !copy->isVisible());
             QTRY_VERIFY(!running());
-        }
+        };
+        revise("山峰慢慢变得清晰", "山峦渐渐显出轮廓");
+        revise("悄悄掠过", "无声地掠过");
         announce("confirm-uuid");
         finish("confirm-uuid", {{"uuid", uuid()}});
         QVERIFY(!running() && copy->isVisible());
-        QCOMPARE(body->property("text").toString(), third);
+        QCOMPARE(body->property("text").toString(), version);
         QCOMPARE(controller.count(), 1);
         controller.dismiss();
         QVERIFY(body->property("text").toString().isEmpty());

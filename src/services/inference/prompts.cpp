@@ -161,12 +161,15 @@ QString thinking(const TranslationConstraints &constraints, bool hasMatches)
 QString review(int maxTurns)
 {
     return QString(
-        " REVIEW PHASE. Call exactly ONE tool per turn. Compare the draft with the original for meaning, "
-        "omissions, terminology, names, source-language residue and formatting. Use view-uuid to read "
-        "a draft. If needed, edit-uuid creates a child with the complete revised text, or write_translation "
-        "starts another draft. Prior drafts remain available. Confirm a checked, valid draft by calling "
-        "confirm-uuid with its exact UUID. Only confirmation finishes. Limit: %1 calls including the "
-        "initial draft and confirmation.").arg(maxTurns);
+        " REVIEW PHASE. Compare the draft with the original for meaning, "
+        "omissions, terminology, names, source-language residue and formatting. Prefer one edit-uuid "
+        "batch. Parallel edit-uuid calls on the SAME UUID merge into one child or all fail "
+        "(%2 edits total per turn). Call all other tools alone. "
+        "Quote only the shortest exact spans needed, not unchanged paragraphs. "
+        "Use view-uuid if unsure of the draft text, and write_translation only for a full rewrite. "
+        "Prior drafts remain available. Confirm a checked, valid draft by calling "
+        "confirm-uuid with its exact UUID. Only confirmation finishes. Limit: %1 turns including the "
+        "initial draft and confirmation.").arg(maxTurns).arg(maxDraftEdits);
 }
 
 QString correction(TranslationConstraints::Issue issue)

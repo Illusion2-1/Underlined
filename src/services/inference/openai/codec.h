@@ -28,7 +28,7 @@ private:
     QString effort;
     bool summary;
     QJsonArray history;
-    QString pendingCall;
+    QStringList pendingCalls;
     QJsonObject userMessage() const;
 };
 }
