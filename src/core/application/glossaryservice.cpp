@@ -122,12 +122,12 @@ QString GlossaryService::availableName(const QString &name) const
 }
 
 bool GlossaryService::saveBook(int id, const QString &name, const QString &description, int threshold,
-                               const QString &model, const QString &effort, const QList<SharedTerm> &initial,
-                               int contextSource)
+                               const QString &model, const QString &effort, const QString &rules,
+                               const QList<SharedTerm> &initial, int contextSource)
 {
     const auto title = name.trimmed();
     if ((id && id != data.active.id) || title.isEmpty() || title.size() > 80 || description.size() > 2000
-        || threshold < 1 || threshold > 20 || model.size() > 160)
+        || rules.size() > GlossaryBook::maxRulesLength || threshold < 1 || threshold > 20 || model.size() > 160)
         return reject("glossary.invalid");
     for (const auto &book : std::as_const(data.books))
         if (book.id != id && book.name == title)
@@ -137,6 +137,7 @@ bool GlossaryService::saveBook(int id, const QString &name, const QString &descr
             [contextSource](const auto &item) { return item.id == contextSource; })))
         return reject("glossary.invalid");
     GlossaryBook book{id, title, description.trimmed(), threshold};
+    book.rules = rules.trimmed();
     if (canResolve()) {
         book.models.insert(settings.translator, model.trimmed());
         auto level = id ? data.active.reasoningEfforts.value(settings.translator) : QString{};

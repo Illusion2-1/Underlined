@@ -93,6 +93,7 @@ Terminology GlossarySnapshot::lookup(const QString &source) const
     if (!active.id)
         return {};
     Terminology result{true, active.description};
+    result.rules = active.rules;
     scan(source, [&](qsizetype at, const QString &form, qsizetype row) {
         const auto &entry = rows.at(row);
         result.matches.append({at, form, entry.translation, entry.source, entry.usage});

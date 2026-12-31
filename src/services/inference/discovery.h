@@ -17,6 +17,7 @@ struct GlossaryDiscovery {
     QString source;
     QList<TermMatch> known;
     QString strategy;
+    QString rules;
 
     std::optional<DiscoveryResult> collect(const Candidates &candidates, TranslationConstraints constraints) const;
 };

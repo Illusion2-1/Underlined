@@ -114,6 +114,40 @@ private slots:
         QCOMPARE(rules.check("مرحبا"), Issue::None);
     }
 
+    void glossaryRulesWithoutMatches()
+    {
+        GlossarySnapshot book;
+        book.active.id = 1;
+        book.active.rules = "Convert to metric.\nUse 24-hour time.";
+        InferenceInput input;
+        input.input = "Walk one mile at 2 pm.";
+        input.glossary = book.lookup(input.input);
+        input.policy.sequentialThinking = true;
+        input.policy.loopConfirm = true;
+        InferenceRun run(input);
+        const ToolCall discover{"glossary", {{"terms", QJsonArray{}}}};
+        const auto outcome = run.advance({discover});
+        QVERIFY(std::holds_alternative<ToolReply>(outcome));
+        QCOMPARE(std::get<ToolReply>(outcome).output["translation_rules"].toString(), book.active.rules);
+        QCOMPARE(run.plan().stage, Stage::Thinking);
+        QVERIFY(run.plan().instructions.contains("translation_rules"));
+        const ToolCall step{"sequential_thinking", {{"thought", "units"}, {"thoughtNumber", 1},
+                                                     {"totalThoughts", 1}, {"nextThoughtNeeded", false}}};
+        QVERIFY(std::holds_alternative<ToolReply>(run.advance({step})));
+        QCOMPARE(run.plan().stage, Stage::Writing);
+        QVERIFY(run.plan().instructions.contains("translation_rules"));
+        QVERIFY(!run.plan().instructions.contains(book.active.rules));
+        const ToolCall write{"write_translation", {{"translation", "14:00 步行约 1.6 公里。"}}};
+        QVERIFY(std::holds_alternative<ToolReply>(run.advance({write})));
+        QCOMPARE(run.plan().stage, Stage::Review);
+        QVERIFY(run.plan().instructions.contains("translation_rules"));
+
+        input.glossary.rules.clear();
+        InferenceRun empty(input);
+        QVERIFY(!std::get<ToolReply>(empty.advance({discover})).output.contains("translation_rules"));
+        QVERIFY(!empty.plan().instructions.contains("translation_rules"));
+    }
+
     void everyInflectedMentionIsRequired()
     {
         GlossarySnapshot book;

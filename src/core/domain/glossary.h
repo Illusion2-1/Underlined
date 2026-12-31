@@ -4,12 +4,14 @@
 #include <QHash>
 
 struct GlossaryBook {
+    static constexpr int maxRulesLength = 2000;
     int id = 0;
     QString name;
     QString description;
     int threshold = 0;
     QHash<QString, QString> models;
     QHash<QString, QString> reasoningEfforts;
+    QString rules;
 };
 
 struct GlossaryTerm {

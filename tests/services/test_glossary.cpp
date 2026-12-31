@@ -68,7 +68,8 @@ private slots:
         QVERIFY(!glossary.sharedTerms(rows));
         const QString name = "星海 🚀";
         const QString description = "舰船\nUse \"short\" names.";
-        QVERIFY(glossary.saveBook(0, name, description, 5, "private-model", "high"));
+        const QString rules = "换算为公制。\n使用 24 小时制。";
+        QVERIFY(glossary.saveBook(0, name, description, 5, "private-model", "high", rules));
         const int original = glossary.snapshot().active.id;
         glossary.record("private selection: Nova", {{"Nova", "private summary"}});
         const int nova = glossary.snapshot().find("Nova")->id;
@@ -88,16 +89,18 @@ private slots:
         const auto bytes = file.readAll();
         QVERIFY(!bytes.contains("private") && !bytes.contains("summary") && !bytes.contains("high"));
         const auto root = QJsonDocument::fromJson(bytes).object();
-        QCOMPARE(root.keys(), (QStringList{"description", "format", "name", "terms", "threshold", "version"}));
+        QCOMPARE(root.keys(), (QStringList{"description", "format", "name", "rules", "terms", "threshold", "version"}));
         QCOMPARE(root["terms"][0].toObject().keys(), (QStringList{"automatic", "language", "source", "translation"}));
         const auto imported = GlossaryFile::read(url);
         QVERIFY(imported);
         QCOMPARE(imported->name, name);
         QCOMPARE(imported->description, description);
+        QCOMPARE(imported->rules, rules);
         QCOMPARE(imported->threshold, 5);
         const auto suggested = glossary.availableName(imported->name);
         QCOMPARE(suggested, name + " (2)");
-        QVERIFY(glossary.saveBook(0, suggested, imported->description, imported->threshold, {}, {}, imported->terms));
+        QVERIFY(glossary.saveBook(0, suggested, imported->description, imported->threshold, {}, {},
+                                  imported->rules, imported->terms));
         QCOMPARE(glossary.availableName(name), name + " (3)");
         QCOMPARE(glossary.lookup("ships").matches.first().rendering(), "vaisseau");
         QVERIFY(glossary.snapshot().active.models.isEmpty());
@@ -105,6 +108,7 @@ private slots:
         settings.language = "ZH-HANS";
         glossary.configure(settings);
         QCOMPARE(glossary.snapshot().entries().size(), 3);
+        QCOMPARE(glossary.lookup("five miles").rules, rules);
         QVERIFY(glossary.snapshot().find("Nova")->automatic);
         QVERIFY(!glossary.snapshot().find("ship")->automatic);
         QCOMPARE(glossary.lookup("ships").matches.first().rendering(), "飞船");
@@ -125,7 +129,7 @@ private slots:
         QVERIFY(!GlossaryFile::write(QUrl::fromLocalFile(dir.path()), {}, {}).isEmpty());
         QVERIFY(GlossaryFile::write(url, {0, "Book", {}, 2}, {}).isEmpty());
         const auto empty = GlossaryFile::read(url);
-        QVERIFY(empty && empty->terms.isEmpty());
+        QVERIFY(empty && empty->terms.isEmpty() && empty->rules.isEmpty());
         const auto invalid = [&](const QByteArray &bytes) {
             QFile file(url.toLocalFile());
             QVERIFY(file.open(QIODevice::WriteOnly));
@@ -138,6 +142,11 @@ private slots:
                          {"description", ""}, {"threshold", 2}, {"terms", QJsonArray{}}};
         invalid(QJsonDocument(root).toJson());
         root["version"] = 1;
+        root["rules"] = QJsonArray{};
+        invalid(QJsonDocument(root).toJson());
+        root["rules"] = QString(2001, 'a');
+        invalid(QJsonDocument(root).toJson());
+        root.remove("rules");
         const QJsonObject term{{"language", "FR"}, {"source", "ship"}, {"translation", ""}};
         root["terms"] = QJsonArray{term, term};
         invalid(QJsonDocument(root).toJson());
@@ -195,7 +204,7 @@ private slots:
         QVERIFY(sql.exec("DROP VIEW glossary_models"));
         QVERIFY(repository.load(state, "FR"));
         QVERIFY(sql.exec("PRAGMA user_version") && sql.next());
-        QCOMPARE(sql.value(0).toInt(), 3);
+        QCOMPARE(sql.value(0).toInt(), 4);
     }
 
     void migrateModelOnlyBooks()
@@ -231,11 +240,19 @@ private slots:
         QVERIFY(state.active.models.isEmpty());
         QCOMPARE(state.active.reasoningEfforts.value("openai-responses"), "high");
         QVERIFY(sql.exec("PRAGMA user_version") && sql.next());
-        QCOMPARE(sql.value(0).toInt(), 3);
+        QCOMPARE(sql.value(0).toInt(), 4);
     }
 
-    void migrateVersionTwoAndReuseEvidence()
+    void migrateAndReuseEvidence_data()
     {
+        QTest::addColumn<int>("version");
+        QTest::newRow("without senses") << 2;
+        QTest::newRow("with senses") << 3;
+    }
+
+    void migrateAndReuseEvidence()
+    {
+        QFETCH(int, version);
         const auto connection = QStringLiteral("versionTwo");
         const auto cleanup = qScopeGuard([&] { QSqlDatabase::removeDatabase(connection); });
         const QDir dir(AppSettings::directory());
@@ -260,7 +277,9 @@ private slots:
         QVERIFY(sql.exec("INSERT INTO contexts VALUES(1,X'00','dragon officer'),(1,X'01','dragon crew'),"
                          "(3,X'02','wrong language'),(6,X'03','wrong sense'),(7,X'04','existing'),"
                          "(8,X'05','other port'),(9,X'06','pending')"));
-        QVERIFY(sql.exec("PRAGMA user_version=2"));
+        if (version == 3)
+            QVERIFY(sql.exec("ALTER TABLE terms ADD COLUMN sense_data TEXT NOT NULL DEFAULT ''"));
+        QVERIFY(sql.exec(QString("PRAGMA user_version=%1").arg(version)));
         FakeFactory factory;
         factory.features = ApiFactory::defaultInference;
         const auto settings = config();
@@ -273,9 +292,10 @@ private slots:
             QVERIFY(glossary.contexts(4).isEmpty());
             QCOMPARE(glossary.contexts(9), QStringList{"pending"});
             QVERIFY(glossary.lookup("handler").examples.isEmpty());
-            QVERIFY(!glossary.saveBook(2, "Edited", {}, 3, "editor", "low", {}, 2));
+            QVERIFY(glossary.snapshot().active.rules.isEmpty());
+            QVERIFY(!glossary.saveBook(2, "Edited", {}, 3, "editor", "low", {}, {}, 2));
             for (int n = 0; n < 2; ++n)
-                QVERIFY(glossary.saveBook(2, "Edited", {}, 3, "editor", "low", {}, 1));
+                QVERIFY(glossary.saveBook(2, "Edited", {}, 3, "editor", "low", " Use metric. ", {}, 1));
             QCOMPARE(glossary.contexts(4), (QStringList{"dragon officer", "dragon crew"}));
             QVERIFY(glossary.contexts(5).isEmpty());
             QCOMPARE(glossary.contexts(7), QStringList{"existing"});
@@ -285,12 +305,13 @@ private slots:
         SqliteGlossary reopened;
         GlossarySnapshot state;
         QVERIFY(reopened.load(state, "ZH-HANS"));
+        QCOMPARE(state.active.rules, "Use metric.");
         QCOMPARE(state.find("handlers")->id, 4);
         QVERIFY(!state.find("handlers")->automatic);
         QCOMPARE(state.find("handlers")->contextCount, 2);
         QCOMPARE(reopened.contexts(1, "ZH-HANS", 1), (QStringList{"dragon officer", "dragon crew"}));
         QVERIFY(sql.exec("PRAGMA user_version") && sql.next());
-        QCOMPARE(sql.value(0).toInt(), 3);
+        QCOMPARE(sql.value(0).toInt(), 4);
     }
 
     void sensesSurviveResolutionEditingAndSharing()
@@ -328,7 +349,7 @@ private slots:
         QVERIFY(!file.readAll().contains("land beside water"));
         const auto imported = GlossaryFile::read(url);
         QVERIFY(imported && imported->terms.first().usage == manual);
-        QVERIFY(glossary.saveBook(0, "Copy", {}, 3, {}, {}, imported->terms));
+        QVERIFY(glossary.saveBook(0, "Copy", {}, 3, {}, {}, imported->rules, imported->terms));
         QVERIFY(glossary.lookup("banks").matches.first().usage == manual);
         QCOMPARE(glossary.snapshot().find("bank")->contextCount, 0);
     }
@@ -526,9 +547,11 @@ private slots:
             GlossaryService glossary(factory, repository);
             glossary.configure(settings);
             QVERIFY(!glossary.lookup("foo").enabled);
-            QVERIFY(glossary.saveBook(0, "Game", "Keep names", 3, "editor"));
+            QVERIFY(glossary.saveBook(0, "Game", "Keep names", 3, "editor", {}, "Use metric."));
             first = glossary.snapshot().active.id;
             QVERIFY(first);
+            QVERIFY(!glossary.saveBook(first, "Game", "Keep names", 3, "editor", {}, QString(2001, 'a')));
+            QCOMPARE(glossary.lookup("a mile").rules, "Use metric.");
             QVERIFY(glossary.saveTerm(0, "Nova", "诺瓦"));
             QVERIFY(!glossary.saveTerm(0, " Nova ", "duplicate"));
             QVERIFY(glossary.saveTerm(0, "Nova Prime", "新星城"));
@@ -545,6 +568,7 @@ private slots:
             QCOMPARE(glossary.lookup("Nova").matches.first().rendering(), "诺瓦");
             QVERIFY(glossary.activate(0));
             QVERIFY(!glossary.lookup("Nova").enabled);
+            QVERIFY(glossary.lookup("a mile").rules.isEmpty());
             QVERIFY(glossary.activate(first));
         }
         SqliteGlossary repository;
@@ -552,6 +576,9 @@ private slots:
         restored.configure(settings);
         QCOMPARE(restored.snapshot().active.models.value("openai-responses"), "editor");
         QCOMPARE(restored.lookup("Nova").description, "Keep names");
+        QCOMPARE(restored.lookup("a mile").rules, "Use metric.");
+        QVERIFY(restored.saveBook(first, "Game", "Keep names", 3, "editor", {}, "  "));
+        QVERIFY(restored.lookup("a mile").rules.isEmpty());
         settings.language = "FR";
         restored.configure(settings);
         QVERIFY(restored.lookup("Nova").matches.isEmpty());
@@ -638,7 +665,7 @@ private slots:
         Session session(capture, factory, &glossary);
         const auto settings = config();
         glossary.configure(settings);
-        QVERIFY(glossary.saveBook(0, "Voyage", "Greek myths", 2, "editor-model"));
+        QVERIFY(glossary.saveBook(0, "Voyage", "Greek myths", 2, "editor-model", {}, "Use metric."));
         QVERIFY(glossary.saveTerm(0, "Port", "港口"));
         QVERIFY(glossary.saveTerm(0, "Unrelated", "private"));
         Presentation last{};
@@ -652,6 +679,7 @@ private slots:
             QCOMPARE(body["tools"][0]["name"].toString(), "glossary");
             QCOMPARE(body["tools"].toArray().size(), 1);
             QVERIFY(body["input"].toString().contains("Greek myths"));
+            QVERIFY(!network.body.contains("Use metric."));
             QVERIFY(!network.body.contains("Unrelated"));
             auto *initial = network.reply;
             initial->chunk("data: {\"type\":\"response.output_text.delta\",\"delta\":\"private\"}\n\n");
@@ -665,6 +693,8 @@ private slots:
             QCOMPARE(body["input"][3]["type"].toString(), "function_call_output");
             QCOMPARE(body["input"][3]["call_id"].toString(), "call-1");
             QVERIFY(body["input"][3]["output"].toString().contains("港口"));
+            QVERIFY(body["input"][3]["output"].toString().contains("Use metric."));
+            QVERIFY(body["instructions"].toString().contains("translation_rules"));
             QVERIFY(!body["input"][3]["output"].toString().contains("invented"));
         };
         const auto finish = [&] {
@@ -699,6 +729,7 @@ private slots:
         const auto prompt = QJsonDocument::fromJson(editor["input"].toString().toUtf8());
         QCOMPARE(prompt["term"].toString(), "Eos");
         QCOMPARE(prompt["description"].toString(), "Greek myths");
+        QVERIFY(!network.body.contains("Use metric."));
         QCOMPARE(prompt["contexts"].toArray(), (QJsonArray{"dawn goddess", "sister of Helios"}));
         QVERIFY(!network.body.contains("arrived") && !network.body.contains("Port"));
         network.reply->respond(response("write_glossary", {{"translation", "厄俄斯"}}));

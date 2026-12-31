@@ -1776,7 +1776,7 @@ private slots:
         QList<SharedTerm> terms;
         for (int i = 0; i < 60; ++i)
             terms.append({glossary.snapshot().language, QString("Term %1").arg(i), "Original"});
-        QVERIFY(glossary.saveBook(0, "Book", {}, 3, {}, {}, terms));
+        QVERIFY(glossary.saveBook(0, "Book", {}, 3, {}, {}, {}, terms));
         TestShortcuts keys;
         DesktopActions desktop(controller, screen, keys);
         MobileInput input;
@@ -2076,6 +2076,11 @@ private slots:
         QTRY_VERIFY(item("glossaryName"));
         item("glossaryName")->setProperty("text", "星海航行");
         item("glossaryDescription")->setProperty("text", "科幻小说。船名意译，人物名用音译。");
+        QVERIFY(item("glossaryRules"));
+        item("glossaryRules")->setProperty("text", QString(2001, 'a'));
+        QVERIFY(!item("saveGlossary")->isEnabled());
+        const QString rules = "将英制单位换算为公制。\n时间使用 24 小时制。";
+        item("glossaryRules")->setProperty("text", rules);
         auto *effort = item("glossaryEffort");
         QVERIFY(effort && effort->isVisible());
         auto *modelField = item("glossaryModel");
@@ -2091,6 +2096,7 @@ private slots:
         QCOMPARE(controller.glossary()["book"].toMap()["threshold"].toInt(), 3);
         QCOMPARE(controller.glossary()["book"].toMap()["reasoningEffort"].toString(), "high");
         QCOMPARE(controller.glossary()["book"].toMap()["description"].toString(), "科幻小说。船名意译，人物名用音译。");
+        QCOMPARE(controller.glossary()["book"].toMap()["rules"].toString(), rules);
         QTRY_VERIFY(item("newTerm")->isVisible());
         click("newTerm");
         QTRY_VERIFY(item("termSource"));
@@ -2118,6 +2124,7 @@ private slots:
         QTRY_COMPARE(item("termList")->property("count").toInt(), 1);
         item("termSearch")->setProperty("text", "");
         QVERIFY(controller.saveGlossary(0, "New project", {}, 5, "editor"));
+        QVERIFY(glossary.lookup("a mile").rules.isEmpty());
         QCOMPARE(item("termList")->property("count").toInt(), 0);
         glossary.record("Nova sails", {{"Nova", "ship"}});
         QVERIFY(controller.saveTerm(glossary.snapshot().find("Nova")->id, "Nova", "新星号"));
@@ -2129,6 +2136,7 @@ private slots:
         click("editGlossary");
         QTRY_VERIFY(item("glossaryName"));
         QCOMPARE(item("glossaryEffort")->property("currentValue").toString(), "high");
+        QCOMPARE(item("glossaryRules")->property("text").toString(), rules);
         preview("glossary-edit-en.png");
         QCOMPARE(item("contextSource")->property("currentValue").toInt(), 0);
         item("contextSource")->setProperty("currentIndex", 1);
@@ -2170,6 +2178,7 @@ private slots:
         QVERIFY(QMetaObject::invokeMethod(openFile, "accepted"));
         QTRY_VERIFY(item("glossaryImportSummary") && item("glossaryImportSummary")->isVisible());
         QCOMPARE(item("glossaryName")->property("text").toString(), "星海航行 (2)");
+        QCOMPARE(item("glossaryRules")->property("text").toString(), rules);
         QCOMPARE(item("glossaryEffort")->property("currentValue").toString(), "default");
         QCOMPARE(item("glossaryImportSummary")->property("text").toString(), "Simplified Chinese (4)");
         // Let the dialog close and the overlay take focus before sending Escape.
@@ -2181,14 +2190,16 @@ private slots:
         QTRY_VERIFY(!item("glossaryImportSummary") || !item("glossaryImportSummary")->isVisible());
         QCOMPARE(glossary.snapshot().active.id, 0);
         QCOMPARE(glossary.snapshot().books.size(), 2);
-        QVERIFY(!controller.saveGlossary(0, "Cancelled", {}, 2, {}, "default", true));
+        QVERIFY(!controller.saveGlossary(0, "Cancelled", {}, 2, {}, "default", {}, true));
         QVERIFY(QMetaObject::invokeMethod(openFile, "accepted"));
         QTRY_VERIFY(item("glossaryName"));
         QVERIFY(QFile::remove(file.toLocalFile()));
         item("glossaryName")->setProperty("text", "Shared");
+        item("glossaryRules")->setProperty("text", "Use metric.");
         click("saveGlossary");
         QTRY_COMPARE(glossary.snapshot().active.name, "Shared");
-        QVERIFY(!controller.saveGlossary(0, "Repeated", {}, 2, {}, "default", true));
+        QCOMPARE(glossary.lookup("a mile").rules, "Use metric.");
+        QVERIFY(!controller.saveGlossary(0, "Repeated", {}, 2, {}, "default", {}, true));
         QCOMPARE(glossary.snapshot().entries().size(), 4);
         QVERIFY(glossary.snapshot().active.reasoningEfforts.isEmpty());
         QVERIFY(glossary.snapshot().find("Novas")->translation.isEmpty());
@@ -2391,9 +2402,12 @@ private slots:
         item("glossaryName")->setProperty("text", "星海航行");
         item("glossaryModel")->setProperty("text", "editor");
         item("glossaryThreshold")->setProperty("value", 2);
+        QVERIFY(item("glossaryRules"));
+        item("glossaryRules")->setProperty("text", "将英制单位换算为公制。");
         preview("mobile-glossary-create.png");
         click("saveGlossary");
         QCOMPARE(glossary.snapshot().active.threshold, 2);
+        QCOMPARE(glossary.snapshot().active.rules, "将英制单位换算为公制。");
         QCOMPARE(glossary.snapshot().active.models.value("openai-responses"), "editor");
         QTRY_VERIFY(item("termSource"));
         QCOMPARE(item("termSource")->property("text").toString(), "Nova");
@@ -2446,6 +2460,7 @@ private slots:
         const auto sample = QUrl::fromLocalFile(QFINDTESTDATA("../../examples/glossary.json"));
         emit input.glossaryDocument(false, sample);
         QVERIFY(item("glossaryImportSummary") && item("glossaryImportSummary")->isVisible());
+        QVERIFY(item("glossaryRules")->property("text").toString().isEmpty());
         preview("mobile-import-en.png");
         click("saveGlossary");
         QCOMPARE(glossary.snapshot().books.size(), 2);
@@ -2465,7 +2480,7 @@ private slots:
         emit input.glossaryDocument(false, sample);
         emit input.received("next", 0, {}, true);
         QVERIFY(root->property("tool").toString().isEmpty());
-        QVERIFY(!controller.saveGlossary(0, "Cancelled", {}, 2, {}, "default", true));
+        QVERIFY(!controller.saveGlossary(0, "Cancelled", {}, 2, {}, "default", {}, true));
         QCOMPARE(glossary.snapshot().books.size(), 2);
     }
 

@@ -63,8 +63,8 @@ public:
     Q_INVOKABLE QString exportGlossary(const QUrl &file) const { return books.exportTo(file); }
     Q_INVOKABLE bool saveGlossary(int id, const QString &name, const QString &description,
                                   int threshold, const QString &model, const QString &effort = {},
-                                  bool importing = false, int contextSource = 0)
-    { return books.save(id, name, description, threshold, model, effort, importing, contextSource); }
+                                  const QString &rules = {}, bool importing = false, int contextSource = 0)
+    { return books.save(id, name, description, threshold, model, effort, rules, importing, contextSource); }
     Q_INVOKABLE bool activateGlossary(int id) { return terms.activate(id); }
     Q_INVOKABLE bool removeGlossary(int id) { return terms.removeBook(id); }
     Q_INVOKABLE QStringList termContexts(int id) const { return terms.contexts(id); }

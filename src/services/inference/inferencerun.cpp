@@ -40,7 +40,7 @@ InferenceRun::InferenceRun(const InferenceInput &input)
         return;
     writing = current;
     if (input.glossary.enabled) {
-        discovery = {input.input, input.glossary.matches, input.policy.strategy};
+        discovery = {input.input, input.glossary.matches, input.policy.strategy, input.glossary.rules};
         current.stage = Stage::Discovery;
         current.tools = {{&lookupGlossary()}};
         current.preview = PreviewMode::None;
@@ -53,6 +53,8 @@ InferenceRun::InferenceRun(const InferenceInput &input)
 
 void InferenceRun::prepareTranslation(bool hasMatches)
 {
+    const auto rules = discovery.rules.isEmpty() ? QString{} : Prompts::translationRules();
+    writing.instructions += rules;
     if (!sequential) {
         current = std::move(writing);
         return;
@@ -61,7 +63,7 @@ void InferenceRun::prepareTranslation(bool hasMatches)
     current.stage = Stage::Thinking;
     current.tools = {{&sequentialThinking()}};
     current.preview = PreviewMode::None;
-    current.instructions = Prompts::thinking(constraints, hasMatches) + sourceInstruction;
+    current.instructions = Prompts::thinking(constraints, hasMatches) + sourceInstruction + rules;
 }
 
 Outcome InferenceRun::discover(const Candidates &candidates)
@@ -71,8 +73,8 @@ Outcome InferenceRun::discover(const Candidates &candidates)
         return invalid("error.glossaryArgs");
     constraints = std::move(result->constraints);
     observations = std::move(result->observations);
-    discovery = {};
     prepareTranslation(result->hasMatches);
+    discovery = {};
     return ToolReply{result->reply};
 }
 

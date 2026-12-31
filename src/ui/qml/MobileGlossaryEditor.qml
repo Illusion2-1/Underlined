@@ -18,6 +18,7 @@ ColumnLayout {
     property string problem: ""
     readonly property bool dirty: whole
         ? name.text !== (entry.name || "") || description.text !== (entry.description || "") ||
+          rules.text !== (entry.rules || "") ||
           threshold.value !== (entry.threshold || 3) || modelName !== (entry.model || "") ||
           effort !== (entry.reasoningEffort || "default") || contextSource.currentIndex > 0
         : source.text !== (entry.source || "") || translation.text !== originalTranslation || senses.dirty
@@ -36,7 +37,7 @@ ColumnLayout {
     function submit() {
         InputMethod.hide()
         const ok = whole ? view.controller.saveGlossary(entryId, name.text, description.text, threshold.value,
-                                                         modelName, effort, importing, contextSource.currentValue || 0)
+                                                         modelName, effort, rules.text, importing, contextSource.currentValue || 0)
                          : view.controller.saveTerm(entryId, source.text, translation.text, senses.value())
         if (!ok) {
             problem = view.status.error || qsTrId("glossary.invalid")
@@ -72,6 +73,25 @@ ColumnLayout {
         textFormat: Text.PlainText; wrapMode: Text.Wrap
         font.pixelSize: 14; color: MobileStyle.soft
     }
+    component BookText: TextArea {
+        id: area
+        Layout.fillWidth: true
+        Layout.minimumHeight: 96
+        Layout.preferredWidth: 1
+        textFormat: TextEdit.PlainText
+        wrapMode: TextEdit.Wrap
+        padding: 12
+        font.pixelSize: MobileStyle.body
+        color: MobileStyle.ink
+        placeholderTextColor: MobileStyle.hint
+        background: Rectangle {
+            radius: 12
+            color: MobileStyle.paper
+            border.color: area.activeFocus ? MobileStyle.accent : MobileStyle.line
+        }
+        onCursorRectangleChanged: if (activeFocus)
+            Qt.callLater(editor.reveal)
+    }
     RowLayout {
         Layout.fillWidth: true; Layout.leftMargin: 8; Layout.rightMargin: 8; Layout.preferredHeight: 56
         MobileButton {
@@ -92,7 +112,8 @@ ColumnLayout {
             glyph: ""; labeled: true
             text: editor.whole && !editor.entryId ? (editor.importing ? qsTrId("glossary.importEnable")
                                                    : qsTrId("glossary.enable")) : qsTrId("glossary.save")
-            enabled: editor.whole ? !!name.text.trim() && description.length <= 2000 : !!source.text.trim()
+            enabled: editor.whole ? !!name.text.trim() && description.length <= 2000 && rules.length <= 2000
+                                  : !!source.text.trim()
             onClicked: editor.submit()
         }
     }
@@ -127,21 +148,33 @@ ColumnLayout {
                     onAccepted: description.forceActiveFocus()
                 }
                 LabelText { text: qsTrId("glossary.description") }
-                TextArea {
+                BookText {
                     id: description
                     objectName: "glossaryDescription"
-                    Layout.fillWidth: true; Layout.minimumHeight: 96; Layout.preferredWidth: 1
+                    Accessible.name: qsTrId("glossary.description")
                     text: editor.entry.description || ""
-                    textFormat: TextEdit.PlainText; wrapMode: TextEdit.Wrap; padding: 12
                     placeholderText: qsTrId("glossary.example")
-                    font.pixelSize: MobileStyle.body; color: MobileStyle.ink; placeholderTextColor: MobileStyle.hint
-                    background: Rectangle {
-                        radius: 12; color: MobileStyle.paper
-                        border.color: description.activeFocus ? MobileStyle.accent : MobileStyle.line
-                    }
-                    onCursorRectangleChanged: if (activeFocus) Qt.callLater(editor.reveal)
                 }
-                LabelText { visible: description.length > 2000; color: MobileStyle.danger; text: qsTrId("glossary.invalid") }
+                LabelText {
+                    visible: description.length > 2000
+                    color: MobileStyle.danger
+                    text: description.length + "/2000"
+                }
+                LabelText {
+                    text: qsTrId("glossary.rules")
+                }
+                BookText {
+                    id: rules
+                    objectName: "glossaryRules"
+                    Accessible.name: qsTrId("glossary.rules")
+                    text: editor.entry.rules || ""
+                    placeholderText: qsTrId("glossary.rulesExample")
+                }
+                LabelText {
+                    visible: rules.length > 2000
+                    color: MobileStyle.danger
+                    text: rules.length + "/2000"
+                }
                 RowLayout {
                     Layout.topMargin: 8
                     LabelText { text: qsTrId("glossary.threshold") }

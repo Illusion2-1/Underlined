@@ -58,6 +58,7 @@ struct Terminology {
     QString description;
     QList<TermMatch> matches;
     QMap<QString, QString> examples;
+    QString rules;
 };
 
 // A separate background task carries summaries, never the full selection.

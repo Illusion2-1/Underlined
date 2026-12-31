@@ -29,16 +29,16 @@ QVariantMap GlossaryFlow::preview(const QUrl &file)
     // Commit exactly what was previewed, even if the file is moved or changed.
     pending = std::move(contents->terms);
     return {{"name", terms.availableName(contents->name)}, {"description", contents->description},
-            {"threshold", contents->threshold}, {"languages", labels.join("  ·  ")},
+            {"rules", contents->rules}, {"threshold", contents->threshold}, {"languages", labels.join("  ·  ")},
             {"termCount", pending->size()}};
 }
 
 bool GlossaryFlow::save(int id, const QString &name, const QString &description, int threshold,
-                        const QString &model, const QString &effort, bool importing, int contextSource)
+                        const QString &model, const QString &effort, const QString &rules, bool importing, int contextSource)
 {
     if (!importing)
-        return terms.saveBook(id, name, description, threshold, model, effort, {}, contextSource);
-    if (id || !pending || !terms.saveBook(0, name, description, threshold, model, effort, *pending))
+        return terms.saveBook(id, name, description, threshold, model, effort, rules, {}, contextSource);
+    if (id || !pending || !terms.saveBook(0, name, description, threshold, model, effort, rules, *pending))
         return false;
     discard();
     return true;

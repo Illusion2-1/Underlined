@@ -34,6 +34,49 @@ GlossaryView {
         textFormat: Text.PlainText; elide: Text.ElideRight
     }
     component Field: PanelControls.Field { Layout.preferredWidth: 1 }
+    component BookText: ColumnLayout {
+        id: section
+        required property string label
+        property alias fieldName: area.objectName
+        property alias text: area.text
+        property alias placeholderText: area.placeholderText
+        Layout.fillWidth: true
+        Layout.preferredWidth: 1
+        RowLayout {
+            Caption {
+                Layout.fillWidth: true
+                text: section.label
+            }
+            Caption {
+                visible: area.length >= 1800
+                color: area.length > 2000 ? DesktopStyle.danger : DesktopStyle.soft
+                text: area.length + "/2000"
+            }
+        }
+        ScrollView {
+            Layout.fillWidth: true
+            Layout.preferredHeight: 92
+            ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+            ScrollBar.vertical: PanelControls.Bar {}
+            background: PanelControls.Baseline {
+                focused: area.activeFocus
+            }
+            TextArea {
+                id: area
+                Accessible.name: section.label
+                textFormat: TextEdit.PlainText
+                padding: 0
+                wrapMode: TextEdit.Wrap
+                selectByMouse: true
+                font.pixelSize: DesktopStyle.field
+                color: DesktopStyle.ink
+                placeholderTextColor: DesktopStyle.hint
+                selectionColor: DesktopStyle.mark
+                selectedTextColor: DesktopStyle.ink
+                background: null
+            }
+        }
+    }
     component Choice: PanelControls.Choice {
         Layout.fillWidth: true; Layout.preferredWidth: 1
         valueRole: "id"
@@ -240,6 +283,7 @@ GlossaryView {
 
     PanelControls.Sheet {
         id: editor
+        width: Math.min(600, parent?.width || 600)
         property int bookId: 0
         property string problem: ""
         property string importSummary: ""
@@ -251,6 +295,7 @@ GlossaryView {
             importSummary = item.termCount === undefined ? "" : item.languages || qsTrId("glossary.count").arg(0)
             titleField.text = item.name || ""
             description.text = item.description || ""
+            rules.text = item.rules || ""
             threshold.value = item.threshold || 3
             apiModel.text = item.model || ""
             effort.currentIndex = Math.max(0, page.config.effortLevels.findIndex(m => m.id === item.reasoningEffort))
@@ -276,21 +321,19 @@ GlossaryView {
             }
             Caption { text: qsTrId("glossary.name") }
             Field { id: titleField; objectName: "glossaryName"; maximumLength: 80 }
-            Caption { text: qsTrId("glossary.description") }
-            ScrollView {
-                Layout.fillWidth: true; Layout.preferredHeight: contextSource.visible ? 58 : 78
-                ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
-                ScrollBar.vertical: PanelControls.Bar {}
-                background: PanelControls.Baseline { focused: description.activeFocus }
-                TextArea {
+            RowLayout {
+                spacing: 20
+                BookText {
                     id: description
-                    objectName: "glossaryDescription"
-                    textFormat: TextEdit.PlainText
-                    padding: 0; wrapMode: TextEdit.Wrap; selectByMouse: true
+                    fieldName: "glossaryDescription"
+                    label: qsTrId("glossary.description")
                     placeholderText: qsTrId("glossary.example")
-                    font.pixelSize: DesktopStyle.field; color: DesktopStyle.ink; placeholderTextColor: DesktopStyle.hint
-                    selectionColor: DesktopStyle.mark; selectedTextColor: DesktopStyle.ink
-                    background: null
+                }
+                BookText {
+                    id: rules
+                    fieldName: "glossaryRules"
+                    label: qsTrId("glossary.rules")
+                    placeholderText: qsTrId("glossary.rulesExample")
                 }
             }
             RowLayout {
@@ -353,13 +396,14 @@ GlossaryView {
                 PanelControls.Action { text: qsTrId("glossary.cancel"); onClicked: editor.close() }
                 PanelControls.Action {
                     objectName: "saveGlossary"
-                    primary: true; enabled: !!titleField.text.trim() && description.length <= 2000
+                    primary: true
+                    enabled: !!titleField.text.trim() && description.text.length <= 2000 && rules.text.length <= 2000
                     text: editor.importing ? qsTrId("glossary.importEnable")
                           : editor.bookId ? qsTrId("glossary.save") : qsTrId("glossary.enable")
                     onClicked: {
                         if (page.controller.saveGlossary(editor.bookId, titleField.text, description.text,
                                                          threshold.value, page.chat ? chatModel.currentValue || "" : apiModel.text,
-                                                         effort.currentValue || "default", editor.importing,
+                                                         effort.currentValue || "default", rules.text, editor.importing,
                                                          contextSource.currentValue || 0)) {
                             if (editor.importing)
                                 feedback.show(qsTrId("glossary.imported").arg(titleField.text.trim()), false)

@@ -284,7 +284,9 @@ QML 加载后，`Controller::startSetup` 调用 `UserSettings::setupNeeded`，�
 
 控制器在加载设置、凭据或切换账号时更新 [GlossaryService](src/core/application/glossaryservice.cpp) 的配置。[SqliteGlossary](src/storage/sqliteglossary.cpp) 读写 SQLite 文件 `glossaries.sqlite`。`books` 用部分唯一索引限制活动表数量。`terms` 按术语表、目标语言和原词唯一，空译法表示待定。`contexts` 以词条 ID 外键关联，按词条和规范化选区的 SHA-256 指纹去重，级联删除。每条摘要最长 480 个 UTF-16 单元，每词最多 20 条。列表只加载条数，编辑、定译和前台辨义时按需读取。
 
-`glossary_models` 按 `(book_id, provider_id)` 保存定译模型和推理强度。首次打开无版本号的旧库时，仓库把所有术语表的非空 `api_model` 和 `chat_model` 分别迁入 `openai-responses` 和 `chatgpt`。旧列保留，后续只使用新表。无版本号和版本 1 的库先添加默认为空的 `reasoning_effort` 列。所有旧库（含版本 2）再给 `terms` 添加默认空的 `sense_data` 列，并将 `PRAGMA user_version` 设为 3。升级在一个事务中完成，不改旧行、语境或活动表，不触发定译。保存术语表只更新当前支持定译的服务。模型留空沿用当前翻译模型，推理强度留空使用模型默认值。两项都为空时删除该服务的记录。
+`glossary_models` 按 `(book_id, provider_id)` 保存定译模型和推理强度。首次打开无版本号的旧库时，仓库把所有术语表的非空 `api_model` 和 `chat_model` 分别迁入 `openai-responses` 和 `chatgpt`。旧列保留，后续只使用新表。无版本号和版本 1 的库先添加默认为空的 `reasoning_effort` 列。版本 3 增加 `terms.sense_data`，版本 4 增加 `books.rules`，两列均默认空字符串。升级在一个事务中完成，不改旧行、语境或活动表，不触发定译。保存术语表只更新当前支持定译的服务。模型留空沿用当前翻译模型，推理强度留空使用模型默认值。两项都为空时删除该服务的记录。
+
+翻译规则按表保存，最多 2000 个 UTF-16 单元，导出为可选的顶层 `rules` 字符串。与全局描述不同，规则不参与收词和后台定译。前台大模型文本翻译在 `glossary` 工具结果中接收非空的 `translation_rules`，不要求命中词条。分步检查、写译文和复核仅按翻译约定使用规则，不把用户或导入文件的内容拼进系统指令。
 
 [TermUsage](src/core/domain/terminology.h) 将主要译法的适用语境和附加义项作为一组校验，以紧凑 JSON 保存。每个附加义项需有不同的适用语境和译法，分别最多 240 和 320 个 UTF-16 单元。桌面和移动端共用 [GlossarySenses](src/ui/qml/GlossarySenses.qml)。编辑术语表时可一次性从指定表补充语境，按当前语言和来源表的生效词形匹配，只复制主要译法相同且目标尚无语境的已定词，保留摘要顺序及指纹。复制随本次编辑一起提交，不建立跨表依赖。
 

@@ -47,7 +47,7 @@ QVariantMap glossary(const GlossaryService &terms, const QString &translator)
     QVariantMap current;
     if (book.id) {
         current = {{"id", book.id}, {"name", book.name}, {"description", book.description},
-                   {"threshold", book.threshold}, {"model", book.models.value(translator)},
+                   {"rules", book.rules}, {"threshold", book.threshold}, {"model", book.models.value(translator)},
                    {"reasoningEffort", book.reasoningEfforts.value(translator, "default")}};
     }
     QVariantList entries;

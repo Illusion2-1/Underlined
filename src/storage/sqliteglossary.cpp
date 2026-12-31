@@ -45,14 +45,16 @@ bool SqliteGlossary::initializeSchema()
         return false;
     const int version = query.value(0).toInt();
     query.finish();
-    if (version == 3)
+    if (version == 4)
         return true;
-    if (version < 0 || version > 2 || (version == 0 && !createModelTable()))
+    if (version < 0 || version > 3 || (version == 0 && !createModelTable()))
         return false;
     if (version < 2 && !execute("ALTER TABLE glossary_models ADD COLUMN reasoning_effort TEXT NOT NULL DEFAULT ''"))
         return false;
-    return execute("ALTER TABLE terms ADD COLUMN sense_data TEXT NOT NULL DEFAULT ''")
-        && execute("PRAGMA user_version=3");
+    if (version < 3 && !execute("ALTER TABLE terms ADD COLUMN sense_data TEXT NOT NULL DEFAULT ''"))
+        return false;
+    return execute("ALTER TABLE books ADD COLUMN rules TEXT NOT NULL DEFAULT ''")
+        && execute("PRAGMA user_version=4");
 }
 
 bool SqliteGlossary::createModelTable()
@@ -106,7 +108,7 @@ bool SqliteGlossary::load(GlossarySnapshot &snapshot, const QString &language)
 
     QSqlQuery query(connection.database());
     query.setForwardOnly(true);
-    if (!query.exec("SELECT id,name,description,threshold,active FROM books ORDER BY id"))
+    if (!query.exec("SELECT id,name,description,threshold,active,rules FROM books ORDER BY id"))
         return false;
     while (query.next()) {
         GlossaryBook book{query.value(0).toInt(), query.value(1).toString()};
@@ -114,6 +116,7 @@ bool SqliteGlossary::load(GlossarySnapshot &snapshot, const QString &language)
         if (query.value(4).toBool()) {
             book.description = query.value(2).toString();
             book.threshold = query.value(3).toInt();
+            book.rules = query.value(5).toString();
             snapshot.active = book;
         }
     }
@@ -215,19 +218,19 @@ bool SqliteGlossary::saveBook(const GlossaryBook &book, const QList<SharedTerm> 
 {
     if ((book.id && !initial.isEmpty()) || (!book.id && copy.from))
         return false;
-    const QVariantList fields{book.name, book.description, book.threshold};
+    const QVariantList fields{book.name, book.description, book.threshold, book.rules};
     return connection.transaction([&] {
         QSqlQuery query(connection.database());
         int id = book.id;
         if (id) {
-            if (!run(query, "UPDATE books SET name=?,description=?,threshold=? WHERE id=? AND active=1",
+            if (!run(query, "UPDATE books SET name=?,description=?,threshold=?,rules=? WHERE id=? AND active=1",
                      fields + QVariantList{id}) || query.numRowsAffected() != 1)
                 return false;
             if (copy.from && !copyContexts(id, copy))
                 return false;
         } else {
             if (!execute("UPDATE books SET active=0 WHERE active=1")
-                || !run(query, "INSERT INTO books(name,description,threshold,active) VALUES(?,?,?,1)", fields))
+                || !run(query, "INSERT INTO books(name,description,threshold,rules,active) VALUES(?,?,?,?,1)", fields))
                 return false;
             id = query.lastInsertId().toInt();
             if (!initial.isEmpty()) {

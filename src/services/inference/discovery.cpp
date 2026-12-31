@@ -109,6 +109,8 @@ std::optional<DiscoveryResult> GlossaryDiscovery::collect(const Candidates &cand
         counts.insert(it.key(), it.value());
     QJsonObject reply{{"translations", renderings}, {"allowed_verbatim", pending},
                       {"translate_now", translate}, {"required_counts", counts}, {"other_senses", otherSenses}};
+    if (!rules.isEmpty())
+        reply.insert("translation_rules", rules);
     return DiscoveryResult{std::move(constraints), std::move(observations), reply, !matches.isEmpty()};
 }
 }

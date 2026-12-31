@@ -8,6 +8,7 @@ namespace GlossaryFile {
 struct Contents {
     QString name;
     QString description;
+    QString rules;
     int threshold;
     QList<SharedTerm> terms;
 };

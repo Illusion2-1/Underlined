@@ -41,10 +41,11 @@ tl::expected<Contents, QString> read(const QUrl &url)
         return tl::make_unexpected(qtTrId("glossary.fileFormat"));
 
     Contents result{root["name"].toString().trimmed(), root["description"].toString(),
-                    root["threshold"].toInt(), {}};
+                    root["rules"].toString(), root["threshold"].toInt(), {}};
     if (result.name.isEmpty() || result.name.size() > 80 || !root["description"].isString()
         || result.description.size() > 2000 || result.threshold < 1 || result.threshold > 20
-        || !root["terms"].isArray())
+        || (!root["rules"].isUndefined() && !root["rules"].isString())
+        || result.rules.size() > GlossaryBook::maxRulesLength || !root["terms"].isArray())
         return tl::make_unexpected(qtTrId("glossary.invalidFile"));
 
     static const QRegularExpression languageId(R"(^[A-Z]{2,3}(-[A-Z0-9]{2,8})*$)");
@@ -82,10 +83,11 @@ QString write(const QUrl &url, const GlossaryBook &book, const QList<SharedTerm>
             row.insert("usage", term.usage.toJson());
         entries.append(row);
     }
-    const QJsonDocument document(QJsonObject{{"format", format}, {"version", version}, {"name", book.name},
-                                             {"description", book.description}, {"threshold", book.threshold},
-                                             {"terms", entries}});
-    const auto bytes = document.toJson();
+    QJsonObject root{{"format", format}, {"version", version}, {"name", book.name},
+                     {"description", book.description}, {"threshold", book.threshold}, {"terms", entries}};
+    if (!book.rules.isEmpty())
+        root.insert("rules", book.rules);
+    const auto bytes = QJsonDocument(root).toJson();
     if (bytes.size() > maxBytes)
         return qtTrId("glossary.tooLarge");
     if (isDocument(url)) {
