@@ -13,6 +13,7 @@
 #include "ui/presets.h"
 #include "ui/translationtext.h"
 #include <QClipboard>
+#include <QFontMetrics>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -126,6 +127,8 @@ class Tests : public QObject
 private slots:
     void initTestCase()
     {
+        QVERIFY2(QFontMetrics(QGuiApplication::font()).inFont('A'),
+                 "Offscreen UI tests need a usable font; check QT_QPA_FONTDIR");
         QStandardPaths::setTestModeEnabled(true);
         QVERIFY(directory.isValid());
         QSettings::setDefaultFormat(QSettings::IniFormat);

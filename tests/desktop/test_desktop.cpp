@@ -2,7 +2,9 @@
 #include "desktop/importlinks.h"
 #include "desktop/screencapture.h"
 #include <QFileOpenEvent>
+#include <QGuiApplication>
 #include <QPainter>
+#include <QProcess>
 #include <QRasterWindow>
 #include <QStandardPaths>
 #include <QtTest>
@@ -17,8 +19,12 @@ private slots:
         QSignalSpy links(&receiver, &ImportLinks::received);
         QVERIFY(!receiver.forwardOrListen({}));
         const QString link = "underlined://import?translationId=deepl-free&language=JA";
-        ImportLinks sender;
-        QVERIFY(sender.forwardOrListen(link));
+        QProcess sender;
+        QSignalSpy finished(&sender, &QProcess::finished);
+        sender.start(QCoreApplication::applicationFilePath(), {"--forward", link});
+        QVERIFY2(finished.wait(5000), qPrintable(sender.errorString()));
+        QCOMPARE(sender.exitStatus(), QProcess::NormalExit);
+        QCOMPARE(sender.exitCode(), 0);
         QTRY_COMPARE(links.size(), 1);
         QCOMPARE(links.takeFirst().first().toString(), link);
         QFileOpenEvent open{QUrl(link)};
@@ -63,5 +69,14 @@ private slots:
     }
 };
 
-QTEST_MAIN(Tests)
+int main(int argc, char **argv)
+{
+    QGuiApplication app(argc, argv);
+    const auto args = app.arguments();
+    if (args.size() == 3 && args.at(1) == "--forward")
+        return ImportLinks().forwardOrListen(args.at(2)) ? 0 : 1;
+    Tests tests;
+    return QTest::qExec(&tests, argc, argv);
+}
+
 #include "test_desktop.moc"

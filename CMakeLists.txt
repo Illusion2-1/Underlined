@@ -119,10 +119,15 @@ if(NOT CMAKE_CROSSCOMPILING)
     include(CTest)
     if(BUILD_TESTING)
         find_package(Qt6 REQUIRED COMPONENTS Test)
+        set(test_environment "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
+        if(WIN32)
+            file(TO_CMAKE_PATH "$ENV{SystemRoot}/Fonts" windows_fonts)
+            list(APPEND test_environment "QT_QPA_FONTDIR=${windows_fonts}" "QT_FORCE_STDERR_LOGGING=1")
+        endif()
         add_subdirectory(tests)
         add_test(NAME startup COMMAND Underlined --smoke-test)
         set_tests_properties(startup PROPERTIES
-            ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software"
+            ENVIRONMENT "${test_environment}"
             TIMEOUT 10
         )
     endif()

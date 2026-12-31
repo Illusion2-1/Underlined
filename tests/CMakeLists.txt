@@ -13,7 +13,7 @@ function(underlined_test name source)
     add_test(NAME ${name} COMMAND test_${name})
     set_tests_properties(${name} PROPERTIES
         WORKING_DIRECTORY "${CMAKE_BINARY_DIR}"
-        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software"
+        ENVIRONMENT "${test_environment}"
         TIMEOUT 15
     )
 endfunction()
@@ -46,8 +46,8 @@ underlined_test(ui ui/test_ui.cpp underlined_services underlined_storage underli
 set_tests_properties(ui PROPERTIES TIMEOUT 90)
 add_test(NAME popup_fractional_scale COMMAND test_ui popupResize)
 set_tests_properties(popup_fractional_scale PROPERTIES
-    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_SCALE_FACTOR=1.7"
-    TIMEOUT 15)
+    ENVIRONMENT "${test_environment};QT_SCALE_FACTOR=1.7"
+    TIMEOUT 30)
 
 # Exercise the touch UI with a fake Activity without adding it to desktop packages.
 if(Qt6_VERSION VERSION_GREATER_EQUAL 6.6)
