@@ -44,6 +44,7 @@ int main(int argc, char *argv[])
     lifetime.start();
     QCoreApplication::setOrganizationName("Underlined");
     QCoreApplication::setApplicationName("Underlined");
+    QCoreApplication::setApplicationVersion(UNDERLINED_VERSION);
     QGuiApplication::setDesktopFileName("io.underlined.Underlined");
     QGuiApplication app(argc, argv);
     const bool smokeTest = app.arguments().contains("--smoke-test");
@@ -67,7 +68,7 @@ int main(int argc, char *argv[])
         const auto level = store.logLevel();
         Log::initialize(level);
         const auto overrideLevel = Log::levelOverride();
-        Log::write(Log::Info, "app.started", {{"version", UNDERLINED_VERSION}, {"platform", app.platformName()},
+        Log::write(Log::Info, "app.started", {{"version", app.applicationVersion()}, {"platform", app.platformName()},
                    {"qt", qVersion()}, {"smoke_test", smokeTest},
                    {"log_level", overrideLevel.isEmpty() ? level : overrideLevel}});
         if (store.status() != QSettings::NoError)

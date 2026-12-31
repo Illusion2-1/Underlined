@@ -36,6 +36,10 @@ private slots:
     {
         QFETCH(QString, service);
         QFETCH(QByteArray, draft);
+        QFile version(QFINDTESTDATA("../../VERSION"));
+        QVERIFY(version.open(QIODevice::ReadOnly));
+        const auto expectedVersion = version.readAll().trimmed();
+        QCoreApplication::setApplicationVersion(QString::fromLatin1(expectedVersion));
         FakeNetwork network;
         const auto factory = makeApiFactory(network);
         Lookup query{View::Translation, "source", {}};
@@ -50,6 +54,7 @@ private slots:
         (*request)->start();
         auto *reply = network.reply;
         QCOMPARE(network.request.rawHeader("Accept"), "text/event-stream");
+        QCOMPARE(network.request.rawHeader("User-Agent"), "Underlined/" + expectedVersion);
         QCOMPARE(network.request.rawHeader("Content-Type"), "application/json");
         QCOMPARE(network.request.transferTimeout(), 45000);
         QCOMPARE(network.request.attribute(QNetworkRequest::RedirectPolicyAttribute).toInt(),

@@ -1,5 +1,7 @@
 cmake_minimum_required(VERSION 3.21)
-project(Underlined VERSION 0.2.0 LANGUAGES CXX C)
+include(cmake/Version.cmake)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/VERSION")
+project(Underlined VERSION "${UNDERLINED_VERSION}" LANGUAGES CXX C)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -13,6 +15,15 @@ endif()
 
 if(NOT CMAKE_BUILD_TYPE)
     set(CMAKE_BUILD_TYPE Release CACHE STRING "Build configuration" FORCE)
+endif()
+
+option(UNDERLINED_DEPLOY_RUNTIME "Stage Qt libraries, plugins and QML imports for distribution" OFF)
+if(UNDERLINED_DEPLOY_RUNTIME AND WIN32)
+    # Put the portable executable and its DLLs at the ZIP root.
+    set(CMAKE_INSTALL_BINDIR ".")
+elseif(UNDERLINED_DEPLOY_RUNTIME AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    # Distribution plugins may have no ELF RPATH entry for CMake to resize.
+    set(QT_DEPLOY_USE_PATCHELF ON)
 endif()
 
 # Let the linker discard individual unused functions in the static dependencies.
@@ -73,11 +84,33 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     install(FILES src/ui/underlined.svg DESTINATION share/icons/hicolor/scalable/apps
             RENAME io.underlined.Underlined.svg)
 elseif(WIN32)
-    target_sources(Underlined PRIVATE packaging/underlined.rc)
-    set_source_files_properties(packaging/underlined.rc PROPERTIES OBJECT_DEPENDS "${PROJECT_SOURCE_DIR}/packaging/underlined.ico")
+    install(TARGETS Underlined RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
+    install(FILES packaging/register-protocol.ps1 DESTINATION "${CMAKE_INSTALL_BINDIR}")
+    configure_file(packaging/underlined.rc.in underlined.rc @ONLY)
+    target_sources(Underlined PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/underlined.rc")
+    set_source_files_properties("${CMAKE_CURRENT_BINARY_DIR}/underlined.rc" PROPERTIES
+        OBJECT_DEPENDS "${PROJECT_SOURCE_DIR}/packaging/underlined.ico")
 elseif(APPLE)
+    install(TARGETS Underlined BUNDLE DESTINATION .)
     target_sources(Underlined PRIVATE packaging/underlined.icns)
     set_source_files_properties(packaging/underlined.icns PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
+endif()
+
+if(UNDERLINED_DEPLOY_RUNTIME AND NOT ANDROID)
+    install(FILES LICENSE CREDITS.md DESTINATION .)
+    install(DIRECTORY LICENSES DESTINATION .)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        # Qt installed in a system lib directory is otherwise skipped along with its plugins.
+        set(deploy_options POST_INCLUDE_REGEXES "/libQt6" INCLUDE_PLUGINS qwayland qxcb)
+    endif()
+    qt_generate_deploy_qml_app_script(
+        TARGET Underlined
+        OUTPUT_SCRIPT deploy_script
+        NO_TRANSLATIONS
+        EXCLUDE_PLUGIN_TYPES qmltooling
+        ${deploy_options}
+    )
+    install(SCRIPT "${deploy_script}")
 endif()
 
 if(NOT CMAKE_CROSSCOMPILING)
@@ -115,6 +148,6 @@ if(ANDROID)
         QT_ANDROID_SDK_BUILD_TOOLS_REVISION 36.0.0
         QT_ANDROID_PACKAGE_SOURCE_DIR "${PROJECT_SOURCE_DIR}/packaging/android"
         QT_ANDROID_PACKAGE_NAME "io.underlined.app"
-        QT_ANDROID_VERSION_CODE 2
+        QT_ANDROID_VERSION_CODE "${UNDERLINED_VERSION_CODE}"
         QT_ANDROID_VERSION_NAME "${PROJECT_VERSION}")
 endif()

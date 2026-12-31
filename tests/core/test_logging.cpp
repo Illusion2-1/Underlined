@@ -170,6 +170,9 @@ private slots:
             QVERIFY(!event.isEmpty());
             events.insert(event, entry);
         }
+        QFile version(QFINDTESTDATA("../../VERSION"));
+        QVERIFY(version.open(QIODevice::ReadOnly));
+        QCOMPARE(events["app.started"]["version"].toString(), QString::fromLatin1(version.readAll().trimmed()));
         QCOMPARE(events["app.started"]["log_level"].toString(), "debug");
         QCOMPARE(events["settings.loaded"]["level"].toString(), "info");
         qint64 elapsed = 0;

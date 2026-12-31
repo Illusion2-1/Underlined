@@ -1,0 +1,247 @@
+name: CI
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  QT_VERSION: "6.11.2"
+  CMAKE_BUILD_PARALLEL_LEVEL: 3
+
+jobs:
+  version:
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      code: ${{ steps.version.outputs.code }}
+      publish: ${{ steps.version.outputs.publish }}
+      package: ${{ steps.version.outputs.publish == 'true' || github.event_name == 'workflow_dispatch' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check VERSION against the previous default-branch tip
+        id: version
+        env:
+          PUSH_BASE: ${{ github.event_name == 'push' && !github.event.deleted && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && github.event.before || '' }}
+        run: cmake -P .github/scripts/version.cmake
+
+  desktop:
+    needs: version
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            preset: linux-x64
+          - os: windows-2022
+            preset: windows-x64-native
+          - os: macos-15
+            preset: macos-arm64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install build tools
+        run: python -m pip install conan==2.25.2 ninja==1.13.0
+      - name: Install Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y \
+            libatspi2.0-dev libglib2.0-dev libxcb1-dev libwayland-dev libgl1-mesa-dev \
+            libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-keysyms1 \
+            libxcb-shape0 libxcb-xinerama0 libxcb-xkb1 libxcb-render-util0 \
+            fonts-noto-cjk patchelf xvfb xauth
+      - name: Use the runner's MinGW toolchain
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          "CC=gcc" >> $env:GITHUB_ENV
+          "CXX=g++" >> $env:GITHUB_ENV
+          g++ --version
+      - uses: jurplel/install-qt-action@v4
+        with:
+          version: ${{ env.QT_VERSION }}
+          arch: ${{ runner.os == 'Windows' && 'win64_mingw' || '' }}
+          cache: true
+          # aqtinstall 3.3.0 cannot resolve Qt 6.11's Windows repositories.
+          aqtsource: "git+https://github.com/miurahr/aqtinstall.git@8c3695d4a4e1ceabf6a74dc6c79681656dc6b74b"
+      - name: Configure and build
+        run: |
+          cmake --preset ${{ matrix.preset }} -DUNDERLINED_DEPLOY_RUNTIME=ON
+          cmake --build --preset ${{ matrix.preset }}
+      - name: Verify Windows version resources
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          $info = (Get-Item "build/${{ matrix.preset }}/Underlined.exe").VersionInfo
+          if ($info.FileVersion -ne $env:VERSION -or $info.ProductVersion -ne $env:VERSION) {
+            throw "Windows file or product version does not match VERSION"
+          }
+      - name: Run tests
+        run: ctest --test-dir build/${{ matrix.preset }} --output-on-failure --no-tests=error
+      - name: Lint QML
+        if: runner.os == 'Linux'
+        run: cmake --build --preset ${{ matrix.preset }} --target all_qmllint
+      - name: Stage Qt and smoke test the distribution
+        shell: bash
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+          PACKAGE: ${{ needs.version.outputs.package }}
+        run: bash .github/scripts/desktop.sh build/${{ matrix.preset }}
+      - uses: actions/upload-artifact@v4
+        if: needs.version.outputs.package == 'true'
+        with:
+          name: release-${{ runner.os }}
+          path: artifacts/*
+          if-no-files-found: error
+
+  android:
+    needs: version
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install conan==2.25.2 ninja==1.13.0
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: ""
+      - name: Install Android toolchain
+        run: sdkmanager "platform-tools" "platforms;android-36" "build-tools;36.0.0" "ndk;27.2.12479018"
+      - name: Install host Qt tools
+        id: host
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: ${{ env.QT_VERSION }}
+          dir: ${{ runner.temp }}/qt
+          cache: true
+          set-env: false
+      - name: Install Android Qt
+        id: target
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: ${{ env.QT_VERSION }}
+          target: android
+          arch: android_arm64_v8a
+          dir: ${{ runner.temp }}/qt
+          cache: true
+          set-env: false
+      - name: Build and inspect unsigned Release APK
+        env:
+          QT_HOST_PATH: ${{ steps.host.outputs.qt-root-dir }}
+          QT_ANDROID_ROOT: ${{ steps.target.outputs.qt-root-dir }}
+          GRADLE_USER_HOME: ${{ runner.temp }}/gradle-user-home
+          VERSION: ${{ needs.version.outputs.version }}
+          VERSION_CODE: ${{ needs.version.outputs.code }}
+        run: |
+          cmake --preset android-arm64 -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_TOOLCHAIN_FILE="$QT_ANDROID_ROOT/lib/cmake/Qt6/qt.toolchain.cmake" \
+            -DQt6_ROOT="$QT_ANDROID_ROOT" -DQT_HOST_PATH="$QT_HOST_PATH" \
+            -DANDROID_NDK_ROOT="$ANDROID_SDK_ROOT/ndk/27.2.12479018" \
+            -DANDROID_ABI=arm64-v8a -DQT_ANDROID_SDK_BUILD_TOOLS_REVISION=36.0.0 \
+            -DQT_ANDROID_SIGN_APK=OFF
+          cmake --build build/android-arm64 --target apk
+          apk=build/android-arm64/android-build/Underlined.apk
+          bash tests/android-release.sh "$apk"
+          badging=$("$ANDROID_SDK_ROOT/build-tools/36.0.0/aapt2" dump badging "$apk")
+          grep -F "package: name='io.underlined.app' versionCode='$VERSION_CODE' versionName='$VERSION'" <<< "$badging"
+          grep -Fx "native-code: 'arm64-v8a'" <<< "$badging"
+      - name: Sign and verify release APK
+        if: needs.version.outputs.publish == 'true'
+        env:
+          BUILD_CERTIFICATE_BASE64: ${{ secrets.BUILD_CERTIFICATE_BASE64 }}
+          P12_PASSWORD: ${{ secrets.P12_PASSWORD }}
+        run: |
+          set -euo pipefail
+          : "${BUILD_CERTIFICATE_BASE64:?Missing BUILD_CERTIFICATE_BASE64}" "${P12_PASSWORD:?Missing P12_PASSWORD}"
+          umask 077
+          tmp=$(mktemp -d "$RUNNER_TEMP/signing.XXXXXXXX")
+          trap 'rm -f "$tmp/release.p12" "$tmp/password"; rmdir "$tmp"' EXIT
+          printf '%s' "$BUILD_CERTIFICATE_BASE64" | base64 --decode > "$tmp/release.p12"
+          printf '%s' "$P12_PASSWORD" > "$tmp/password"
+          unset BUILD_CERTIFICATE_BASE64 P12_PASSWORD
+          bash packaging/sign-android-release.sh build/android-arm64 "$tmp/release.p12" "$tmp/password"
+      - name: Stage unsigned manual preview
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          mkdir -p build/releases
+          cp build/android-arm64/android-build/Underlined.apk "build/releases/Underlined-$VERSION-arm64-v8a-unsigned.apk"
+      - uses: actions/upload-artifact@v4
+        if: needs.version.outputs.package == 'true'
+        with:
+          name: release-android
+          path: build/releases/*.apk
+          if-no-files-found: error
+
+  release:
+    needs: [version, desktop, android]
+    if: needs.version.outputs.publish == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    concurrency:
+      group: release-${{ needs.version.outputs.version }}
+      cancel-in-progress: false
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          merge-multiple: true
+          path: artifacts
+      - name: Verify archives and compute checksums
+        working-directory: artifacts
+        run: |
+          prefix="Underlined-$VERSION"
+          unzip -tq "$prefix-windows-x64.zip" Underlined.exe
+          unzip -tq "$prefix-macos-arm64.zip" Underlined.app/Contents/MacOS/Underlined
+          tar -tJf "$prefix-linux-x64.tar.xz" ./bin/Underlined
+          unzip -tq "$prefix-arm64-v8a-release.apk" AndroidManifest.xml
+          sha256sum "$prefix"-{windows-x64.zip,macos-arm64.zip,linux-x64.tar.xz,arm64-v8a-release.apk} > SHA256SUMS
+      - name: Publish the tested commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if tag=$(git rev-parse --verify "refs/tags/$VERSION^{commit}" 2>/dev/null) && [[ "$tag" != "$GITHUB_SHA" ]]; then
+            echo "::error::Tag $VERSION already points to another commit"
+            exit 1
+          fi
+          if release=$(gh release view "$VERSION" --json isDraft,targetCommitish); then
+            if [[ $(jq -r .isDraft <<< "$release") == false ]]; then
+              echo "Already published; not replacing any assets."
+              exit 0
+            fi
+            test "$(jq -r .targetCommitish <<< "$release")" = "$GITHUB_SHA"
+          else
+            gh release create "$VERSION" --target "$GITHUB_SHA" --title "$VERSION" --generate-notes --draft
+          fi
+          gh release upload "$VERSION" artifacts/* --clobber
+          gh release edit "$VERSION" --target "$GITHUB_SHA" --draft=false

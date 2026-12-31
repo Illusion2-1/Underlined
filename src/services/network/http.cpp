@@ -1,4 +1,5 @@
 #include "http.h"
+#include <QCoreApplication>
 #include <QTimer>
 
 namespace Http {
@@ -8,7 +9,7 @@ QNetworkReply *send(QNetworkAccessManager &network, QNetworkRequest request, Pol
     // Never forward a credential or request body to a redirected endpoint.
     request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
     if (policy.identifyClient)
-        request.setRawHeader("User-Agent", "Underlined/0.1");
+        request.setRawHeader("User-Agent", "Underlined/" + QCoreApplication::applicationVersion().toLatin1());
     if (policy.idleMs)
         request.setTransferTimeout(policy.idleMs);
     if (!body.isEmpty() && !request.header(QNetworkRequest::ContentTypeHeader).isValid())
