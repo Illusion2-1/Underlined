@@ -61,20 +61,26 @@ jobs:
             libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-keysyms1 \
             libxcb-shape0 libxcb-xinerama0 libxcb-xkb1 libxcb-render-util0 \
             fonts-noto-cjk patchelf xvfb xauth
-      - name: Use the runner's MinGW toolchain
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          "CC=gcc" >> $env:GITHUB_ENV
-          "CXX=g++" >> $env:GITHUB_ENV
-          g++ --version
       - uses: jurplel/install-qt-action@v4
         with:
           version: ${{ env.QT_VERSION }}
           arch: ${{ runner.os == 'Windows' && 'win64_mingw' || '' }}
+          tools: ${{ runner.os == 'Windows' && 'tools_mingw1310,qt.tools.win64_mingw1310' || '' }}
           cache: true
           # aqtinstall 3.3.0 cannot resolve Qt 6.11's Windows repositories.
           aqtsource: "git+https://github.com/miurahr/aqtinstall.git@8c3695d4a4e1ceabf6a74dc6c79681656dc6b74b"
+      - name: Select Qt's MSVCRT MinGW toolchain
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $bin = Split-Path -Parent (Get-Command g++.exe).Source
+          if ($bin -notlike "$env:IQTA_TOOLS\*" -or (& "$bin\g++.exe" -dumpfullversion) -ne '13.1.0') {
+            throw "Expected Qt's MinGW 13.1.0 (MSVCRT), found g++ in $bin"
+          }
+          "CC=$bin\gcc.exe" >> $env:GITHUB_ENV
+          "CXX=$bin\g++.exe" >> $env:GITHUB_ENV
+          "RC=$bin\windres.exe" >> $env:GITHUB_ENV
+          Write-Host "Using MinGW from $bin"
       - name: Configure and build
         run: |
           cmake --preset ${{ matrix.preset }} -DUNDERLINED_DEPLOY_RUNTIME=ON

@@ -3,3 +3,5 @@ Keep application version changes in `VERSION`. Run `GITHUB_OUTPUT=/dev/stdout cm
 For Linux distribution checks, install `patchelf`, configure with `-DUNDERLINED_DEPLOY_RUNTIME=ON`, build, then run `cmake --install build/linux-x64 --prefix "$PWD/build/stage"`. Use `QT_QPA_PLATFORM=xcb QT_QUICK_BACKEND=software xvfb-run -a build/stage/bin/Underlined --smoke-test` without Qt kit environment overrides. The staged package uses the real desktop platform plugins, not the test kit's offscreen plugin.
 
 Check workflow changes with `actionlint .github/workflows/build.yml` and `shellcheck .github/scripts/desktop.sh packaging/sign-android-release.sh tests/android-release.sh`.
+
+Qt 6.11.2 `win64_mingw` uses MinGW 13.1.0 with MSVCRT. Keep its matching Qt tools package in Windows CI; the runner's UCRT toolchain cannot resolve `__imp___argc` from `Qt6EntryPoint`.
