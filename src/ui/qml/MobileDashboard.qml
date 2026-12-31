@@ -41,10 +41,9 @@ ColumnLayout {
                 textFormat: Text.PlainText; wrapMode: Text.Wrap
                 font.pixelSize: MobileStyle.body; color: MobileStyle.ink
             }
-            UsagePanel {
+            MobileUsage {
                 objectName: "usagePanel"
                 Layout.fillWidth: true
-                mobile: true
                 controller: page.controller
             }
         }

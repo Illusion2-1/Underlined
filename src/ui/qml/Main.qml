@@ -1,139 +1,158 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls.Basic
+import QtQuick.Layouts
 
 ApplicationWindow {
     id: root
     required property Controller controller
     required property var desktop
-    width: 870
-    height: 760
-    minimumWidth: 730
-    minimumHeight: 580
+    width: 920; height: 760
+    minimumWidth: 730; minimumHeight: 580
     visible: true
-    color: "#f3f5f9"
+    color: DesktopStyle.paper
     title: "Underlined"
-    font.pixelSize: 14
+    font.pixelSize: DesktopStyle.body
+    readonly property int gutter: width < 800 ? 36 : 48
     property bool editing: false
-    property bool browsingGlossary: false
-    property bool browsingHistory: false
-    readonly property int pageIndex: browsingHistory ? 3 : browsingGlossary ? 2 : editing ? 1 : 0
+    property int browseIndex: 0
+    readonly property int pageIndex: editing ? 3 : browseIndex
     property real slide: pageIndex
+    property real slideStart: 0
+    onPageIndexChanged: slideStart = slide
     Behavior on slide { NumberAnimation { duration: 230; easing.type: Easing.OutCubic } }
     readonly property string uiLanguage: controller.preferences.uiLanguage
     onUiLanguageChanged: Qt.uiLanguage = uiLanguage
     onClosing: Qt.quit()
 
-    header: Rectangle {
-        height: root.height < 690 ? 64 : 78
-        color: "white"
-        Rectangle {
-            width: parent.width
-            height: 1
-            anchors.bottom: parent.bottom
-            color: "#e4e8f0"
+    function go(index: int) {
+        // Change the underlying tab while Settings is active so no third page opens.
+        if (index === 3) {
+            editing = true
+            browseIndex = 0
+        } else {
+            browseIndex = index
+            editing = false
         }
-        Row {
-            anchors { left: parent.left; leftMargin: 36; verticalCenter: parent.verticalCenter }
-            spacing: 12
-            Image {
-                source: "underlined.svg"
-                sourceSize: Qt.size(38, 38)
-            }
-            Text {
-                anchors.verticalCenter: parent.verticalCenter
-                text: "Underlined"; font.pixelSize: 22; font.bold: true
-                font.letterSpacing: -0.7; color: "#1a2035"
-            }
-        }
-        Rectangle {
-            anchors { right: parent.right; rightMargin: 36; verticalCenter: parent.verticalCenter }
-            width: 356; height: 40; radius: 11; color: "#f0f2f7"
-            Rectangle {
-                objectName: "navIndicator"
-                width: 87; height: 32; y: 4; x: 4 + 87 * root.slide
-                radius: 8; color: "white"; border.color: "#e4e7ef"
-            }
-            Row {
-                anchors.centerIn: parent
-                Repeater {
-                    model: [qsTrId("nav.dashboard"), qsTrId("nav.settings"), qsTrId("nav.glossary"), qsTrId("nav.history")]
-                    delegate: AbstractButton {
-                        id: tab
-                        required property string modelData
-                        required property int index
-                        width: 87; height: 34
-                        contentItem: Text {
-                            text: tab.modelData
-                            horizontalAlignment: Text.AlignHCenter
-                            verticalAlignment: Text.AlignVCenter
-                            color: tab.index === root.pageIndex ? "#4e44d7" : "#626b82"
-                            font.pixelSize: 14; font.weight: Font.DemiBold
-                        }
-                        objectName: "tab-" + index
-                        onClicked: {
-                            root.browsingHistory = index === 3
-                            root.browsingGlossary = index === 2
-                            root.editing = index === 1
-                        }
+    }
+    header: Item {
+        height: root.height < 690 ? 60 : 72
+        AbstractButton {
+            anchors { left: parent.left; leftMargin: root.gutter; verticalCenter: parent.verticalCenter }
+            implicitWidth: contentItem.implicitWidth; implicitHeight: 32
+            text: "Underlined"
+            onClicked: root.go(0)
+            contentItem: Row {
+                spacing: 9
+                Image { anchors.verticalCenter: parent.verticalCenter; source: "underlined.svg"; sourceSize: Qt.size(28, 28) }
+                Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: "Underlined"; font.pixelSize: 19; font.weight: Font.DemiBold
+                    font.letterSpacing: -0.6; color: DesktopStyle.ink
+                    PanelControls.Mark {
+                        anchors.fill: parent; anchors.bottomMargin: -2
+                        bleed: 0; weight: 3; line: DesktopStyle.mark
                     }
                 }
+            }
+        }
+        Row {
+            id: nav
+            anchors { right: parent.right; rightMargin: root.gutter; verticalCenter: parent.verticalCenter }
+            spacing: 28
+            component Tab: PanelControls.Action {
+                id: word
+                required property int index
+                font.pixelSize: DesktopStyle.field
+                tab: true
+                selected: index === root.pageIndex
+                background: PanelControls.Mark {
+                    lined: !word.selected && word.hot
+                }
+                onClicked: root.go(index)
+            }
+            Tab { id: home; index: 0; objectName: "tab-home"; text: qsTrId("nav.home") }
+            Tab { id: glossary; index: 1; objectName: "tab-glossary"; text: qsTrId("nav.glossary") }
+            Tab { id: history; index: 2; objectName: "tab-history"; text: qsTrId("nav.history") }
+            Tab { id: settings; index: 3; objectName: "tab-settings"; text: qsTrId("nav.settings") }
+        }
+        PanelControls.Mark {
+            objectName: "navIndicator"
+            readonly property list<Item> tabs: [home, glossary, history, settings]
+            readonly property Item start: tabs[Math.floor(root.slide)]
+            readonly property Item end: tabs[Math.ceil(root.slide)]
+            readonly property real fraction: root.slide % 1
+            x: nav.x + start.x + (end.x - start.x) * fraction - 3
+            width: start.width + (end.width - start.width) * fraction + 6
+            anchors.verticalCenter: nav.verticalCenter
+            height: 26; bleed: 0; filled: true
+            Rectangle {
+                anchors { right: parent.right; verticalCenter: parent.verticalCenter }
+                width: 2; height: parent.height + 6; color: DesktopStyle.ink
             }
         }
     }
 
     Item {
         id: pages
-        anchors { fill: parent; topMargin: root.height < 690 ? 12 : 22; bottomMargin: root.height < 690 ? 10 : 18 }
+        anchors { fill: parent; topMargin: root.height < 690 ? 8 : 16; bottomMargin: root.height < 690 ? 14 : 26 }
         clip: true
+        readonly property real pageWidth: width - 2 * root.gutter
+        // Normalize the indicator's remaining travel, even when interrupted mid-slide.
+        readonly property real distance: Math.abs(root.pageIndex - root.slideStart)
+        readonly property real remaining: distance ? (root.pageIndex - root.slide) / distance : 0
+        opacity: 1 - Math.abs(remaining)
+        function offset(index: int): real { return root.gutter + (index === root.pageIndex ? 16 * remaining : 0) }
         Dashboard {
             objectName: "dashboard"
-            x: 36 - pages.width * root.slide
-            width: pages.width - 72
-            height: pages.height
-            visible: root.slide < 1 || root.pageIndex === 0
-            enabled: root.pageIndex === 0
+            x: pages.offset(0); width: pages.pageWidth; height: pages.height
+            visible: root.pageIndex === 0
+            enabled: visible
             controller: root.controller
             desktop: root.desktop
-            onConfigure: root.editing = true
+            settingsDirty: prefs.dirty
+            onConfigure: model => {
+                prefs.section = Preferences.General
+                if (model)
+                    prefs.preselect("", model)
+                root.go(3)
+            }
+            onShowHistory: {
+                root.go(2)
+                historyPanel.showLatest()
+            }
             onStartCapture: ocr => {
                 root.showMinimized()
                 root.desktop.begin(ocr)
             }
+        }
+        GlossaryPanel {
+            objectName: "glossaryPanel"
+            x: pages.offset(1); width: pages.pageWidth; height: pages.height
+            visible: root.pageIndex === 1
+            enabled: visible
+            controller: root.controller
+        }
+        HistoryPanel {
+            id: historyPanel
+            objectName: "historyPanel"
+            x: pages.offset(2); width: pages.pageWidth; height: pages.height
+            visible: root.pageIndex === 2
+            enabled: visible
+            controller: root.controller
         }
         Preferences {
             id: prefs
             onImportLink: setup.pasteLink()
             objectName: "preferences"
             shortcutPanel: ShortcutSettings { desktop: root.desktop }
-            x: 36 + pages.width * (1 - root.slide)
-            width: pages.width - 72
-            height: pages.height
-            visible: (root.slide > 0 && root.slide < 2) || root.editing
-            enabled: root.editing
+            x: pages.offset(3); width: pages.pageWidth; height: pages.height
+            visible: root.pageIndex === 3
+            enabled: visible
             controller: root.controller
             onSaved: root.editing = false
         }
-        GlossaryPanel {
-            objectName: "glossaryPanel"
-            x: 36 + pages.width * (2 - root.slide)
-            width: pages.width - 72
-            height: pages.height
-            visible: (root.slide > 1 && root.slide < 3) || root.browsingGlossary
-            enabled: root.browsingGlossary
-            controller: root.controller
-        }
-        HistoryPanel {
-            objectName: "historyPanel"
-            x: 36 + pages.width * (3 - root.slide)
-            width: pages.width - 72
-            height: pages.height
-            visible: root.slide > 2 || root.browsingHistory
-            enabled: root.browsingHistory
-            controller: root.controller
-        }
     }
-
     Setup {
         id: setup
         controller: root.controller
@@ -147,19 +166,22 @@ ApplicationWindow {
         target: root.controller
         function onChatGptWelcome() { welcome.open() }
     }
-    Dialog {
+    PanelControls.Sheet {
         id: welcome
-        parent: Overlay.overlay
-        anchors.centerIn: parent
-        modal: true
-        width: 370
-        title: qsTrId("chatgpt.using")
-        contentItem: Text {
-            text: qsTrId("chatgpt.welcome")
-            wrapMode: Text.Wrap; color: "#475571"; font.pixelSize: 14
-        }
-        footer: DialogButtonBox {
-            Button { text: qsTrId("chatgpt.gotIt"); onClicked: welcome.close() }
+        contentItem: ColumnLayout {
+            spacing: 20
+            Text {
+                text: qsTrId("chatgpt.using")
+                font.pixelSize: DesktopStyle.prose; font.weight: Font.DemiBold; color: DesktopStyle.ink
+            }
+            Text {
+                Layout.fillWidth: true; text: qsTrId("chatgpt.welcome")
+                wrapMode: Text.Wrap; color: DesktopStyle.soft; font.pixelSize: DesktopStyle.body
+            }
+            PanelControls.Action {
+                Layout.alignment: Qt.AlignRight
+                primary: true; text: qsTrId("chatgpt.gotIt"); onClicked: welcome.close()
+            }
         }
     }
 }

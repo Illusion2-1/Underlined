@@ -82,6 +82,14 @@ QVariantList HistoryFlow::entries() const
     return rows;
 }
 
+QVariantMap HistoryFlow::latest() const
+{
+    const auto entry = store->latest();
+    if (!entry)
+        return {};
+    return {{"source", entry->source}, {"translation", entry->translation}};
+}
+
 void HistoryFlow::invalidateSearch()
 {
     session.dismiss();

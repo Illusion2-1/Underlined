@@ -11,20 +11,44 @@ ColumnLayout {
     Layout.fillWidth: true
     spacing: 8
 
-    component SenseField: TextField {
+    component SenseField: PanelControls.Field {
         id: input
+        mobile: senses.mobile
         Layout.fillWidth: true; Layout.preferredWidth: 1
         implicitHeight: senses.mobile ? 52 : 38
-        leftPadding: 12; rightPadding: 12
-        font.pixelSize: senses.mobile ? MobileStyle.body : 14
-        color: senses.mobile ? MobileStyle.ink : "#202a42"
+        leftPadding: senses.mobile ? 12 : 0; rightPadding: leftPadding
+        font.pixelSize: senses.mobile ? MobileStyle.body : DesktopStyle.field
+        color: DesktopStyle.ink
         placeholderTextColor: MobileStyle.hint
         onTextEdited: senses.dirty = true
         onActiveFocusChanged: if (activeFocus) senses.reveal()
-        background: Rectangle {
-            radius: senses.mobile ? 12 : 9
-            color: senses.mobile ? MobileStyle.paper : "#f9fafe"
+        Rectangle {
+            visible: senses.mobile; anchors.fill: parent; z: -1
+            radius: 12; color: MobileStyle.paper
             border.color: input.activeFocus ? MobileStyle.accent : MobileStyle.line
+        }
+    }
+
+    component SenseAction: Loader {
+        id: action
+        property string text
+        property bool danger
+        signal clicked()
+        sourceComponent: senses.mobile ? mobileButton : desktopButton
+        Component {
+            id: mobileButton
+            Button {
+                flat: true; implicitHeight: 44
+                text: action.text; palette.windowText: action.danger ? MobileStyle.danger : MobileStyle.accent
+                onClicked: action.clicked()
+            }
+        }
+        Component {
+            id: desktopButton
+            PanelControls.Action {
+                text: action.text; danger: action.danger
+                onClicked: action.clicked()
+            }
         }
     }
 
@@ -47,13 +71,12 @@ ColumnLayout {
     RowLayout {
         Text {
             Layout.fillWidth: true; text: qsTrId("glossary.meaning")
-            color: MobileStyle.soft; font.pixelSize: senses.mobile ? 14 : 13
+            color: MobileStyle.soft; font.pixelSize: senses.mobile ? 14 : DesktopStyle.small
         }
-        Button {
+        SenseAction {
             objectName: "addSense"
-            flat: true; enabled: rows.count < 4
-            implicitHeight: senses.mobile ? 44 : 30
-            text: qsTrId("glossary.addSense"); palette.windowText: MobileStyle.accent
+            enabled: rows.count < 4
+            text: qsTrId("glossary.addSense")
             onClicked: {
                 rows.append({meaning: "", translation: ""})
                 senses.dirty = true
@@ -73,7 +96,7 @@ ColumnLayout {
             required property string meaning
             required property string translation
             Layout.fillWidth: true
-            Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: MobileStyle.line }
+            Rectangle { visible: senses.mobile; Layout.fillWidth: true; implicitHeight: 1; color: MobileStyle.line }
             SenseField {
                 objectName: "senseMeaning-" + row.index
                 maximumLength: 240; text: row.meaning
@@ -90,10 +113,10 @@ ColumnLayout {
                     placeholderText: qsTrId("glossary.otherTranslation")
                     onTextChanged: if (row.index >= 0 && text !== row.translation) rows.setProperty(row.index, "translation", text)
                 }
-                Button {
-                    flat: true; implicitHeight: senses.mobile ? 44 : 36
+                SenseAction {
                     objectName: "removeSense-" + row.index
-                    text: qsTrId("glossary.removeSense"); palette.windowText: MobileStyle.danger
+                    danger: true
+                    text: qsTrId("glossary.removeSense")
                     onClicked: { senses.dirty = true; rows.remove(row.index) }
                 }
             }

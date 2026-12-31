@@ -23,42 +23,31 @@ ColumnLayout {
         mobile: panel.mobile
         textFormat: Text.PlainText
         font.pixelSize: mobile ? MobileStyle.body : 13; lineHeight: 1.2
-        color: mobile ? MobileStyle.soft : "#586681"
+        color: mobile ? MobileStyle.soft : DesktopStyle.soft
     }
-    component Action: Button {
-        flat: true
-        font.pixelSize: 13
-        palette.buttonText: "#5149dd"
-        implicitHeight: 30
-    }
+    component Action: PanelControls.Action { font.pixelSize: 13 }
     component Choice: SettingsControls.Picker {
         mobile: panel.mobile
         choicePopup: panel.choicePopup
-        background: Rectangle { radius: 9; color: "#f9fafe"; border.color: "#dfe4ef" }
     }
     SettingsControls.Header { visible: panel.mobile && panel.multipleGroups; text: "ChatGPT" }
     RowLayout {
         visible: !panel.mobile
-        Text { text: "ChatGPT"; color: "#202a42"; font.pixelSize: 17; font.bold: true }
-        Item { Layout.fillWidth: true }
+        Text { text: "ChatGPT"; color: DesktopStyle.ink; font.pixelSize: 17; font.weight: Font.DemiBold }
+        spacing: 12
         Text {
             text: panel.translates && panel.defines ? qsTrId("settings.shared")
                   : panel.translates ? qsTrId("settings.translation") : qsTrId("settings.definition")
-            color: "#5149dd"; font.pixelSize: 12
+            color: DesktopStyle.soft; font.pixelSize: 13
         }
     }
     Note {
         visible: !panel.mobile || !panel.connection.signedIn
         text: panel.mobile ? qsTrId("mobile.plan") : qsTrId("chatgpt.plan")
     }
-    Note {
-        visible: !panel.mobile && panel.registered
-        text: qsTrId("chatgpt.account")
-        font.weight: Font.Medium
-    }
     Choice {
         id: picker
-        heading: qsTrId("mobile.account")
+        heading: panel.mobile ? qsTrId("mobile.account") : qsTrId("chatgpt.account")
         reselect: true
         objectName: "chatGptAccounts"
         visible: panel.registered
@@ -107,13 +96,14 @@ ColumnLayout {
         visible: !panel.connection.busy && !panel.connection.enabled
         Layout.fillWidth: true
         Layout.margins: panel.mobile ? MobileStyle.gutter : 0
+        Layout.maximumWidth: panel.mobile ? Infinity : contentItem.implicitWidth + 36
         implicitHeight: panel.mobile ? 48 : 42
         text: panel.connection.signedIn ? qsTrId("chatgpt.enable") : qsTrId("chatgpt.continue")
         contentItem: Text {
             text: login.text; font.pixelSize: panel.mobile ? MobileStyle.body : 14; color: "white"; font.weight: Font.DemiBold
             horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter
         }
-        background: Rectangle { radius: panel.mobile ? 24 : 12; color: login.down ? "#343434" : "#101010" }
+        background: Rectangle { radius: panel.mobile ? 24 : 0; color: login.down ? "#343434" : "#101010" }
         onClicked: panel.controller.signInChatGpt(panel.registered ? picker.currentIndex : -1, !!panel.connection.signedIn)
     }
     RowLayout {
@@ -136,7 +126,7 @@ ColumnLayout {
     }
     RowLayout {
         visible: !panel.mobile && !!panel.connection.enabled
-        Note { text: qsTrId("settings.model"); font.weight: Font.Medium }
+        Item { Layout.fillWidth: true }
         Action {
             enabled: !panel.connection.busy
             text: qsTrId("quota.refresh")
@@ -179,16 +169,16 @@ ColumnLayout {
         visible: !panel.mobile && !!panel.connection.signedIn
         Note {
             text: panel.connection.enabled ? qsTrId("chatgpt.using") : ""
-            color: "#187561"
+            color: DesktopStyle.done
         }
         Action {
-            text: qsTrId("chatgpt.manage")
+            text: qsTrId("chatgpt.manageUsage")
             onClicked: panel.controller.manageChatGptUsage()
         }
     }
     Note {
         visible: !!panel.connection.error || !!panel.connection.limited
         text: panel.connection.limited ? qsTrId("chatgpt.limit") : panel.connection.error || ""
-        color: panel.mobile ? MobileStyle.danger : "#bd4f30"
+        color: panel.mobile ? MobileStyle.danger : DesktopStyle.danger
     }
 }

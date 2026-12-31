@@ -2,22 +2,21 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls.Basic
 
-TextField {
+PanelControls.Field {
     id: search
     required property var options
-    property bool mobile: false
     objectName: "languageSearch"
     placeholderText: qsTrId("language.search")
     Accessible.name: placeholderText
     implicitHeight: mobile ? 46 : 36
-    leftPadding: 12
+    leftPadding: mobile ? 12 : 0
     rightPadding: clearButton.visible ? clearButton.width : leftPadding
-    font.pixelSize: mobile ? MobileStyle.body : 14
+    font.pixelSize: mobile ? MobileStyle.body : DesktopStyle.field
     color: MobileStyle.ink
     placeholderTextColor: MobileStyle.hint
-    background: Rectangle {
-        radius: search.mobile ? 14 : 8
-        color: search.mobile ? MobileStyle.ground : "#f9fafe"
+    Rectangle {
+        visible: search.mobile; anchors.fill: parent; z: -1
+        radius: 14; color: MobileStyle.ground
         border.color: search.activeFocus ? MobileStyle.accent : MobileStyle.line
     }
     ToolButton {
@@ -28,7 +27,7 @@ TextField {
         text: "\u00d7"
         font.pixelSize: 20
         background: Rectangle {
-            radius: width / 2
+            radius: search.mobile ? width / 2 : 0
             color: clearButton.down || clearButton.visualFocus ? MobileStyle.pressed : "transparent"
         }
         Accessible.name: qsTrId("mobile.clear")

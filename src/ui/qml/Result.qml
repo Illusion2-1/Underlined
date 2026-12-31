@@ -19,10 +19,10 @@ Window {
     readonly property bool preview: answer.preview
     property bool moved: false
     property size manualSize: Qt.size(0, 0)
-    readonly property size minimum: Qt.size(280, Math.max(128, 96 + result.progressHeight + (preview ? 32 : 0)))
+    readonly property size minimum: Qt.size(280, Math.max(112, 80 + result.progressHeight + (preview ? 32 : 0)))
     readonly property size preferred: Qt.size(manualSize.width || 374,
-        Math.max(minimum.height, manualSize.height || 96 + Math.min(310, Math.ceil(result.implicitHeight))))
-    property rect frame: Qt.rect(0, 0, 374, 128)
+        Math.max(minimum.height, manualSize.height || 80 + Math.min(330, Math.ceil(result.implicitHeight))))
+    property rect frame: Qt.rect(0, 0, 374, 112)
     function place(dx = 0, dy = 0, edges = 0) {
         frame = desktop.place(popup, preferred, minimum, moved, Qt.point(dx, dy), edges)
     }
@@ -52,9 +52,13 @@ Window {
         id: card
         x: popup.frame.x; y: popup.frame.y
         width: popup.frame.width; height: popup.frame.height
-        color: "#ffffff"; radius: 15; border.color: "#c7cce0"
-        MouseArea {
-            width: actions.x; height: 46
+        color: DesktopStyle.paper; border.color: DesktopStyle.edge
+        PanelControls.Trace {
+            width: parent.width
+            running: popup.answer.active && !popup.answer.complete && !popup.error
+            color: popup.error ? DesktopStyle.danger : DesktopStyle.line
+        }
+        component MoveHandle: MouseArea {
             cursorShape: pressed ? Qt.ClosedHandCursor : Qt.OpenHandCursor
             property point grabPoint
             property bool systemMove: false
@@ -70,57 +74,77 @@ Window {
                     popup.place(mouse.x - grabPoint.x, mouse.y - grabPoint.y)
                 }
             }
-            Text {
-                x: 16; y: 16; width: parent.width - 24; height: 22
-                elide: Text.ElideRight
-                verticalAlignment: Text.AlignVCenter
-                text: popup.error ? qsTrId("result.error") : popup.preview ? qsTrId("result.preview")
-                      : popup.dictionary ? qsTrId("result.dictionary") : qsTrId("result.translation")
-                color: popup.error ? "#bd4f30" : "#5149dd"; font.pixelSize: 14; font.bold: true
-            }
+        }
+        MoveHandle { width: parent.width; height: 26 }
+        component View: PanelControls.Action {
+            required property bool dictionary
+            visible: popup.switchable && (tab || popup.dictionary !== dictionary)
+            Layout.maximumWidth: footer.viewWidth
+            tab: footer.tabs; selected: tab && popup.dictionary === dictionary
+            font.pixelSize: footer.wordSize
+            text: dictionary ? qsTrId("result.dictionary") : qsTrId("result.translation")
+            onClicked: if (!selected) popup.controller.toggle()
         }
         RowLayout {
-            id: actions
-            anchors { right: parent.right; top: parent.top; margins: 16 }
-            height: 22
-            AbstractButton {
+            id: footer
+            readonly property bool narrow: card.width < 324
+            readonly property int wordSize: narrow && manage.visible && retry.visible ? 11 : 13
+            function actionWidth(button: AbstractButton): int {
+                return button.visible ? Math.max(button.Layout.minimumWidth, Math.ceil(button.implicitWidth)) + spacing : 0
+            }
+            readonly property real viewWidth: Math.max(0, width - closeButton.implicitWidth - 2 * spacing
+                - actionWidth(copy) - actionWidth(manage) - actionWidth(retry))
+            readonly property bool tabs: Math.ceil(translation.implicitWidth) + spacing
+                                         + Math.ceil(definition.implicitWidth) <= viewWidth
+            anchors {
+                left: parent.left; leftMargin: narrow ? 12 : 20
+                right: parent.right; rightMargin: 12; bottom: parent.bottom
+            }
+            spacing: narrow || manage.visible ? 8 : 12
+            height: 44
+            View { id: translation; objectName: "viewTranslation"; dictionary: false }
+            View { id: definition; objectName: "viewDictionary"; dictionary: true }
+            Text {
+                visible: !popup.switchable
+                Layout.maximumWidth: footer.viewWidth
+                wrapMode: Text.WordWrap; maximumLineCount: 2; elide: Text.ElideRight
+                text: popup.error ? qsTrId("result.error") : popup.preview ? qsTrId("result.preview")
+                      : popup.dictionary ? qsTrId("result.dictionary") : qsTrId("result.translation")
+                color: popup.error ? DesktopStyle.danger : DesktopStyle.soft
+                font.pixelSize: footer.wordSize
+            }
+            MoveHandle { Layout.fillWidth: true; Layout.fillHeight: true }
+            PanelControls.Action {
+                id: copy
                 objectName: "copyResult"
-                implicitWidth: 32; implicitHeight: 28
                 visible: popup.answer.complete
-                contentItem: Text {
-                    text: qsTrId("result.copy"); font.pixelSize: 12; color: "#69738a"
-                    verticalAlignment: Text.AlignVCenter
-                }
+                text: qsTrId("result.copy"); font.pixelSize: footer.wordSize
                 onClicked: popup.controller.copy(result.plainText())
             }
-            Button {
+            PanelControls.Action {
+                id: manage
                 visible: popup.error && !!popup.controller.chatgpt.limited &&
                          (popup.dictionary ? popup.controller.preferences.dictionaryChatGpt
                                            : popup.controller.preferences.translationChatGpt)
-                text: qsTrId("chatgpt.manage")
-                font.pixelSize: 12
+                text: qsTrId("chatgpt.manageUsage"); font.pixelSize: footer.wordSize
                 onClicked: popup.controller.manageChatGptUsage()
             }
-            AbstractButton {
+            PanelControls.Action {
                 id: retry
                 objectName: "retry"
                 visible: popup.retryable
-                implicitWidth: 28; implicitHeight: 28
-                text: qsTrId("result.retry")
-                ToolTip.visible: hovered
-                ToolTip.delay: 400
-                ToolTip.text: text
-                background: Rectangle { radius: 7; color: retry.hovered ? "#eeedff" : "transparent" }
-                contentItem: Text {
-                    text: "↻"; font.pixelSize: 20; color: retry.down ? "#3930af" : "#5149dd"
-                    horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter
-                }
+                Layout.minimumWidth: 28
+                text: qsTrId("result.retry"); font.pixelSize: footer.wordSize
                 onClicked: popup.controller.retry()
             }
             AbstractButton {
-                implicitWidth: 22; implicitHeight: 28
+                id: closeButton
+                implicitWidth: 28; implicitHeight: 28
+                focusPolicy: Qt.StrongFocus
+                Accessible.name: qsTrId("mobile.close")
+                background: PanelControls.Mark { visible: closeButton.visualFocus }
                 contentItem: Text {
-                    text: "×"; font.pixelSize: 21; color: "#525f7d"
+                    text: "×"; font.pixelSize: 20; color: DesktopStyle.soft
                     horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter
                 }
                 onClicked: popup.controller.dismiss()
@@ -130,15 +154,10 @@ Window {
             id: result
             answer: popup.answer
             // Align the painted viewport, including the Wayland card offset.
-            x: Math.round((card.x + 17) * deviceScale) / deviceScale - card.x
-            y: Math.round((card.y + 48) * deviceScale) / deviceScale - card.y
-            width: parent.width - 34
-            height: parent.height - 96
-        }
-        Text {
-            x: 17; y: parent.height - 32; color: "#6b758e"; font.pixelSize: 12
-            width: parent.width - 48; elide: Text.ElideRight
-            text: popup.switchable ? (popup.dictionary ? qsTrId("result.back") : qsTrId("result.more")) : qsTrId("result.close")
+            x: Math.round((card.x + 20) * deviceScale) / deviceScale - card.x
+            y: Math.round((card.y + 26) * deviceScale) / deviceScale - card.y
+            width: parent.width - 40
+            height: parent.height - 80
         }
         TapHandler {
             acceptedButtons: Qt.RightButton
@@ -178,8 +197,8 @@ Window {
         ResizeHandle { edges: Qt.BottomEdge | Qt.LeftEdge }
         ResizeHandle {
             edges: Qt.BottomEdge | Qt.RightEdge
-            Rectangle { x: 0; y: 4; width: 12; height: 2; radius: 1; rotation: -45; color: "#abb3cb" }
-            Rectangle { x: 6; y: 8; width: 7; height: 2; radius: 1; rotation: -45; color: "#abb3cb" }
+            Rectangle { x: 5; y: 12; width: 9; height: 2; color: DesktopStyle.faint }
+            Rectangle { x: 12; y: 5; width: 2; height: 9; color: DesktopStyle.faint }
         }
     }
 }

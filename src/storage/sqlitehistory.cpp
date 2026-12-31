@@ -63,6 +63,19 @@ bool SqliteHistory::record(const QString &source, const QString &translation,
 
 QList<HistoryEntry> SqliteHistory::entries(const QString &target) const
 {
+    return select(target, false);
+}
+
+std::optional<HistoryEntry> SqliteHistory::latest() const
+{
+    const auto rows = select({}, true);
+    if (rows.isEmpty())
+        return std::nullopt;
+    return rows.first();
+}
+
+QList<HistoryEntry> SqliteHistory::select(const QString &target, bool latestOnly) const
+{
     QList<HistoryEntry> rows;
     if (!ready)
         return rows;
@@ -71,7 +84,10 @@ QList<HistoryEntry> SqliteHistory::entries(const QString &target) const
     QString sql = "SELECT id,source,translation,lang,target,stamp FROM history";
     if (!target.isEmpty())
         sql += " WHERE target=?";
-    query.prepare(sql + " ORDER BY stamp DESC, id DESC");
+    sql += " ORDER BY stamp DESC, id DESC";
+    if (latestOnly)
+        sql += " LIMIT 1";
+    query.prepare(sql);
     if (!target.isEmpty())
         query.addBindValue(target);
     if (query.exec()) {

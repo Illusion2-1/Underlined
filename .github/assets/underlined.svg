@@ -72,16 +72,21 @@
     <text x="170" y="163" fill="#fff" font-family="Arial, Helvetica, sans-serif" font-size="68" font-weight="bold" letter-spacing="-3">Underlined</text>
 
     <!-- The ship's name comes from examples/glossary.json. -->
-    <rect x="604" y="51" width="350" height="53" rx="7" fill="#7df3d1"/>
+    <path fill="#7df3d1" d="M604 51H954V104H604Z"/>
+    <path fill="#4b42d4" d="M604 100H954V104H604Z"/>
     <text x="779" y="88" text-anchor="middle" textLength="314" lengthAdjust="spacingAndGlyphs" font-family="Georgia, 'Times New Roman', serif" font-size="36" fill="#141939"><tspan font-style="italic">Eos</tspan> slipped into orbit.</text>
     <g transform="translate(680 124)" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif">
-      <rect width="375" height="150" rx="18" fill="#fff" stroke="#c7cce0" filter="url(#shadow)"/>
-      <text x="22" y="36" fill="#5149dd" font-size="20" font-weight="bold">译文</text>
-      <text x="270" y="35" fill="#69738a" font-size="17">复制</text>
-      <path d="M334 20l13 13m-13 0 13-13" stroke="#525f7d" stroke-width="2" stroke-linecap="round"/>
-      <text x="22" y="84" fill="#19233f" font-size="30" font-weight="500">曙光号悄然入轨。</text>
-      <text x="22" y="126" fill="#6b758e" font-size="17">右键查看完整释义</text>
-      <path d="M351 139l13-13m-5 13 5-5" stroke="#abb3cb" stroke-width="2" stroke-linecap="round"/>
+      <path d="M0 0H375V150H0Z" fill="#fff" stroke="#c4c5d0" filter="url(#shadow)"/>
+      <path d="M0 0H375V5H0Z" fill="#4b42d4"/>
+      <text x="26" y="68" fill="#17182b" font-size="30" font-weight="500">曙光号悄然入轨。</text>
+      <path fill="#7df3d1" d="M22 105H64V131H22Z"/>
+      <path fill="#4b42d4" d="M22 129H64V131.5H22ZM286 129H328V131.5H286Z"/>
+      <g font-size="17">
+        <text x="26" y="124" fill="#17182b" font-weight="600">译文</text>
+        <text x="84" y="124" fill="#5f6275">词典释义</text>
+        <text x="290" y="124" fill="#17182b" font-weight="600">复制</text>
+      </g>
+      <path d="M342 111l13 13m-13 0 13-13" stroke="#5f6275" stroke-width="2"/>
     </g>
     <path d="M943 91 948 134 959 122 969 140 978 135 968 117 985 115Z" fill="#131833" stroke="#fff" stroke-width="3" stroke-linejoin="round"/>
   </g>

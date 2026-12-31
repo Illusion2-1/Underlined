@@ -29,14 +29,13 @@ ColumnLayout {
     Text {
         visible: !panel.mobile
         text: qsTrId("vector.service")
-        color: "#202a42"; font.pixelSize: 17; font.bold: true
+        color: DesktopStyle.ink; font.pixelSize: 17; font.weight: Font.DemiBold
         Layout.bottomMargin: 4
     }
-    SettingsControls.Caption { visible: !panel.mobile; text: qsTrId("settings.baseUrl").arg(qsTrId("vector.service")) }
     SettingsControls.Input {
         id: address
         editor: panel.editor
-        heading: qsTrId("mobile.url")
+        heading: panel.mobile ? qsTrId("mobile.url") : qsTrId("settings.baseUrl").arg(qsTrId("vector.service"))
         field.objectName: "vectorBaseUrl"
         field.placeholderText: "https://api.example.com/v1"
         text: panel.editor.config.vectorBaseUrl
@@ -48,7 +47,6 @@ ColumnLayout {
         actions: panel.actions
         removalLabel: qsTrId("vector.service")
     }
-    SettingsControls.Caption { visible: !panel.mobile; text: qsTrId("vector.embedding") }
     SettingsControls.Input {
         id: embedding
         editor: panel.editor
@@ -57,7 +55,6 @@ ColumnLayout {
         field.placeholderText: qsTrId("settings.modelId")
         text: panel.editor.config.embeddingModel
     }
-    SettingsControls.Caption { visible: !panel.mobile; text: qsTrId("vector.rerank") }
     SettingsControls.Input {
         id: rerank
         editor: panel.editor
@@ -67,10 +64,12 @@ ColumnLayout {
         text: panel.editor.config.rerankModel
     }
     SettingsControls.Hint {
+        indented: true
         mobile: panel.mobile
         text: qsTrId("vector.apiHint")
     }
     SettingsControls.Hint {
+        indented: true
         visible: panel.mobile && !panel.editor.config.storeAvailable
         mobile: true
         text: qsTrId("mobile.noStore")

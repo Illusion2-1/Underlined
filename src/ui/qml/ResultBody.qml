@@ -42,7 +42,7 @@ Item {
         height: Math.max(0, result.height - result.progressHeight)
         contentHeight: words.entries.length ? words.height : result.painted ? body.implicitHeight : message.implicitHeight
         clip: true; boundsBehavior: Flickable.StopAtBounds
-        ScrollBar.vertical: ScrollBar { interactive: !result.mobile }
+        ScrollBar.vertical: PanelControls.Bar { mobile: result.mobile; interactive: !mobile }
         DictionaryView {
             id: words
             mobile: result.mobile
@@ -85,9 +85,9 @@ Item {
             textFormat: Text.PlainText; wrapMode: Text.Wrap
             Accessible.role: Accessible.StaticText
             Accessible.name: text
-            font.pixelSize: !result.mobile ? 16 : result.answer.error ? MobileStyle.title : result.readingSize
+            font.pixelSize: !result.mobile ? DesktopStyle.title : result.answer.error ? MobileStyle.title : result.readingSize
             lineHeight: result.mobile ? 1.45 : 1.35
-            color: !result.mobile ? "#19233f" : result.answer.error ? MobileStyle.danger
+            color: !result.mobile ? DesktopStyle.ink : result.answer.error ? MobileStyle.danger
                  : result.answer.complete || result.answer.preview ? MobileStyle.ink : MobileStyle.hint
         }
     }
@@ -104,7 +104,7 @@ Item {
                 required property int index
                 width: activity.width
                 text: result.answer.progress[index] || ""; textFormat: Text.PlainText
-                color: "#69758a"; font.pixelSize: 13
+                color: DesktopStyle.soft; font.pixelSize: 13
                 elide: Text.ElideRight
             }
         }

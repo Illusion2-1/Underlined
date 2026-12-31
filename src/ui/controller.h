@@ -19,6 +19,7 @@ class Controller final : public QObject
     Q_PROPERTY(QVariantMap glossaryStatus READ glossaryStatus NOTIFY glossaryStatusChanged)
     Q_PROPERTY(QVariantMap preferences READ preferences NOTIFY settingsChanged)
     Q_PROPERTY(QVariantMap historySettings READ historySettings NOTIFY historyChanged)
+    Q_PROPERTY(QVariantMap latestTranslation READ latestTranslation NOTIFY historyChanged)
     Q_PROPERTY(QVariantMap lastHistoryCall READ lastHistoryCall NOTIFY historyCallChanged)
     Q_PROPERTY(QStringList logLevels READ logLevels CONSTANT)
     Q_PROPERTY(QString logLevel READ logLevel NOTIFY logLevelChanged)
@@ -41,6 +42,7 @@ public:
     Q_INVOKABLE void refreshQuota();
     QVariantMap preferences() const;
     QVariantMap historySettings() const { return history.settings(); }
+    QVariantMap latestTranslation() const { return history.latest(); }
     QVariantMap lastHistoryCall() const { return history.lastCall(); }
     Q_INVOKABLE void previewHistory(const QString &query) { history.preview(query); }
     Q_INVOKABLE QVariantList historyEntries() const { return history.entries(); }

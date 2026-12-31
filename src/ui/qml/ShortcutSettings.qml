@@ -1,6 +1,5 @@
 pragma ComponentBehavior: Bound
 import QtQuick
-import QtQuick.Controls.Basic
 import QtQuick.Layouts
 
 ColumnLayout {
@@ -17,50 +16,41 @@ ColumnLayout {
 
     Text {
         text: page.desktop.shortcuts[2]
-        font.pixelSize: 15; font.weight: Font.DemiBold; color: "#202a42"
+        font.pixelSize: 15; font.weight: Font.DemiBold; color: DesktopStyle.ink
     }
     Repeater {
         model: [qsTrId("capture.text"), qsTrId("capture.ocr")]
-        delegate: Rectangle {
+        delegate: RowLayout {
             id: row
             required property int index
             required property string modelData
             Layout.fillWidth: true
-            implicitHeight: 58; radius: 10
-            color: "#f6f7fc"
+            spacing: 0; Layout.preferredHeight: 40
             Text {
-                anchors { left: parent.left; leftMargin: 16; verticalCenter: parent.verticalCenter }
+                Layout.preferredWidth: DesktopStyle.label
                 text: row.modelData
-                color: "#202a42"; font.pixelSize: 15
+                color: DesktopStyle.ink; font.pixelSize: 15
             }
             Text {
                 objectName: "binding-" + row.index
-                anchors { right: parent.right; rightMargin: 16; verticalCenter: parent.verticalCenter }
                 text: page.desktop.shortcuts[row.index]
-                color: "#5149dd"; font.pixelSize: 15; font.weight: Font.DemiBold
+                color: DesktopStyle.ink; font.pixelSize: DesktopStyle.title; font.weight: Font.DemiBold
             }
         }
     }
     Text {
         Layout.fillWidth: true
         wrapMode: Text.Wrap; font.pixelSize: 14; lineHeight: 1.3
-        color: page.failed ? "#bd4f30" : "#68738a"
+        color: page.failed ? DesktopStyle.danger : DesktopStyle.soft
         text: page.failed ? qsTrId("shortcuts.openFailed")
               : page.kde ? qsTrId("shortcuts.kdeHint")
               : page.desktop.shortcutEditor === "portal" ? qsTrId("shortcuts.portalHint")
               : qsTrId("shortcuts.fixed")
     }
-    AbstractButton {
-        id: configure
+    PanelControls.Action {
         objectName: "configureShortcuts"
         visible: page.desktop.shortcutEditor.length > 0
-        implicitHeight: 40; implicitWidth: contentItem.implicitWidth + 32
-        background: Rectangle { radius: 9; color: configure.down ? "#dcd9fc" : "#eceafe" }
-        contentItem: Text {
-            text: page.kde ? qsTrId("shortcuts.kde") : qsTrId("shortcuts.system")
-            font.pixelSize: 14; font.bold: true; color: "#5149dd"
-            horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter
-        }
+        text: page.kde ? qsTrId("shortcuts.kde") : qsTrId("shortcuts.system")
         onClicked: {
             page.failed = false
             page.desktop.configureShortcuts()

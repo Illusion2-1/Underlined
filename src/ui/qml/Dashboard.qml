@@ -7,208 +7,219 @@ Flickable {
     id: page
     required property Controller controller
     required property var desktop
-    signal configure()
+    property bool settingsDirty: false
+    signal configure(string model)
+    signal showHistory()
     signal startCapture(bool ocr)
     boundsBehavior: Flickable.StopAtBounds
     contentWidth: width
     contentHeight: body.height
-    ScrollBar.vertical: ScrollBar {}
-    readonly property bool compact: height < 625
+    ScrollBar.vertical: PanelControls.Bar {}
+    readonly property bool compact: height < 560
     readonly property var config: controller.preferences
     readonly property var service: config.translators.find(option => option.id === config.translationId)
     TranslationLanguages { id: languages; config: page.config }
     readonly property bool ready: config.offline ? !!controller.offline.installed?.includes(config.offlineModel)
                                                  : service?.chatgpt ? !!controller.chatgpt.ready : !!service?.ready
-    readonly property string provider: service ? service.label : qsTrId("dashboard.unavailable")
 
+    component Language: PanelControls.Choice {
+        id: language
+        required property bool source
+        objectName: source ? "homeSource" : "homeTarget"
+        heading: source ? qsTrId("settings.source") : qsTrId("settings.target")
+        label: source ? qsTrId("prose.from") : qsTrId("prose.into")
+        model: source ? languages.sources : languages.targets
+        textRole: "label"; valueRole: "id"
+        readonly property int savedIndex: model.findIndex(item => item.id === (source ? languages.source : languages.target))
+        currentIndex: savedIndex
+        enabled: !page.settingsDirty && !page.controller.keyringBusy && !page.controller.offline.active
+        width: Math.min(implicitWidth, page.width - 4)
+        size: page.compact ? 34 : DesktopStyle.display
+        weight: page.compact ? 4 : 5
+        popup: LanguageMenu { field: language; y: language.lineY }
+        onActivated: index => {
+            // Arrow keys move the closed combo even when the pair still needs setup.
+            if (currentIndex !== savedIndex)
+                currentIndex = Qt.binding(() => language.savedIndex)
+            if (!enabled)
+                return
+            const id = model[index].id
+            if (!page.config.offline) {
+                page.controller.apply(source ? {sourceLanguage: id} : {language: id})
+                return
+            }
+            const pair = languages.modelFor(source, id)
+            if (page.controller.offline.installed.includes(pair))
+                page.controller.apply({offlineModel: pair})
+            else
+                page.configure(pair)
+        }
+    }
+    component Space: Item {
+        Layout.fillHeight: true
+        Layout.minimumHeight: page.compact ? 10 : 18
+        Layout.preferredHeight: Layout.minimumHeight
+    }
     ColumnLayout {
         id: body
-        width: page.width
-        height: Math.max(implicitHeight, page.height)
-        spacing: page.compact ? 8 : 14
-        Rectangle {
+        width: page.width; height: Math.max(implicitHeight, page.height)
+        spacing: 0
+        RowLayout {
             Layout.fillWidth: true
-            Layout.preferredHeight: page.compact ? 104 : 136
-            Layout.fillHeight: true
-            Layout.maximumHeight: 190
-            radius: 20; color: "#19233f"
-            clip: true
-            Canvas {
-                id: wave
-                width: Math.min(300, parent.width * 0.36); height: parent.height - 12
-                anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter }
-                onPaint: {
-                    const c = getContext("2d")
-                    c.reset()
-                    c.scale(width / 300, 1)
-                    for (let x = 8; x < 300; x += 14) {
-                        for (let y = 10; y < height; y += 14) {
-                            c.fillStyle = "rgba(178,191,255,0.18)"
-                            c.fillRect(x, y, 1.6, 1.6)
+            spacing: 12
+            Rectangle { implicitWidth: 18; implicitHeight: 3; color: page.ready ? DesktopStyle.done : DesktopStyle.danger }
+            Text {
+                color: DesktopStyle.soft; font.pixelSize: DesktopStyle.body
+                text: page.controller.status || (page.controller.keyringBusy ? qsTrId("settings.busy")
+                      : page.ready ? qsTrId("dashboard.idle")
+                      : page.config.offline ? qsTrId("offline.absent")
+                      : page.service?.chatgpt ? qsTrId("chatgpt.setup") : qsTrId("dashboard.noKey"))
+                elide: Text.ElideRight
+                Layout.maximumWidth: page.width * 0.46
+            }
+            PanelControls.Action {
+                text: page.settingsDirty ? qsTrId("dashboard.saveBeforeSwitching")
+                      : page.config.offline ? "Bergamot" : page.service?.label || qsTrId("dashboard.unavailable")
+                font.pixelSize: page.settingsDirty ? 13 : DesktopStyle.body
+                Layout.minimumWidth: page.settingsDirty ? implicitWidth : 0
+                onClicked: page.configure("")
+            }
+            PanelControls.Action {
+                visible: !page.ready && !page.settingsDirty; primary: true
+                text: qsTrId("dashboard.configure"); onClicked: page.configure("")
+            }
+            Item {
+                Layout.fillWidth: true
+                Text {
+                    anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter
+                    visible: page.controller.count > 0 && implicitWidth <= parent.width
+                    text: qsTrId("dashboard.count").arg(page.controller.count)
+                    color: DesktopStyle.soft; font.pixelSize: DesktopStyle.small
+                }
+            }
+        }
+        Space {}
+        Item {
+            Layout.fillWidth: true; implicitHeight: sentence.height
+            Column {
+                id: sentence
+                spacing: page.compact ? 5 : 10
+                Language { id: from; source: true }
+                Language { source: false }
+            }
+            AbstractButton {
+                id: latest
+                hoverEnabled: true
+                objectName: "latestTranslation"
+                Accessible.name: qsTrId("home.latest")
+                readonly property var entry: page.controller.latestTranslation
+                x: Math.max(sentence.width + 32, page.width * 0.55)
+                width: parent.width - x; height: parent.height
+                visible: !!entry.source && width >= 220
+                onClicked: page.showHistory()
+                contentItem: Column {
+                    spacing: sentence.spacing
+                    Repeater {
+                        model: 2
+                        delegate: Item {
+                            id: line
+                            required property int index
+                            width: latest.width; height: from.height
+                            Text {
+                                id: excerpt
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: parent.width
+                                text: ((parent.index ? latest.entry.translation : latest.entry.source) || "")
+                                    .slice(0, 200).replace(/\s+/g, " ")
+                                textFormat: Text.PlainText; wrapMode: Text.Wrap; maximumLineCount: 2; elide: Text.ElideRight
+                                font.pixelSize: DesktopStyle.title
+                                font.family: parent.index ? latest.font.family : DesktopStyle.original
+                                color: parent.index ? DesktopStyle.ink : DesktopStyle.soft
+                                PanelControls.Mark {
+                                    visible: !line.index
+                                    width: excerpt.paintedWidth; height: excerpt.height + 3
+                                    filled: latest.hovered || latest.visualFocus
+                                }
+                            }
                         }
                     }
-                    for (let n = 0; n < 16; ++n) {
-                        c.beginPath()
-                        c.moveTo(0, height * 0.61)
-                        c.bezierCurveTo(85, height * (0.71 - 0.022 * n), 75,
-                                        height * (0.08 + n * 0.045), 150, height / 2)
-                        c.bezierCurveTo(216, height * (0.92 - 0.05*n), 220,
-                                        height * (0.18 + 0.027*n), 296, height * 0.35)
-                        c.lineWidth = 1.45
-                        c.strokeStyle = Qt.rgba(0.36 + 0.012*n, 0.9 - 0.025*n, 0.88 + 0.007*n, 0.9)
-                        c.stroke()
-                    }
-                }
-                onHeightChanged: requestPaint()
-                onWidthChanged: requestPaint()
-            }
-            Column {
-                width: parent.width - wave.width - 58
-                anchors { left: parent.left; leftMargin: 28; verticalCenter: parent.verticalCenter }
-                spacing: page.compact ? 5 : 10
-                Row {
-                    spacing: 9
-                    Rectangle {
-                        anchors.verticalCenter: parent.verticalCenter
-                        width: 9; height: width; radius: 5; color: page.ready ? "#63ecc0" : "#ffcc84"
-                    }
-                    Text {
-                        color: "#d1d8ee"; font.pixelSize: 14
-                        text: page.controller.status || (page.controller.keyringBusy ? qsTrId("settings.busy")
-                              : page.ready ? qsTrId("dashboard.idle")
-                              : page.config.offline ? qsTrId("offline.absent")
-                              : page.service?.chatgpt ? qsTrId("chatgpt.setup") : qsTrId("dashboard.noKey"))
-                    }
-                }
-                Text {
-                    width: parent.width
-                    fontSizeMode: Text.HorizontalFit; minimumPixelSize: 15; elide: Text.ElideRight
-                    color: "white"; font.pixelSize: page.compact ? 23 : 27; font.weight: Font.DemiBold
-                    text: (page.config.offline ? "Bergamot" : page.provider) + "  ·  "
-                          + languages.sourceName + "  →  " + languages.targetName
-                }
-                Text {
-                    width: parent.width
-                    fontSizeMode: Text.HorizontalFit; minimumPixelSize: 11
-                    color: "#b8c5df"; font.pixelSize: 14
-                    text: qsTrId("dashboard.count").arg(page.controller.count) + "    /    " +
-                          (page.desktop.hasOcr ? qsTrId("dashboard.ocr") : qsTrId("dashboard.noOcr"))
                 }
             }
         }
-
+        Space {}
         RowLayout {
             Layout.fillWidth: true
-            Text { text: qsTrId("dashboard.capture"); font.pixelSize: 17; font.bold: true; color: "#202a42" }
-            Item { Layout.fillWidth: true }
-            Text { text: page.desktop.shortcuts[2]; color: "#68738a"; font.pixelSize: 13 }
-        }
-
-        RowLayout {
-            spacing: 18
-            Layout.fillWidth: true
+            spacing: 32
             Repeater {
                 model: 2
                 delegate: AbstractButton {
                     id: action
+                    hoverEnabled: true
                     required property int index
                     readonly property bool ocr: index === 1
-                    Layout.fillWidth: true
-                    Layout.preferredWidth: 1
-                    Layout.preferredHeight: page.compact ? 62 : 110
-                    padding: page.compact ? 11 : 16
+                    readonly property bool missing: ocr && !page.desktop.hasOcr
+                    readonly property bool hot: hovered || visualFocus
+                    property real progress: hot ? 1 : 0
+                    Behavior on progress { NumberAnimation { duration: 320; easing.type: Easing.OutCubic } }
+                    Layout.fillWidth: true; Layout.preferredWidth: 1
+                    Layout.alignment: Qt.AlignTop
+                    implicitHeight: contentItem.implicitHeight
                     enabled: !page.controller.keyringBusy
-                    hoverEnabled: true
                     text: ocr ? qsTrId("capture.ocr") : qsTrId("capture.text")
                     onClicked: page.startCapture(ocr)
-                    background: Rectangle {
-                        color: action.down ? "#f1f0ff" : "white"; radius: 16
-                        border.color: action.hovered || action.visualFocus ? "#7569e9" : "#dfe4ee"
-                    }
-                    contentItem: ColumnLayout {
+                    contentItem: Column {
                         spacing: 6
-                        RowLayout {
-                            Layout.fillWidth: true
+                        Text {
+                            id: gesture
+                            text: action.text; color: DesktopStyle.ink
+                            font.pixelSize: 24; font.weight: Font.DemiBold
+                            horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter
+                            leftPadding: action.ocr ? 10 : 0; rightPadding: leftPadding; height: 40
                             Rectangle {
-                                implicitWidth: 38; implicitHeight: 38; radius: 11
-                                color: action.ocr ? "#daf6ef" : "#eceafe"
-                                Canvas {
-                                    anchors.fill: parent
-                                    onPaint: {
-                                        const c = getContext("2d")
-                                        c.lineWidth = 2; c.lineCap = "round"
-                                        c.strokeStyle = action.ocr ? "#10836e" : "#574bda"
-                                        c.beginPath()
-                                        if (action.ocr) {
-                                            for (let i = 0; i < 4; ++i) {
-                                                c.moveTo(9, 15); c.lineTo(9, 10); c.lineTo(15, 10)
-                                                c.translate(19, 19); c.rotate(Math.PI / 2); c.translate(-19, -19)
-                                            }
-                                            c.moveTo(12, 19); c.lineTo(26, 19)
-                                        } else {
-                                            c.moveTo(11, 14); c.lineTo(11, 10); c.lineTo(27, 10); c.lineTo(27, 14)
-                                            c.moveTo(19, 10); c.lineTo(19, 23)
-                                            c.moveTo(14, 23); c.lineTo(24, 23)
-                                            c.moveTo(10, 28); c.lineTo(28, 28)
-                                        }
-                                        c.stroke()
-                                    }
+                                z: -1; color: DesktopStyle.mark
+                                width: parent.width * action.progress
+                                height: action.ocr ? parent.height * action.progress : parent.height
+                                Rectangle {
+                                    visible: !action.ocr && action.progress > 0
+                                    anchors.right: parent.right; y: -3
+                                    width: 2; height: parent.height + 6; color: DesktopStyle.ink
                                 }
                             }
-                            Text {
-                                Layout.fillWidth: true; Layout.leftMargin: 6
-                                fontSizeMode: Text.HorizontalFit; minimumPixelSize: 12
-                                text: action.text; color: "#1e2841"; font.pixelSize: 17; font.bold: true
+                            PanelControls.Mark {
+                                visible: !action.ocr; anchors.fill: parent
+                                bleed: 0; weight: 3
                             }
-                            Rectangle {
-                                implicitWidth: Math.min(key.implicitWidth + 20, action.width * 0.46); implicitHeight: 27
-                                color: "#f5f7fb"; radius: 6; border.color: "#e5e8f0"
-                                Text {
-                                    id: key
-                                    anchors.centerIn: parent
-                                    width: parent.width - 16
-                                    horizontalAlignment: Text.AlignHCenter; elide: Text.ElideRight
-                                    text: page.desktop.shortcuts[action.index]; font.pixelSize: 12; color: "#475571"
-                                }
+                            PanelControls.Corners {
+                                visible: action.ocr; anchors.fill: parent; anchors.margins: -action.progress * 3
                             }
                         }
-                        Item { Layout.fillHeight: true; visible: !page.compact }
                         Text {
-                            visible: !page.compact
-                            Layout.fillWidth: true; wrapMode: Text.Wrap
-                            text: action.ocr ? qsTrId("dashboard.ocrHint") : qsTrId("dashboard.textHint")
-                            color: "#677289"; font.pixelSize: 13
+                            text: page.desktop.shortcuts[action.index]; color: DesktopStyle.ink
+                            font.pixelSize: DesktopStyle.body; font.weight: Font.DemiBold
+                        }
+                        Text {
+                            width: parent.width; wrapMode: Text.Wrap
+                            visible: action.missing || !page.compact
+                            text: action.missing ? qsTrId("dashboard.noOcr")
+                                  : action.ocr ? qsTrId("dashboard.ocrHint") : qsTrId("dashboard.textHint")
+                            color: action.missing ? DesktopStyle.danger : DesktopStyle.soft; font.pixelSize: 13
                         }
                     }
                 }
             }
         }
+        Text {
+            Layout.topMargin: 8; Layout.fillWidth: true; wrapMode: Text.Wrap
+            text: page.desktop.shortcuts[2]; visible: text !== qsTrId("shortcuts.enabled")
+            color: text === qsTrId("shortcuts.registering") ? DesktopStyle.soft : DesktopStyle.danger
+            font.pixelSize: 13
+        }
+        Space {}
         UsagePanel {
             objectName: "usagePanel"
             controller: page.controller
-            Layout.fillWidth: true
-            Layout.fillHeight: true
-            Layout.preferredHeight: page.compact ? 240 : 270
-        }
-        RowLayout {
-            Layout.preferredHeight: page.compact ? 28 : 32
-            Text {
-                text: page.config.offline ? (page.ready ? qsTrId("offline.hint") : qsTrId("offline.missing"))
-                      : page.ready ? qsTrId("dashboard.hint")
-                      : page.service?.chatgpt ? qsTrId("chatgpt.signInRequired") : qsTrId("dashboard.setup")
-                Layout.fillWidth: true; wrapMode: Text.Wrap
-                color: "#68738a"; font.pixelSize: 13
-            }
-            Item { Layout.fillWidth: true }
-            AbstractButton {
-                implicitWidth: 100; implicitHeight: page.compact ? 28 : 32
-                onClicked: page.configure()
-                contentItem: Text {
-                    text: page.ready ? qsTrId("dashboard.edit") : qsTrId("dashboard.configure")
-                    font.pixelSize: 14; color: "#5149dd"; font.bold: true
-                    horizontalAlignment: Text.AlignRight; verticalAlignment: Text.AlignVCenter
-                }
-            }
+            Layout.fillWidth: true; Layout.fillHeight: true
+            Layout.maximumHeight: page.compact ? 212 : 256
         }
     }
 }

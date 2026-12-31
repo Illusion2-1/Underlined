@@ -9,7 +9,6 @@ QtObject {
     required property bool mobile
     required property bool advancedPage
     readonly property bool advanced: mobile && advancedPage
-    required property bool compact
     required property Component choicePopup
     required property var translator
     required property var lexicon

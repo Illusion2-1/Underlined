@@ -20,6 +20,7 @@ public:
     QVariantMap settings() const;
     QVariantMap lastCall() const { return report; }
     QVariantList entries() const;
+    QVariantMap latest() const;
     void preview(const QString &query);
     bool configure(int limit, const QString &eviction, bool allowModel);
     bool read(qint64 id);

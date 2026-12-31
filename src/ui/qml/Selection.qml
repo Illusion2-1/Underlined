@@ -27,23 +27,25 @@ Window {
             overlay.desktop.showOverlay(overlay)
         }
     }
+    component Hint: Rectangle {
+        property alias text: message.text
+        implicitWidth: message.implicitWidth + 44; implicitHeight: 44
+        color: DesktopStyle.night
+        Rectangle { width: parent.width; height: 3; color: DesktopStyle.mark }
+        Text {
+            id: message
+            anchors.centerIn: parent
+            color: DesktopStyle.paper; font.pixelSize: DesktopStyle.field
+        }
+    }
     Window {
         id: hint
         transientParent: null
         flags: Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint |
                Qt.WindowTransparentForInput | Qt.WindowDoesNotAcceptFocus
         color: "transparent"
-        width: message.implicitWidth + 44; height: 44
-        Rectangle {
-            anchors.fill: parent
-            color: "#ef18233f"; radius: 14
-            Text {
-                id: message
-                anchors.centerIn: parent
-                text: qsTrId("selection.native")
-                color: "white"; font.pixelSize: 15
-            }
-        }
+        width: nativeHint.width; height: nativeHint.height
+        Hint { id: nativeHint; text: qsTrId("selection.native") }
     }
     onClosing: controller.dismiss()
     Shortcut { sequence: "Esc"; enabled: overlay.visible; onActivated: overlay.controller.dismiss() }
@@ -53,15 +55,10 @@ Window {
         color: overlay.ocr ? "#55152238" : "#18152238"
         visible: !overlay.dragging || !overlay.ocr
     }
-    Rectangle {
+    Hint {
         visible: !overlay.dragging
         anchors { horizontalCenter: parent.horizontalCenter; top: parent.top; topMargin: 38 }
-        width: 342; height: 46; radius: 14; color: "#ef18233f"
-        Text {
-            anchors.centerIn: parent
-            text: overlay.ocr ? qsTrId("selection.ocr") : qsTrId("selection.text")
-            color: "white"; font.pixelSize: 15
-        }
+        text: overlay.ocr ? qsTrId("selection.ocr") : qsTrId("selection.text")
     }
     Rectangle {
         visible: overlay.dragging && !overlay.ocr
@@ -69,14 +66,15 @@ Window {
         y: Math.min(overlay.start.y, overlay.end.y) - 10
         width: Math.max(2, Math.abs(overlay.end.x - overlay.start.x))
         height: Math.abs(overlay.end.y - overlay.start.y) + 20
-        radius: 3; color: "#4f5388ff"
-        border.color: "#945388ff"
+        color: "#667df3d1"
+        Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 3; color: DesktopStyle.line }
     }
     Rectangle {
         visible: overlay.dragging && overlay.ocr
         x: Math.min(overlay.start.x, overlay.end.x); y: Math.min(overlay.start.y, overlay.end.y)
         width: Math.abs(overlay.start.x - overlay.end.x); height: Math.abs(overlay.start.y - overlay.end.y)
-        border.width: 2; border.color: "#27dab2"; color: "#2227dab2"
+        border.color: "#997df3d1"; color: "#1f7df3d1"
+        PanelControls.Corners { anchors.fill: parent; arm: 16; color: DesktopStyle.mark }
     }
     MouseArea {
         anchors.fill: parent

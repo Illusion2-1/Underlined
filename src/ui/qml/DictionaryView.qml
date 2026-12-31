@@ -27,7 +27,7 @@ Column {
         visible: text.length > 0
         textFormat: Text.PlainText
         wrapMode: Text.Wrap
-        color: "#19233f"
+        color: DesktopStyle.ink
         font.pixelSize: 15
         lineHeight: 1.23
     }
@@ -42,14 +42,16 @@ Column {
 
             Line {
                 text: entry.modelData.term
-                font.pixelSize: root.mobile ? MobileStyle.reading : 21
-                color: root.mobile ? MobileStyle.ink : "#19233f"
-                font.bold: true
+                font.pixelSize: root.mobile ? MobileStyle.reading : 24
+                font.family: root.mobile ? pronunciation.font.family : DesktopStyle.original
+                color: root.mobile ? MobileStyle.ink : DesktopStyle.ink
+                font.weight: root.mobile ? Font.Bold : Font.DemiBold
             }
             Line {
+                id: pronunciation
                 text: entry.modelData.pronunciation
                 font.pixelSize: root.mobile ? MobileStyle.body : 14
-                color: root.mobile ? MobileStyle.soft : "#68738a"
+                color: DesktopStyle.soft
             }
             Repeater {
                 model: root.mobile ? entry.modelData.senses : []
@@ -100,12 +102,12 @@ Column {
                     Line {
                         text: (sense.index + 1) + ".  " + sense.modelData.partOfSpeech
                         font.weight: Font.DemiBold
-                        font.pixelSize: 13
-                        color: "#5149dd"
+                        font.pixelSize: DesktopStyle.small
+                        color: DesktopStyle.soft
                     }
                     Line { text: sense.modelData.definition }
-                    Line { text: sense.modelData.example; color: "#445575"; font.pixelSize: 14 }
-                    Line { text: sense.modelData.exampleTranslation; color: "#68738a"; font.pixelSize: 14 }
+                    Line { text: sense.modelData.example; color: DesktopStyle.soft; font.family: DesktopStyle.original; font.pixelSize: 14 }
+                    Line { text: sense.modelData.exampleTranslation; color: DesktopStyle.hint; font.pixelSize: 14 }
                 }
             }
             Item {
@@ -115,8 +117,8 @@ Column {
             }
             Line {
                 text: entry.modelData.collocations.join("  ·  ")
-                color: root.mobile ? MobileStyle.soft : "#107966"
-                font.pixelSize: root.mobile ? MobileStyle.body : 14
+                color: DesktopStyle.soft
+                font.pixelSize: root.mobile ? MobileStyle.body : 13
             }
         }
     }

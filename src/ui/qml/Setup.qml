@@ -27,13 +27,12 @@ Popup {
     focus: true
     closePolicy: Popup.NoAutoClose
     anchors.centerIn: parent
-    padding: mobile ? 0 : 24
+    padding: mobile ? 0 : width < 800 ? 36 : 48
     leftPadding: mobile ? inset : padding
     rightPadding: leftPadding
-    width: mobile || options ? parent.width : Math.min(520, parent.width - 48)
-    height: mobile || options ? parent.height : Math.min(parent.height - 48, body.implicitHeight + padding * 2)
-    background: Rectangle { radius: wizard.mobile || wizard.options ? 0 : 20; color: wizard.mobile ? wizard.surface : "#f3f5f9" }
-    Overlay.modal: Rectangle { color: wizard.mobile ? wizard.surface : "#8019233f" }
+    width: parent.width; height: parent.height
+    background: Rectangle { color: wizard.mobile ? wizard.surface : DesktopStyle.paper }
+    Overlay.modal: Rectangle { color: wizard.mobile ? wizard.surface : DesktopStyle.paper }
     onOptionsChanged: scroll.contentY = 0
 
     function pasteLink() {
@@ -94,26 +93,33 @@ Popup {
         }
     }
 
-    component Action: Button {
+    component Action: PanelControls.Action {
         id: button
-        property bool primary: false
-        implicitHeight: wizard.mobile ? 48 : 38
-        implicitWidth: contentItem.implicitWidth + (wizard.mobile ? (primary ? 40 : 24) : 26)
-        background: Rectangle {
-            radius: wizard.mobile ? 24 : 10
-            color: wizard.mobile ? (button.primary
-                    ? (!button.enabled ? MobileStyle.disabled : button.down ? MobileStyle.accentDown : MobileStyle.accent)
-                    : button.down || button.visualFocus ? MobileStyle.pressed : "transparent")
-                 : button.primary ? (button.enabled ? "#5149dd" : "#979aae")
-                 : button.down || button.hovered ? "#e7e7fb" : "transparent"
-            border.color: !wizard.mobile && button.visualFocus ? "#8f89e9" : "transparent"
+        implicitHeight: wizard.mobile ? 48 : 36
+        horizontalPadding: wizard.mobile ? (primary ? 20 : 12) : primary ? 14 : 0
+        Component.onCompleted: {
+            if (wizard.mobile) {
+                background = surface.createObject(button)
+                contentItem = label.createObject(button)
+            }
         }
-        contentItem: Text {
-            text: button.text
-            color: wizard.mobile ? (!button.enabled ? MobileStyle.faint : button.primary ? MobileStyle.paper : MobileStyle.accent)
-                 : button.primary ? "white" : "#5149dd"
-            font.pixelSize: wizard.mobile ? MobileStyle.body : 14; font.weight: Font.DemiBold
-            horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter
+        Component {
+            id: surface
+            Rectangle {
+                radius: 24
+                color: button.primary
+                    ? (!button.enabled ? MobileStyle.disabled : button.down ? MobileStyle.accentDown : MobileStyle.accent)
+                    : button.down || button.visualFocus ? MobileStyle.pressed : "transparent"
+            }
+        }
+        Component {
+            id: label
+            Text {
+                text: button.text
+                color: !button.enabled ? MobileStyle.faint : button.primary ? MobileStyle.paper : MobileStyle.accent
+                font.pixelSize: MobileStyle.body; font.weight: Font.DemiBold
+                horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter
+            }
         }
     }
 
@@ -136,9 +142,9 @@ Popup {
                 textFormat: Text.PlainText
                 text: wizard.importing ? qsTrId("setup.import")
                     : wizard.choosing ? qsTrId("setup.choose") : wizard.modeName
-                font.pixelSize: 22; font.bold: true
+                font.pixelSize: DesktopStyle.heading; font.weight: Font.DemiBold
                 fontSizeMode: Text.HorizontalFit; minimumPixelSize: 14
-                color: "#19233f"; elide: Text.ElideRight
+                color: DesktopStyle.ink; elide: Text.ElideRight
             }
             Action {
                 id: back
@@ -186,7 +192,7 @@ Popup {
         Text {
             visible: !wizard.mobile
             Layout.fillWidth: true
-            wrapMode: Text.Wrap; font.pixelSize: 14; color: "#586681"
+            wrapMode: Text.Wrap; font.pixelSize: 14; color: DesktopStyle.soft
             text: wizard.choosing ? qsTrId("setup.intro")
                 : !wizard.options ? qsTrId("setup.paste")
                 : wizard.importing ? qsTrId("setup.review") : qsTrId("setup.details")
@@ -196,7 +202,7 @@ Popup {
             Layout.fillWidth: true
             leftPadding: wizard.mobile ? MobileStyle.gutter : 0; rightPadding: leftPadding
             bottomPadding: wizard.mobile ? 8 : 0
-            wrapMode: Text.Wrap; color: wizard.mobile ? MobileStyle.danger : "#a13d28"
+            wrapMode: Text.Wrap; color: wizard.mobile ? MobileStyle.danger : DesktopStyle.danger
             font.pixelSize: wizard.mobile ? MobileStyle.body : 14
             text: wizard.problem || (wizard.mobile ? wizard.form?.error || "" : "")
         }
@@ -205,11 +211,12 @@ Popup {
             columns: wizard.mobile ? 1 : 2
             Layout.margins: wizard.mobile ? MobileStyle.gutter : 0
             rowSpacing: 16
-            TextField {
+            PanelControls.Field {
                 id: link
+                mobile: wizard.mobile
                 objectName: "importLink"
                 Layout.fillWidth: true; Layout.preferredWidth: 1
-                implicitHeight: wizard.mobile ? 48 : 40
+                implicitHeight: wizard.mobile ? 48 : 36
                 Component.onCompleted: {
                     if (wizard.mobile) {
                         padding = 0
@@ -241,7 +248,7 @@ Popup {
                 onClicked: wizard.controller.importLink(link.text.trim())
             }
         }
-        Item { visible: wizard.mobile && wizard.importing && !wizard.options; Layout.fillHeight: true }
+        Item { visible: wizard.importing && !wizard.options; Layout.fillHeight: true }
         Flickable {
             id: scroll
             visible: wizard.choosing || !!wizard.options
@@ -251,12 +258,12 @@ Popup {
             interactive: wizard.choosing || wizard.mobile
             contentHeight: wizard.choosing ? choices.implicitHeight : editor.height
             boundsBehavior: Flickable.StopAtBounds
-            ScrollBar.vertical: ScrollBar {}
+            ScrollBar.vertical: PanelControls.Bar { mobile: wizard.mobile }
             ColumnLayout {
                 id: choices
                 visible: wizard.choosing
                 width: scroll.width
-                spacing: wizard.mobile ? 0 : 9
+                spacing: 0
                 Image {
                     visible: wizard.mobile
                     Layout.leftMargin: MobileStyle.gutter; Layout.bottomMargin: 16
@@ -277,32 +284,33 @@ Popup {
                         required property var modelData
                         required property int index
                         objectName: "setupMode-" + index
+                        hoverEnabled: !wizard.mobile
                         text: wizard.titleFor(modelData)
                         Accessible.description: hint.text
                         Layout.fillWidth: true
-                        padding: wizard.mobile ? 16 : 15
+                        padding: wizard.mobile ? 16 : 0
                         horizontalPadding: wizard.mobile ? MobileStyle.gutter : padding
-                        implicitHeight: contentItem.implicitHeight + padding * 2
-                        background: Rectangle {
-                            radius: wizard.mobile ? 0 : 14
-                            color: mode.down ? "#eeedff" : "white"
-                            visible: !wizard.mobile
-                            border.color: mode.hovered || mode.visualFocus ? "#7569e9" : "#dfe4ee"
-                        }
+                        implicitHeight: Math.max(56, contentItem.implicitHeight + (wizard.mobile ? 32 : 8))
                         SettingsControls.Surface {
                             anchors.fill: parent; z: -1
                             visible: wizard.mobile; pressed: mode.down || mode.visualFocus
                         }
                         contentItem: RowLayout {
                             spacing: 12
-                            ColumnLayout {
-                                spacing: 4
+                            GridLayout {
+                                columns: wizard.mobile ? 1 : 2
+                                rowSpacing: 4; columnSpacing: 12
                                 Text {
-                                    Layout.fillWidth: true
+                                    Layout.fillWidth: wizard.mobile
+                                    Layout.preferredWidth: wizard.mobile ? -1 : 270
                                     text: mode.text; textFormat: Text.PlainText
-                                    wrapMode: Text.Wrap; font.pixelSize: wizard.mobile ? MobileStyle.title : 16
-                                    font.weight: wizard.mobile ? Font.DemiBold : Font.Bold
-                                    color: wizard.mobile ? MobileStyle.ink : "#202a42"
+                                    wrapMode: Text.Wrap; font.pixelSize: wizard.mobile ? MobileStyle.title : DesktopStyle.prose
+                                    font.weight: Font.DemiBold; color: DesktopStyle.ink
+                                    PanelControls.Mark {
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        width: parent.paintedWidth; height: parent.height + 4
+                                        visible: !wizard.mobile; filled: mode.hovered || mode.visualFocus
+                                    }
                                 }
                                 Text {
                                     id: hint
@@ -310,8 +318,8 @@ Popup {
                                     visible: !!text
                                     text: mode.modelData.description || (wizard.mobile ? "" : qsTrId("setup." + mode.modelData.options.translationId))
                                     textFormat: Text.PlainText
-                                    wrapMode: Text.Wrap; font.pixelSize: wizard.mobile ? MobileStyle.body : 13
-                                    color: wizard.mobile ? MobileStyle.soft : "#586681"
+                                    wrapMode: Text.Wrap; font.pixelSize: wizard.mobile ? MobileStyle.body : DesktopStyle.body
+                                    color: wizard.mobile ? MobileStyle.soft : DesktopStyle.soft
                                 }
                             }
                             Text {
@@ -322,8 +330,8 @@ Popup {
                                 font.pixelSize: MobileStyle.body; color: MobileStyle.soft
                             }
                             Text {
-                                text: wizard.mobile ? "›" : "→"; font.pixelSize: wizard.mobile ? MobileStyle.reading : 20
-                                color: wizard.mobile ? MobileStyle.faint : "#5149dd"
+                                visible: wizard.mobile; text: "›"; font.pixelSize: MobileStyle.reading
+                                color: MobileStyle.faint
                             }
                         }
                         onClicked: {

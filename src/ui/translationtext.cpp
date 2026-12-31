@@ -5,8 +5,8 @@
 #include <algorithm>
 
 namespace {
-const QColor ink("#19233f");
-const QColor lightInk("#a7afbd");
+const QColor ink("#17182b");
+const QColor lightInk("#a9abba");
 }
 
 TranslationText::TranslationText(QQuickItem *parent) : QQuickPaintedItem(parent)
@@ -71,7 +71,7 @@ void TranslationText::layoutText()
         return;
     }
     auto font = QGuiApplication::font();
-    font.setPixelSize(16);
+    font.setPixelSize(17);
     layout.setFont(font);
     auto plain = reveal.text;
     layout.setText(plain.replace('\n', QChar::LineSeparator));

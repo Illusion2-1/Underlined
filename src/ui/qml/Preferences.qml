@@ -29,7 +29,6 @@ ColumnLayout {
         mobile: page.mobile
         advancedPage: page.advanced
         onSwitchPage: page.advanced = !page.advanced
-        compact: selection.compact
         choicePopup: page.choicePopup
         preset: page.preset
         translator: selection.translator
@@ -66,8 +65,11 @@ ColumnLayout {
             if (draft.usesKeys)
                 controller.prepareOnline()
         }
-        if (pair)
+        if (pair) {
             draft.offlineModel = pair
+            if (!mobile)
+                scroll.contentY = 0
+        }
         if (service || pair)
             draft.edit()
     }
@@ -119,50 +121,22 @@ ColumnLayout {
         }
     }
 
-    component Card: Rectangle {
-        Layout.fillHeight: true
-        radius: page.mobile ? 0 : 17; color: page.mobile ? "transparent" : "white"
-        border.color: "#dfe4ee"; border.width: page.mobile ? 0 : 1
-    }
-    component SectionLink: AbstractButton {
-        id: link
-        required property int destination
-        visible: page.general || page.section === destination
-        Accessible.name: page.general ? text : qsTrId("settings.back")
-        implicitHeight: 32; implicitWidth: contentItem.implicitWidth
-        contentItem: Text {
-            text: page.general ? link.text + "  →" : "←  " + qsTrId("settings.back")
-            color: "#5149dd"; font.pixelSize: 14; font.bold: true
-            verticalAlignment: Text.AlignVCenter
-        }
-        onClicked: page.section = page.general ? destination : Preferences.General
-    }
     RowLayout {
         visible: !page.mobile && !page.preset
-        spacing: 18
-        Text {
-            text: page.general ? qsTrId("settings.general")
-                  : page.section === Preferences.Shortcuts ? qsTrId("settings.shortcuts") : qsTrId("settings.system")
-            font.pixelSize: 21; font.bold: true; color: "#202a42"
+        spacing: page.width < 720 ? 14 : 24
+        Repeater {
+            model: ["general", "shortcuts", "system"]
+            delegate: PanelControls.Action {
+                required property int index
+                required property string modelData
+                objectName: "section-" + modelData
+                text: qsTrId("settings." + modelData); font.pixelSize: DesktopStyle.prose
+                tab: true; selected: page.section === index
+                onClicked: page.section = index
+            }
         }
         Item { Layout.fillWidth: true }
-        Button {
-            visible: page.general
-            flat: true
-            text: qsTrId("setup.import")
-            palette.buttonText: "#5149dd"
-            onClicked: page.importLink()
-        }
-        SectionLink {
-            objectName: "toggleSystem"
-            destination: Preferences.System
-            text: qsTrId("settings.system")
-        }
-        SectionLink {
-            objectName: "toggleShortcuts"
-            destination: Preferences.Shortcuts
-            text: qsTrId("settings.shortcuts")
-        }
+        PanelControls.Action { text: qsTrId("setup.import"); font.pixelSize: 13; onClicked: page.importLink() }
     }
     SystemSettings {
         visible: page.section === Preferences.System
@@ -170,28 +144,22 @@ ColumnLayout {
         Layout.fillHeight: true
         controller: page.controller
     }
-    Card {
+    Item {
         visible: page.section === Preferences.Shortcuts
-        Layout.fillWidth: true
+        Layout.fillWidth: true; Layout.fillHeight: true
         Loader {
-            anchors { left: parent.left; right: parent.right; top: parent.top; margins: 22 }
+            width: parent.width
             sourceComponent: page.shortcutPanel
         }
     }
     GridLayout {
         id: generalForm
-        columns: page.mobile ? 1 : 2
+        columns: 1
         visible: page.general
         enabled: !page.controller.keyringBusy
-        columnSpacing: page.mobile ? 0 : 16
-        rowSpacing: page.mobile ? 0 : 14
-        Layout.fillHeight: true
-        Layout.fillWidth: true
-        ServiceSelection {
-            id: selection
-            editor: draft
-        }
-        Card {
+        Layout.fillHeight: true; Layout.fillWidth: true
+        Item {
+            Layout.fillHeight: true
             parent: page.mobile ? selection.credentialSlot : generalForm
             Layout.fillWidth: true
             // A zero implicit height lets the layout reuse the previous download row's height.
@@ -200,21 +168,45 @@ ColumnLayout {
                 id: scroll
                 objectName: "serviceSettings"
                 interactive: !page.mobile
-                anchors { fill: parent; margins: page.mobile ? 0 : 20 }
+                anchors.fill: parent
                 contentHeight: services.implicitHeight
                 // On mobile the outer page already clips and scrolls the entire form.
                 clip: interactive
                 boundsBehavior: Flickable.StopAtBounds
-                ScrollBar.vertical: ScrollBar { visible: scroll.interactive }
+                ScrollBar.vertical: PanelControls.Bar { visible: scroll.interactive && size < 1 }
                 Connections {
                     target: draft
                     function onTranslatorChanged() { scroll.contentY = 0 }
                     function onLexiconChanged() { scroll.contentY = 0 }
                 }
+                Connections {
+                    target: page.mobile ? null : page.Window.window
+                    enabled: scroll.visible
+                    function onActiveFocusItemChanged() {
+                        Qt.callLater(scroll.revealKeyboardFocus, page.Window.window?.activeFocusItem)
+                    }
+                }
+                function revealKeyboardFocus(field: var) {
+                    if (!field?.activeFocus || (field.focusReason !== Qt.TabFocusReason
+                                                && field.focusReason !== Qt.BacktabFocusReason))
+                        return
+                    for (let item = field.parent; item; item = item.parent) {
+                        if (item === scroll.contentItem) {
+                            page.reveal(field)
+                            return
+                        }
+                    }
+                }
                 ColumnLayout {
                     id: services
-                    width: scroll.width
-                    spacing: page.mobile ? 0 : 10
+                    width: scroll.width - (page.mobile ? 0 : 14)
+                    spacing: page.mobile ? 0 : 7
+                    ServiceSelection {
+                        id: selection
+                        parent: page.mobile ? generalForm : services
+                        editor: draft
+                        Layout.bottomMargin: page.mobile ? 0 : 20
+                    }
                     SettingsControls.Divider {
                         visible: page.mobile && !page.advanced && !draft.multipleGroups &&
                                  (!draft.offline || !offline.installed || offline.downloading)
@@ -256,7 +248,7 @@ ColumnLayout {
                     SettingsControls.Hint {
                         visible: draft.usesKeys && (!page.mobile || (!draft.config.storeAvailable && !draft.advanced))
                         mobile: page.mobile
-                        lineHeight: 1.2
+                        indented: true; lineHeight: 1.2
                         text: page.mobile ? qsTrId("mobile.noStore") : qsTrId("settings.urlHint")
                     }
                     TranslationSettings {
@@ -283,12 +275,16 @@ ColumnLayout {
                     Text {
                         visible: !page.mobile && draft.lexicon?.id === "free-dictionary"
                         Layout.fillWidth: true
-                        wrapMode: Text.Wrap; color: "#475571"; font.pixelSize: 13
+                        wrapMode: Text.Wrap; color: DesktopStyle.soft; font.pixelSize: 13
                         text: qsTrId("settings.free").arg(draft.lexicon?.label || "")
                     }
                 }
             }
         }
+    }
+    Rectangle {
+        visible: page.general && !page.mobile
+        Layout.fillWidth: true; implicitHeight: 1; color: DesktopStyle.rule
     }
     GridLayout {
         columns: 3
@@ -312,21 +308,16 @@ ColumnLayout {
                   : !page.usesKeys ? qsTrId("chatgpt.saveHint")
                   : !draft.config.storeAvailable ? qsTrId("settings.unavailable")
                   : remember.checked ? qsTrId("settings.privacy") : qsTrId("settings.session"))
-            color: !page.mobile && page.error ? "#bd4f30" : "#68738a"; font.pixelSize: 13
+            color: page.error ? DesktopStyle.danger : DesktopStyle.soft; font.pixelSize: 13
         }
-        Button {
+        PanelControls.Action {
             id: save
             objectName: "save"
             visible: !page.mobile
-            text: qsTrId("settings.save"); implicitWidth: 120; implicitHeight: 42
+            text: qsTrId("settings.save"); primary: true
             enabled: !page.controller.keyringBusy && selection.valid &&
                      (!draft.usesChatGpt || (page.controller.chatgpt.ready && !page.controller.chatgpt.busy)) &&
                      draft.validModels
-            background: Rectangle { radius: 10; color: !save.enabled ? "#979aae" : save.down ? "#3930af" : "#5149dd" }
-            contentItem: Text {
-                text: save.text; color: "white"; font.pixelSize: 14; font.bold: true
-                horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter
-            }
             onClicked: page.saveChanges()
         }
     }

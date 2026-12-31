@@ -61,7 +61,7 @@ Log::write(Log::Debug, "capture.reading", {{"session", sessionId}});
 
 ## 一次划词
 
-1. 系统热键和仪表盘按钮都调用 [DesktopActions::begin](src/app/desktopactions.cpp)。读取凭据期间忽略触发，重复触发原生划词会取消当前选区。其余请求由 `Controller::begin` 附上当前设置。[Session](src/core/application/session.cpp) 结束上一轮工作，记录设置快照并进入 `Selecting`。
+1. 系统热键和[桌面首页](src/ui/qml/Dashboard.qml)的划词、截图按钮都调用 [DesktopActions::begin](src/app/desktopactions.cpp)。读取凭据期间忽略触发，重复触发原生划词会取消当前选区。其余请求由 `Controller::begin` 附上当前设置。[Session](src/core/application/session.cpp) 结束上一轮工作，记录设置快照并进入 `Selecting`。
 2. [ScreenCapture](src/desktop/screencapture.cpp) 选择目标屏幕。直接划词优先由源程序选中和高亮文字，截图模式由 QML 记录矩形。程序保存松手位置作为结果窗锚点，进入 `Reading`。业务坐标使用 Qt 逻辑像素。
 3. Linux 原生划词监听本次新产生的 PRIMARY 选区。Windows 和 macOS 通过子进程读取 UI Automation 或 Accessibility 的已选文本。OCR 先裁剪截图，再通过标准输入把 PNG 交给本机 Tesseract。
 4. 选区有效且缓存未命中时，会话调用 [RequestFactory::create](src/core/ports/requestfactory.h)。创建失败时显示错误。成功后进入 `Waiting`，连接结果信号并调用 `Requester::start()`。
@@ -71,9 +71,9 @@ Log::write(Log::Debug, "capture.reading", {{"session", sessionId}});
 
 [Controller](src/ui/controller.cpp) 每次接收展示数据时构造一份只读 [ResultModel](src/ui/resultmodel.h)，关闭时将其重置为 `Hidden`。[桌面浮窗](src/ui/qml/Result.qml) 和[移动结果页](src/ui/qml/MobileResult.qml) 读取同一个 `controller.result` 属性。只有 `complete` 为真时才显示复制按钮。[ResultBody](src/ui/qml/ResultBody.qml) 直接读取完整译文或将词典条目排成纯文本，状态文案和动画进度均不参与判断。
 
-[结果窗](src/ui/qml/Result.qml) 在标题区启动系统拖动，默认高度随内容变化。拖动边缘或角落时，[DesktopActions::place](src/app/desktopactions.cpp) 固定对边，将卡片限制在屏幕可用区域内。Wayland 下小窗位于全屏透明窗口中，输入区域与卡片同步更新。手动尺寸保留到双击边缘复位或退出程序，下一次划词仍使用新锚点。启用点击外部关闭时，仅在首次显示小窗时请求激活，失去焦点后关闭。
+[结果窗](src/ui/qml/Result.qml) 默认高度随内容变化。拖动顶部或底部操作栏的空白处时，优先使用系统拖动，全屏或系统不支持时由 [DesktopActions::place](src/app/desktopactions.cpp) 按位移重新定位。拖动边缘或角落时固定对边，窗口不超出屏幕可用区域。Wayland 下小窗位于全屏透明窗口中，输入区域随小窗更新。手动尺寸保留到双击边缘复位或退出程序，下一次划词仍使用新锚点。启用点击外部关闭时，仅在首次显示小窗时请求激活，失去焦点后关闭。
 
-每轮操作使用递增序号，过期回调无法写回当前会话。会话独占请求器，销毁未完成的请求器会取消工作。等待双工具结果时右键只改变当前视图，其余情况下切换视图会取消原请求并优先读取缓存。
+每轮操作使用递增序号，过期回调无法写回当前会话。会话独占请求器，销毁未完成的请求器会取消工作。底部的「译文」「词典释义」和右键共用 `Controller::toggle`。等待双工具结果时只改变当前视图，其余情况下切换视图会取消原请求并优先读取缓存。
 
 ## Android 输入
 
@@ -110,21 +110,25 @@ Log::write(Log::Debug, "capture.reading", {{"session", sessionId}});
 | [UsageTracker](src/ui/usagetracker.cpp) | 记录用量，跨日通知界面，维护内存配额并取消过期查询 |
 | [UiModels](src/ui/uimodels.cpp) | 把词典、术语表、偏好设置和离线模型数据转换成 QML 所需的列表和映射 |
 
-桌面历史与术语面板共用 [PanelControls](src/ui/qml/PanelControls.qml) 的操作按钮和文本框。面板自行设置布局、内容和点击行为。共享控件仅编入桌面应用，不依赖面板内的 `id`。
-
-`Controller::apply` 将表单或移动端快捷选择的输入拆成 `SettingsPatch` 与 `Credentials::Changes`。未传入的字段保留当前值，空地址清除该服务的覆盖值，`reasoningEffort=default` 只清除所选翻译服务的推理强度。空密钥表示保留，移除操作使用单独的列表。
+`Controller::apply` 将表单或两端快捷选择的输入拆成 `SettingsPatch` 与 `Credentials::Changes`。未传入的字段保留当前值，空地址清除该服务的覆盖值，`reasoningEffort=default` 只清除所选翻译服务的推理强度。空密钥表示保留，移除操作使用单独的列表。
 
 `SettingsFlow` 先校验候选设置。首次从离线切回需要密钥的在线服务时，读取已存密钥后用原修改重新生成候选设置。密钥写入失败会保留原会话与配置。校验及所需的密钥操作成功后，`commit` 结束当前会话，按需卸载离线模型、清除配额，再应用新设置、准备账号、切换语言并更新术语服务。`UserSettings::save` 先通知界面刷新，随后同步文件，最后由 `saveFinished` 报告结果。同步失败时已生效的配置仍保留。日志等级单独保存。
+
+## 桌面界面
+
+[DesktopStyle](src/ui/qml/DesktopStyle.qml) 和 [PanelControls](src/ui/qml/PanelControls.qml) 都编入两端共用的 QML 视图。桌面沿用 `MobileStyle` 的基础色，用衬线体排原文、无衬线体排译文。`Mark` 用下划线标出可操作的文字，用底色突出选中项；`Trace` 用线条表示进度或配额比例；`Hanging` 让菜单从控件的下划线处展开。
+
+[主窗口](src/ui/qml/Main.qml) 保留各页实例。导航指示器的位置和宽度按 `Main.slide` 插值，内容区只让 `pageIndex` 指定的页面短距离滑入并淡入，跨页切换时不展示中间页。
 
 ## 语言资源与用户设置
 
 [语言目录](src/ui/i18n/languages.json) 定义界面语言（`ui`）、翻译语言（`targets`）和 OCR 语言包（`ocr`）。在线源语言列表（`sources`）在翻译语言前加上 `AUTO`，每组首项是默认值。`sourceLanguage` 和 `language` 分别保存在线源语言和目标语言。DeepL 自动检测时省略 `source_lang`，手动指定时使用不带地区和文字变体的语言代码；大模型在提示中接收源语言或自动检测指令。OCR 语言包独立选择。
 
-[TranslationLanguages](src/ui/qml/TranslationLanguages.qml) 为多端设置和移动快捷入口提供统一的语言选择。离线模式根据模型清单分别列出源语言和目标语言，优先保留另一端，不支持时优先反转原方向，再回退到匹配所选语言的首个模型。[LanguageSearch](src/ui/qml/LanguageSearch.qml) 对语言代码、名称和 `aliases` 中的拼音、原生名称等做模糊匹配。
+[TranslationLanguages](src/ui/qml/TranslationLanguages.qml) 为两端的设置和快捷入口提供统一的语言选择。离线模式根据模型清单分别列出源语言和目标语言，优先保留另一端，不支持时优先反转原方向，再回退到匹配所选语言的首个模型。[LanguageSearch](src/ui/qml/LanguageSearch.qml) 对语言代码、名称和 `aliases` 中的拼音、原生名称等做模糊匹配。桌面首页的[语言菜单](src/ui/qml/LanguageMenu.qml)选定后立即提交；若离线模型未安装，则打开设置页并预选该模型，等待用户下载。
 
 [Languages](src/ui/languages.cpp) 从 Qt 资源加载 JSON 文案，用 `QTranslator` 为 QML 的 `qsTrId` 和 C++ 的 `qtTrId` 提供翻译，缺失条目回退到默认语言。新增界面语言时，复制 [en.json](src/ui/i18n/en.json) 为 `<语言 ID>.json`，翻译各项并保留占位符，在语言目录中添加选项，并将文件加入 [qt_add_resources](src/ui/CMakeLists.txt) 后重新构建。服务名称可用 `service.<服务 ID>` 覆盖注册名称。
 
-[设置页](src/ui/qml/Preferences.qml) 的每个实例各有一份 [SettingsDraft](src/ui/qml/SettingsDraft.qml)。保存时统一读取[服务选择](src/ui/qml/ServiceSelection.qml)、[翻译策略](src/ui/qml/TranslationSettings.qml)和[凭据与地址](src/ui/qml/CredentialSettings.qml)。凭据按所选服务的 `keyEnv` 分组，只提交活动表单。密钥文本留在密码框内，提交时按需读取，成功或放弃草稿后清除。ChatGPT 使用独立的[账号面板](src/ui/qml/ChatGptPanel.qml)，翻译和词典共用登录状态。切换服务会保留未提交的输入。移动端把同一份表单分成主页和高级页，`advanced` 只切换行的可见性，草稿保持不变。是否提交某项设置取决于服务是否支持，与该行当前是否可见无关。Android 高级页和桌面端共用收词策略和原文保留选项。桌面主窗口的导航指示器和各页面共用 `Main.slide` 动画进度，切换时保留页面实例。
+[设置页](src/ui/qml/Preferences.qml) 的每个实例各有一份 [SettingsDraft](src/ui/qml/SettingsDraft.qml)。保存时统一读取[服务选择](src/ui/qml/ServiceSelection.qml)、[翻译策略](src/ui/qml/TranslationSettings.qml)和[凭据与地址](src/ui/qml/CredentialSettings.qml)。凭据按所选服务的 `keyEnv` 分组，只提交活动表单。密钥文本留在密码框内，提交时按需读取，成功或放弃草稿后清除。ChatGPT 使用独立的[账号面板](src/ui/qml/ChatGptPanel.qml)，翻译和词典共用登录状态。切换服务会保留未提交的输入。移动端把同一份表单分成主页和高级页，`advanced` 只切换行的可见性，草稿保持不变。是否提交某项设置取决于服务是否支持，与该行当前是否可见无关。Android 高级页和桌面端共用收词策略和原文保留选项。
 
 [AppSettings](src/storage/appsettings.cpp) 将 [设置读写](src/ui/settings.cpp) 和用量统计统一到 `QStandardPaths::GenericConfigLocation` 下的 `.Underlined/settings.ini`。文件首次创建时，按白名单导入旧 QSettings 的服务、语言、模型、合法基础地址和每日数值，保留原存储。测试模式使用临时目录。
 
@@ -148,6 +152,8 @@ QML 加载后，`Controller::startSetup` 调用 `UserSettings::setupNeeded`，�
 
 [HistoryFlow](src/ui/historyflow.cpp) 在桌面和 Android 上创建 [SqliteHistory](src/storage/sqlitehistory.cpp)，监听会话首次接受最终译文的 `translated` 信号。记录文本和 OCR 的成功翻译，不保存直传图片。相同语言方向、原文和译文复用一条记录，重复翻译更新翻译时间并计一次访问。历史页按翻译时间倒序展示，点击、复制和返回给模型的记录更新访问序号和计数，浏览列表本身不计访问。FIFO 按首次插入顺序淘汰，LRU 按访问序号淘汰，LFU 按次数淘汰、同次数先淘汰更久未访问的记录。写入和淘汰使用同一事务。
 
+桌面首页通过 `controller.latestTranslation` 预览最近一次翻译，点击后打开历史页并定位到最新记录。`SqliteHistory::latest()` 用 `ORDER BY stamp DESC, id DESC LIMIT 1` 读取单条记录，不加载完整列表，也不调用 `touch` 更新访问统计。
+
 [桌面历史页](src/ui/qml/HistoryPanel.qml)与[移动历史页](src/ui/qml/MobileHistory.qml)共用 [HistoryView](src/ui/qml/HistoryView.qml) 的快照、筛选和语言名称。Android 输入页底部的时钟按钮打开历史列表，返回列表时保留搜索词和滚动位置。历史设置单独保存，降低上限需要删除记录时先确认。模型访问默认关闭。
 
 用户授权后，仅在前台大模型文本翻译的写入阶段向模型提供一个历史检索工具。向量服务四项配置齐全时只提供语义检索，否则只提供本地检索。模型可以不查，或单独调用一次。查询与其他工具混用会被拒绝。
@@ -158,13 +164,13 @@ QML 加载后，`Controller::startSetup` 调用 `UserSettings::setupNeeded`，�
 
 「最近一次模型调用」显示工具回送时的查询与片段，不在新译文入库后重跑检索。仅在内存保留最近一次结果，修改历史设置、删除记录或退出应用后清除。工具输出只含原文、译文片段，不附带本地分数或记录 ID。查询和片段不写入诊断日志。
 
-## 仪表盘与统计
+## 用量与配额
 
-[Android 仪表盘](src/ui/qml/MobileDashboard.qml) 按需加载桌面端共用的用量图和配额面板。手机上纵向排列面板，点图表选中日期，再点同一天或更换时段返回汇总。
+两端共用 [UsageData](src/ui/qml/UsageData.qml) 选择近 7 天或 30 天的指标、汇总并格式化数值。桌面首页并排显示[柱状图](src/ui/qml/UsagePanel.qml)和[配额](src/ui/qml/QuotaPanel.qml)，悬停在柱条上显示当天明细。[Android 仪表盘](src/ui/qml/MobileDashboard.qml) 纵向排列[折线图](src/ui/qml/MobileUsage.qml)和[配额](src/ui/qml/MobileQuota.qml)，点图表选中日期，再点同一天或更换时段返回汇总。
 
 [HttpRequester](src/services/network/httprequester.cpp) 和 [Inference::Stream](src/services/inference/stream.cpp) 统计请求体和响应体大小。流请求器累计各分片字节数，每轮只统计一次 Token 用量，使用 API 密钥时还读取可用的限额响应头。会话只对仍有效的已结束请求发出一次 `measured`，携带结果类型和成功翻译的原文码点数。取消、过期响应及缓存切换不会重复计数。
 
-[Usage](src/storage/usagestore.cpp) 按本地日期写入 `usage/YYYY-MM-DD`，读取时清理超过 30 天的记录并补齐空白日期。[用量图](src/ui/qml/UsagePanel.qml) 可切换时间段和指标。账户配额只驻留内存。支持手动刷新的适配器可在 `ApiInfo.fetchQuota` 注册查询函数，接收验证后的地址、对应凭据、生命周期上下文与回调。切换服务、模型、密钥、地址或界面语言会使旧查询失效。仅修改翻译目标语言时保留配额。
+[Usage](src/storage/usagestore.cpp) 按本地日期写入 `usage/YYYY-MM-DD`，读取时清理超过 30 天的记录并补齐空白日期。账户配额只驻留内存。支持手动刷新的适配器可在 `ApiInfo.fetchQuota` 注册查询函数，接收验证后的地址、对应凭据、生命周期上下文与回调。切换服务、模型、密钥、地址或界面语言会使旧查询失效。仅修改翻译目标语言时保留配额。
 
 ## 请求工厂
 
@@ -192,7 +198,7 @@ QML 加载后，`Controller::startSetup` 调用 `UserSettings::setupNeeded`，�
 
 ## 内嵌离线翻译
 
-[模型清单](src/services/translation/bergamot/models.json) 从 [Mozilla 模型记录](https://firefox.settings.services.mozilla.com/v1/buckets/main/collections/translations-models/records) 选取固定版本，包含每个方向的文件名、长度和 SHA-256，作为 Qt 资源编入程序。启动、查看设置和保存方向只读取本地信息。`offlineModel` 独立保存源语言和目标语言组合，切回在线模式时保留原目标语言和词典。离线会话禁用右键词典，请求工厂也拒绝离线词典请求。
+[模型清单](src/services/translation/bergamot/models.json) 从 [Mozilla 模型记录](https://firefox.settings.services.mozilla.com/v1/buckets/main/collections/translations-models/records) 选取固定版本，包含每个方向的文件名、长度和 SHA-256，作为 Qt 资源编入程序。启动、查看设置和保存方向只读取本地信息。`offlineModel` 独立保存源语言和目标语言组合，切回在线模式时保留原目标语言和词典。离线会话禁用词典视图切换，请求工厂也拒绝离线词典请求。
 
 [模型管理器](src/services/translation/bergamot/models.cpp) 由请求工厂与界面共享。用户点击下载后，管理器从 Mozilla CDN 逐个获取文件，边写临时目录边校验，全部通过后才重命名到 `.Underlined/models/bergamot/<方向>-<版本>/`。取消、失败和正常退出都会清理未完成的下载。移除操作只删除清单列出的文件。
 
@@ -297,10 +303,10 @@ QML 加载后，`Controller::startSetup` 调用 `UserSettings::setupNeeded`，�
 
 按行为而非类名组织测试。重构时复查旧断言，删除失效或重复的路径，保留不同入口特有的契约。例如历史排序直接验证 `HistoryRanking`，配置组合只检查工具选择，完整请求只验证一次本地检索回放；桌面和移动端分别验证文件选择、取消等平台行为。新增回归优先扩展已有场景，不为每个内部组件复制整套流程。
 
-1. 在 [src/services](src/services) 的对应目录新增适配器，在 [makeApiFactory](src/services/providers.h) 中注册并更新 [服务层构建文件](src/services/CMakeLists.txt)。同一视图的服务 ID 必须唯一。密钥字段留空表示无需密钥，使用同一环境变量名的服务共享凭据。设置页和仪表盘根据目录生成选项。
+1. 在 [src/services](src/services) 的对应目录新增适配器，在 [makeApiFactory](src/services/providers.h) 中注册并更新 [服务层构建文件](src/services/CMakeLists.txt)。同一视图的服务 ID 必须唯一。密钥字段留空表示无需密钥，使用同一环境变量名的服务共享凭据。设置页根据目录生成选项，桌面首页显示当前服务。
 2. 新推理服务按声明的能力处理对应的 `Translation`、`Dictionary`、`Both` 或 `Glossary` 任务，在适配器内部将目标协议转换为统一结果。可以复用现有 HTTP 请求器，也可以实现自定义 `Requester`，在销毁时终止未完成的操作。
 3. 更换取词技术时遵守 [Capture](src/core/ports/capture.h) 的 `reading → finished`（文本）、`reading → imageReady`（图片）或 `cancelled` 信号约定。新增桌面平台时在 [src/desktop](src/desktop) 实现平台接口，在该目录的 CMake 分支中选取源文件，并添加预设和 Conan 配置。
-4. `make test` 运行启动、[会话](tests/core/test_session.cpp)、[术语匹配](tests/core/test_terminology.cpp)、[日志](tests/core/test_logging.cpp)、[服务](tests/services/test_services.cpp)、[离线翻译](tests/services/test_offline.cpp)、[术语表](tests/services/test_glossary.cpp)、[推理计划与工具](tests/services/test_inference.cpp)、[Responses 协议](tests/services/test_responses.cpp)、[翻译历史](tests/services/test_history.cpp)、[ChatGPT 授权和流式推理](tests/services/test_chatgpt.cpp)、[桌面](tests/desktop/test_desktop.cpp)、[界面组件逻辑](tests/ui/test_uimodels.cpp)、[设置](tests/ui/test_settings.cpp) 和[界面](tests/ui/test_ui.cpp)等检查。其中 `popup_fractional_scale` 在 170% 缩放下拖动结果窗边角，检查文字起点对齐物理像素，并逐像素比较调整大小前后的同一行译文。Qt 6.6 及以上版本还在桌面测试中加载移动页面，向两端回放相同的进度、草稿、切换、失败、重试和完成事件，检查复制内容与请求次数。ChatGPT 测试使用临时签名密钥与真实本机回调，不使用个人账号。外部网络由 [FakeNetwork](tests/support/fakenetwork.h) 拦截。安装 Tesseract 和英文语言包后可测试合成截图识别。`UNDERLINED_PREVIEW=1 make test` 在原生构建目录输出仪表盘、设置、翻译历史、译文和词典预览。仪表盘预览使用合成数据，包含空状态、混合服务与小窗口布局。
+4. `make test` 运行启动、[会话](tests/core/test_session.cpp)、[术语匹配](tests/core/test_terminology.cpp)、[日志](tests/core/test_logging.cpp)、[服务](tests/services/test_services.cpp)、[离线翻译](tests/services/test_offline.cpp)、[术语表](tests/services/test_glossary.cpp)、[推理计划与工具](tests/services/test_inference.cpp)、[Responses 协议](tests/services/test_responses.cpp)、[翻译历史](tests/services/test_history.cpp)、[ChatGPT 授权和流式推理](tests/services/test_chatgpt.cpp)、[桌面](tests/desktop/test_desktop.cpp)、[界面组件逻辑](tests/ui/test_uimodels.cpp)、[设置](tests/ui/test_settings.cpp) 和[界面](tests/ui/test_ui.cpp)等检查。其中 `popup_fractional_scale` 在 170% 缩放下拖动结果窗边角，检查文字起点对齐物理像素，并逐像素比较调整大小前后的同一行译文。Qt 6.6 及以上版本还在桌面测试中加载移动页面，向两端回放相同的进度、草稿、切换、失败、重试和完成事件，检查复制内容与请求次数。ChatGPT 测试使用临时签名密钥与真实本机回调，不使用个人账号。外部网络由 [FakeNetwork](tests/support/fakenetwork.h) 拦截。安装 Tesseract 和英文语言包后可测试合成截图识别。`UNDERLINED_PREVIEW=1 make test` 在原生构建目录输出桌面首页、移动仪表盘、设置、翻译历史、译文和词典预览。桌面首页预览使用合成数据，包含空状态、最近一次翻译和小窗口布局。
 
 [术语表性能基准](tests/core/bench_glossary.cpp) 仅链接核心层，按需构建，不参与常规测试。Linux Release 构建下可运行以下命令，参数为词条数，默认 10,000。首次建索引单独计时，其余各项预热一次后取九次中位数。重建计时不含 SQLite 读取和界面更新。
 

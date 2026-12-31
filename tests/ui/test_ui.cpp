@@ -801,12 +801,12 @@ private slots:
             auto *root = loadDesktop(engine, controller, desktop);
             QVERIFY(root && QTest::qWaitForWindowExposed(root));
             root->setProperty("editing", true);
-            QTRY_COMPARE(root->property("slide").toDouble(), 1.0);
+            QTRY_COMPARE(root->property("slide").toDouble(), 3.0);
             const auto item = [root](const QString &id) { return findItem(root->contentItem(), id); };
             const auto click = [root](QQuickItem *button) {
                 QTest::mouseClick(root, Qt::LeftButton, {}, button->mapToScene(button->boundingRect().center()).toPoint());
             };
-            auto *link = item("toggleSystem");
+            auto *link = item("section-system");
             auto *secret = item("OPENAI_API_KEY");
             auto *info = item("logLevel-info");
             auto *save = item("save");
@@ -818,7 +818,7 @@ private slots:
             QTRY_VERIFY(info->isVisible() && info->property("checked").toBool());
             QVERIFY(!save->isVisible() && !secret->isVisible() && !item("logLevel-off"));
             if (qEnvironmentVariableIsSet("UNDERLINED_PREVIEW")) {
-                QTest::qWait(100);
+                QTest::qWait(200);
                 root->grabWindow().save("settings-system.png");
             }
             root->resize(root->minimumSize());
@@ -834,16 +834,16 @@ private slots:
             }
             QCOMPARE(generalChanges.count(), 0);
             QVERIFY(!store.contains("translationId"));
-            click(link);
+            click(item("section-general"));
             QTRY_VERIFY(save->isVisible());
             QCOMPARE(item("OPENAI_API_KEY")->property("text").toString(), "unsaved-key");
             controller.apply({{"uiLanguage", "en"}});
             QTRY_COMPARE(link->property("text").toString(), "System settings");
             if (qEnvironmentVariableIsSet("UNDERLINED_PREVIEW")) {
                 root->setProperty("editing", true);
-                QTRY_COMPARE(root->property("slide").toDouble(), 1.0);
+                QTRY_COMPARE(root->property("slide").toDouble(), 3.0);
                 click(link);
-                QTest::qWait(100);
+                QTest::qWait(200);
                 root->grabWindow().save("settings-system-en-small.png");
             }
         }
@@ -1024,7 +1024,7 @@ private slots:
         auto *root = loadDesktop(engine, controller, desktop);
         QVERIFY(root);
         root->setProperty("editing", true);
-        QTRY_COMPARE(root->property("slide").toDouble(), 1.0);
+        QTRY_COMPARE(root->property("slide").toDouble(), 3.0);
         const auto item = [root](const QString &id) { return findItem(root->contentItem(), id); };
         auto *effort = item("reasoningEffort");
         QVERIFY(effort && effort->isVisible());
@@ -1068,8 +1068,10 @@ private slots:
         QVERIFY(QTest::qWaitForWindowExposed(popup));
         QTRY_VERIFY(progress->height() > 0);
         QVERIFY(!copy->isVisible() && body->property("text").toString().isEmpty());
-        if (qEnvironmentVariableIsSet("UNDERLINED_PREVIEW"))
+        if (qEnvironmentVariableIsSet("UNDERLINED_PREVIEW")) {
+            QTest::qWait(300);
             popup->grabWindow().save("popup-progress.png");
+        }
         const auto write = [&](const QString &text) {
             send({{"type", "response.function_call_arguments.delta"}, {"output_index", 1}, {"delta", text}});
         };
@@ -1115,7 +1117,7 @@ private slots:
         QVERIFY(!store.contains("reasoningEffort/openai-responses"));
         QCOMPARE(store.value("reasoningEffort/chatgpt").toString(), "low");
         root->setProperty("editing", true);
-        QTRY_COMPARE(root->property("slide").toDouble(), 1.0);
+        QTRY_COMPARE(root->property("slide").toDouble(), 3.0);
         strategy->setProperty("currentIndex", 0);
         tolerance->setProperty("currentIndex", 0);
         thinking->setProperty("checked", true);
@@ -1170,7 +1172,7 @@ private slots:
         QVERIFY(root);
         const auto item = [&](const char *name) { return findItem(root->contentItem(), name); };
         root->setProperty("editing", true);
-        QTRY_COMPARE(root->property("slide").toDouble(), 1.0);
+        QTRY_COMPARE(root->property("slide").toDouble(), 3.0);
         network.reply->respond(R"({"models":[{"slug":"one","display_name":"Model One","visibility":"list"},
                                              {"slug":"two","display_name":"Model Two","visibility":"list"}]})");
         auto *picker = item("chatGptModels");
@@ -1254,7 +1256,7 @@ private slots:
             QVERIFY(QMetaObject::invokeMethod(root, "openSettings", Q_ARG(QString, QString()), Q_ARG(QString, QString())));
         } else {
             root->setProperty("editing", true);
-            QTRY_COMPARE(root->property("slide").toDouble(), 1.0);
+            QTRY_COMPARE(root->property("slide").toDouble(), 3.0);
         }
         const auto item = [root](const QString &name) { return findItem(root->contentItem(), name); };
         const auto choose = [&](const QString &field, const QString &query, const QString &id) {
@@ -1303,6 +1305,31 @@ private slots:
             QVERIFY(QMetaObject::invokeMethod(search, "accepted"));
             QCOMPARE(controller.preferences()["sourceLanguage"].toString(), "AUTO");
             QCOMPARE(controller.preferences()["language"].toString(), "ES");
+        } else {
+            QTRY_COMPARE(root->property("slide").toDouble(), 0.0);
+            choose("homeTarget", "法语", "FR");
+            QCOMPARE(controller.preferences()["language"].toString(), "FR");
+            QCOMPARE(controller.preferences()["sourceLanguage"].toString(), "JA");
+
+            const auto click = panelClick(root);
+            click("tab-settings");
+            QTRY_COMPARE(root->property("slide").toDouble(), 3.0);
+            auto *key = item("OPENAI_API_KEY");
+            QVERIFY(key && key->isVisible());
+            key->setProperty("text", "unsaved-key");
+            QVERIFY(QMetaObject::invokeMethod(key, "textEdited"));
+            QVERIFY(item("preferences")->property("dirty").toBool());
+            click("tab-home");
+            QTRY_COMPARE(root->property("slide").toDouble(), 0.0);
+            for (const auto *name : {"homeSource", "homeTarget"}) {
+                auto *picker = item(name);
+                QVERIFY2(picker && picker->isVisible() && !picker->isEnabled(), name);
+            }
+            QCOMPARE(controller.preferences()["language"].toString(), "FR");
+            QCOMPARE(controller.preferences()["sourceLanguage"].toString(), "JA");
+            click("tab-settings");
+            QTRY_COMPARE(root->property("slide").toDouble(), 3.0);
+            QCOMPARE(item("OPENAI_API_KEY")->property("text").toString(), "unsaved-key");
         }
     }
 
@@ -1324,7 +1351,7 @@ private slots:
             auto *root = loadDesktop(engine, controller, desktop);
             QVERIFY(root);
             root->setProperty("editing", true);
-            QTRY_COMPARE(root->property("slide").toDouble(), 1.0);
+            QTRY_COMPARE(root->property("slide").toDouble(), 3.0);
             const auto item = [&](const char *name) { return findItem(root->contentItem(), name); };
             auto *provider = item("provider");
             auto *source = item("sourceLanguage");
@@ -1375,6 +1402,11 @@ private slots:
                 QTest::qWait(320);
                 root->grabWindow().save("dashboard-offline.png");
             }
+            QTRY_COMPARE(root->property("slide").toDouble(), 0.0);
+            QVERIFY(QMetaObject::invokeMethod(item("homeTarget"), "activated", Q_ARG(int, 3)));
+            QTRY_COMPARE(root->property("slide").toDouble(), 3.0);
+            QCOMPARE(target->property("currentValue").toString(), "JA");
+            QCOMPARE(controller.preferences()["offlineModel"].toString(), "zh-Hans_en");
         }
         FakeNetwork disconnected;
         auto vault = std::make_shared<TestVault>();
@@ -1530,13 +1562,13 @@ private slots:
         emit factory.current->preview(text, {});
         QTRY_COMPARE(progress->height(), 0);
         drag(corner(), {-300, -200});
-        QCOMPARE(card().size(), QSize(280, 128));
+        QCOMPARE(card().size(), QSize(280, 112));
         emit factory.current->preview(text, {"Refining", "Writing"});
-        QTRY_VERIFY(card().height() > 128 && scroll->height() >= 32);
+        QTRY_VERIFY(card().height() > 112 && scroll->height() >= 32);
         emit factory.current->finished(LookupOutput{text, {sampleEntry()}});
-        QTRY_COMPARE(card().size(), QSize(280, 128));
+        QTRY_COMPARE(card().size(), QSize(280, 112));
         controller.toggle();
-        QCOMPARE(card().size(), QSize(280, 128));
+        QCOMPARE(card().size(), QSize(280, 112));
         QTest::mouseDClick(popup, Qt::LeftButton, {}, corner() + popup->mask().boundingRect().topLeft());
         QTRY_COMPARE(card().width(), original.width());
         QTRY_VERIFY(card().height() > original.height());
@@ -1676,9 +1708,9 @@ private slots:
         QVERIFY(root && QTest::qWaitForWindowExposed(root));
         const auto click = panelClick(root, mobile);
         const auto item = [root](const QString &name) { return findItem(root->contentItem(), name); };
-        click(mobile ? "openGlossary" : "tab-2");
+        click(mobile ? "openGlossary" : "tab-glossary");
         if (!mobile)
-            QTRY_COMPARE(root->property("slide").toDouble(), 2.0);
+            QTRY_COMPARE(root->property("slide").toDouble(), 1.0);
         QTRY_VERIFY(item("termList") && item("termList")->height() > 0);
         auto *list = item("termList");
         QSignalSpy rendered(root, &QQuickWindow::frameSwapped);
@@ -1711,7 +1743,7 @@ private slots:
         QCOMPARE(item("termMeaning")->property("text").toString(), "main use");
         QCOMPARE(item("senseMeaning-0")->property("text").toString(), "other use");
         QCOMPARE(item("senseTranslation-0")->property("text").toString(), "Alternate");
-        panelPreview(root)(mobile ? "mobile-glossary-senses.png" : "glossary-senses.png");
+        panelPreview(root, mobile ? 100 : 220)(mobile ? "mobile-glossary-senses.png" : "glossary-senses.png");
         click("removeSense-0");
         click("saveTerm");
         QTRY_VERIFY(glossary.snapshot().find(term.source)->usage.alternatives.isEmpty());
@@ -1751,9 +1783,9 @@ private slots:
         QVERIFY(root && QTest::qWaitForWindowExposed(root));
         auto item = [root](const QString &name) { return findItem(root->contentItem(), name); };
         const auto click = panelClick(root);
-        const auto screenshot = panelPreview(root);
-        click("tab-3");
-        QTRY_COMPARE(root->property("slide").toDouble(), 3.0);
+        const auto screenshot = panelPreview(root, 220);
+        click("tab-history");
+        QTRY_COMPARE(root->property("slide").toDouble(), 2.0);
         click("historyPreview");
         QTRY_VERIFY(item("historyPreviewQuery") && item("historyPreviewQuery")->isVisible());
         item("historyPreviewQuery")->setProperty("text", "last signal");
@@ -1841,16 +1873,39 @@ private slots:
         QVERIFY(root && QTest::qWaitForWindowExposed(root));
         auto item = [root](const QString &name) { return findItem(root->contentItem(), name); };
         const auto click = panelClick(root);
-        const auto preview = panelPreview(root);
-        click("tab-3");
-        QTRY_COMPARE(root->property("slide").toDouble(), 3.0);
-        QCOMPARE(item("historyList")->property("count").toInt(), 2);
+        const auto preview = panelPreview(root, 220);
+        QCOMPARE(controller.latestTranslation()["source"].toString(), "Eos sent one last signal.");
+        QCOMPARE(controller.latestTranslation()["translation"].toString(), "曙光号发出了最后一个信号。");
+        preview("dashboard-latest.png");
+        click("tab-history");
+        QTRY_COMPARE(root->property("slide").toDouble(), 2.0);
+        auto *search = item("historySearch");
+        auto *list = item("historyList");
+        QVERIFY(search && list);
+        search->setProperty("text", "STONE");
+        QTRY_COMPARE(list->property("count").toInt(), 1);
+        click("tab-home");
+        QVERIFY(!list->isVisible());
+        click("tab-history");
+        QVERIFY(list->isVisible());
+        QCOMPARE(search->property("text").toString(), "STONE");
+        QTRY_COMPARE(list->property("count").toInt(), 1);
+        QTRY_COMPARE(item("historyTranslation")->property("text").toString(), "石头");
+        click("tab-home");
+        QTRY_COMPARE(root->property("slide").toDouble(), 0.0);
+        click("latestTranslation");
+        QTRY_COMPARE(root->property("slide").toDouble(), 2.0);
+        QVERIFY(search->property("text").toString().isEmpty());
+        QCOMPARE(list->property("count").toInt(), 2);
+        QCOMPARE(list->property("currentIndex").toInt(), 0);
+        QVERIFY(list->property("atYBeginning").toBool());
+        QCOMPARE(item("historyTranslation")->property("text").toString(), "曙光号发出了最后一个信号。");
         if (qEnvironmentVariableIsSet("UNDERLINED_PREVIEW"))
             root->grabWindow().save("history.png");
         root->resize(730, 580);
         QTRY_COMPARE(item("historyPanel")->width(), 658);
-        item("historySearch")->setProperty("text", "STONE");
-        QTRY_COMPARE(item("historyList")->property("count").toInt(), 1);
+        search->setProperty("text", "STONE");
+        QTRY_COMPARE(list->property("count").toInt(), 1);
         QTRY_COMPARE(item("historyTranslation")->property("text").toString(), "石头");
         click("historySettings");
         QTRY_VERIFY(item("historyLimit") && item("historyLimit")->isVisible());
@@ -1871,8 +1926,8 @@ private slots:
         capture.select("stone");
         QVERIFY(factory.calls.last().history);
         controller.dismiss();
-        click("tab-1");
-        QTRY_COMPARE(root->property("slide").toDouble(), 1.0);
+        click("tab-settings");
+        QTRY_COMPARE(root->property("slide").toDouble(), 3.0);
         QVERIFY(item("embeddingModel")->isVisible());
         item("vectorBaseUrl")->setProperty("text", "https://search.example/v1");
         item("UNDERLINED_VECTOR_API_KEY")->setProperty("text", "vector-secret");
@@ -1890,8 +1945,8 @@ private slots:
         QVERIFY(item("UNDERLINED_VECTOR_API_KEY")->property("text").toString().isEmpty());
         QTRY_COMPARE(root->property("slide").toDouble(), 0.0);
         controller.apply({{"uiLanguage", "en"}});
-        click("tab-3");
-        QTRY_COMPARE(root->property("slide").toDouble(), 3.0);
+        click("tab-history");
+        QTRY_COMPARE(root->property("slide").toDouble(), 2.0);
         click("historySettings");
         QTRY_VERIFY(item("historySave") && item("historySave")->isVisible());
         preview("history-settings-en.png");
@@ -1901,12 +1956,19 @@ private slots:
         QCOMPARE(restored.current().vector.rerankModel, "rank");
         QCOMPARE(restored.current().history.limit, 1);
         QVERIFY(restored.current().history.allowModel);
+        click("historySave");
+        click("tab-home");
+        QTRY_COMPARE(root->property("slide").toDouble(), 0.0);
+        root->resize(1120, 760);
+        QTRY_VERIFY(item("latestTranslation")->isVisible());
         QVERIFY(controller.setHistory(2, "FIFO", false));
         controller.begin(CaptureMode::Text);
         capture.select("private");
         QVERIFY(!factory.calls.last().history);
         QVERIFY(controller.clearHistory());
         QVERIFY(controller.historyEntries().isEmpty());
+        QVERIFY(controller.latestTranslation().isEmpty());
+        QVERIFY(!item("latestTranslation")->isVisible());
     }
 
     void glossaries()
@@ -1926,9 +1988,9 @@ private slots:
         QVERIFY(root && QTest::qWaitForWindowExposed(root));
         auto item = [root](const QString &name) { return findItem(root->contentItem(), name); };
         const auto click = panelClick(root);
-        const auto preview = panelPreview(root, 120);
-        click("tab-2");
-        QTRY_COMPARE(root->property("slide").toDouble(), 2.0);
+        const auto preview = panelPreview(root, 220);
+        click("tab-glossary");
+        QTRY_COMPARE(root->property("slide").toDouble(), 1.0);
         QVERIFY(item("glossaryPanel")->isVisible());
         QVERIFY(item("importGlossary")->isVisible());
         QVERIFY(!item("exportGlossary")->isVisible());
@@ -2062,8 +2124,8 @@ private slots:
         QCOMPARE(summary["termCount"].toInt(), 4);
         QCOMPARE(summary["languages"].toString(), "Simplified Chinese (3)  ·  French (1)");
         controller.discardGlossaryImport();
-        click("tab-1");
-        QTRY_COMPARE(root->property("slide").toDouble(), 1.0);
+        click("tab-settings");
+        QTRY_COMPARE(root->property("slide").toDouble(), 3.0);
         QVERIFY(!item("glossaryPanel")->isVisible());
     }
 
@@ -2806,17 +2868,33 @@ private slots:
         QVERIFY(QMetaObject::invokeMethod(traffic, "clicked"));
         QCOMPARE(panel->property("period").toInt(), 7);
         QCOMPARE(panel->property("field").toString(), "traffic");
+        auto *glossaryPanel = findItem(root->contentItem(), "glossaryPanel");
+        auto *historyPanel = findItem(root->contentItem(), "historyPanel");
+        QVERIFY(glossaryPanel && historyPanel);
+        QVERIFY(!glossaryPanel->isVisible() && !historyPanel->isVisible());
+        QSignalSpy glossaryVisibility(glossaryPanel, &QQuickItem::visibleChanged);
+        QSignalSpy historyVisibility(historyPanel, &QQuickItem::visibleChanged);
+        const auto gutter = root->property("gutter").toInt();
         root->setProperty("editing", true);
+        QVERIFY(!dashboard->isVisible() && preferences->isVisible());
+        QCOMPARE(preferences->x(), gutter + 16);
         QTRY_VERIFY_WITH_TIMEOUT(root->property("slide").toDouble() > 0, 500);
-        const double progress = root->property("slide").toDouble();
-        QCOMPARE(indicator->x(), 4 + 87 * progress);
-        QCOMPARE(dashboard->x(), 36 - root->width() * progress);
-        QCOMPARE(preferences->x(), 36 + root->width() * (1 - progress));
-        QTRY_COMPARE(root->property("slide").toDouble(), 1.0);
+        const double progress = root->property("slide").toDouble() / 3.0;
+        QVERIFY(qAbs(preferences->x() - (gutter + 16 * (1 - progress))) < 0.001);
+        QVERIFY(qAbs(preferences->parentItem()->opacity() - progress) < 0.001);
+        QTRY_COMPARE(root->property("slide").toDouble(), 3.0);
+        QVERIFY(glossaryVisibility.isEmpty() && historyVisibility.isEmpty());
+        QCOMPARE(preferences->x(), gutter);
+        QCOMPARE(preferences->parentItem()->opacity(), 1.0);
+        auto *settingsTab = findItem(root->contentItem(), "tab-settings");
+        QVERIFY(settingsTab);
+        const auto tab = settingsTab->mapRectToItem(indicator, settingsTab->boundingRect());
+        QVERIFY(tab.left() >= 0 && tab.right() <= indicator->width());
+        QCOMPARE(tab.center(), indicator->boundingRect().center());
         QVERIFY(!dashboard->isVisible() && preferences->isVisible());
         if (preview)
             root->grabWindow().save("settings.png");
-        auto *shortcuts = findItem(root->contentItem(), "toggleShortcuts");
+        auto *shortcuts = findItem(root->contentItem(), "section-shortcuts");
         auto *open = findItem(root->contentItem(), "configureShortcuts");
         auto *textKey = findItem(root->contentItem(), "binding-0");
         auto *ocrKey = findItem(root->contentItem(), "binding-1");
@@ -2826,7 +2904,7 @@ private slots:
         QCOMPARE(textKey->property("text").toString(), "Ctrl+Alt+Z");
         QCOMPARE(ocrKey->property("text").toString(), "Ctrl+Alt+X");
         if (preview) {
-            QTest::qWait(140);
+            QTest::qWait(200);
             root->grabWindow().save("shortcuts.png");
         }
         QVERIFY(QMetaObject::invokeMethod(open, "clicked"));
@@ -2835,7 +2913,7 @@ private slots:
         QCOMPARE(textKey->property("text").toString(), "Meta+Z");
         QCOMPARE(ocrKey->property("text").toString(), "未绑定");
         keys->bind();
-        QVERIFY(QMetaObject::invokeMethod(shortcuts, "clicked"));
+        QVERIFY(QMetaObject::invokeMethod(findItem(root->contentItem(), "section-general"), "clicked"));
         auto *provider = findItem(root->contentItem(), "provider");
         auto *dictionary = findItem(root->contentItem(), "dictionary");
         auto *save = findItem(root->contentItem(), "save");
@@ -2988,10 +3066,17 @@ private slots:
         QVERIFY(QMetaObject::invokeMethod(view, "plainText", Q_RETURN_ARG(QVariant, copied)));
         QVERIFY(copied.toString().contains("阅读带下划线的文字。"));
         QVERIFY(copied.toString().contains("underlined words"));
-        if (preview)
+        if (preview) {
+            QTest::qWait(180);
             popup->grabWindow().save("dictionary.png");
+        }
         QTest::mouseClick(popup, Qt::RightButton, {}, {100, 65});
         QCOMPARE(popup->property("dictionary").toBool(), false);
+        const auto switchView = panelClick(popup);
+        switchView("viewDictionary");
+        QVERIFY(controller.result().dictionary());
+        switchView("viewTranslation");
+        QVERIFY(!controller.result().dictionary());
         QCOMPARE(factory.calls.size(), 2);
         QTest::keyClick(popup, Qt::Key_Escape);
         QTRY_VERIFY(!popup->isVisible());

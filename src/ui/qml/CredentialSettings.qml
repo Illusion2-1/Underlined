@@ -43,22 +43,15 @@ ColumnLayout {
     RowLayout {
         visible: !credential.mobile
         Layout.bottomMargin: 4
+        spacing: 12
         Text {
-            Layout.fillWidth: true
             text: credential.service?.label || ""
-            color: "#202a42"; font.pixelSize: 17; font.bold: true
-            fontSizeMode: Text.HorizontalFit; minimumPixelSize: 13
+            color: DesktopStyle.ink; font.pixelSize: DesktopStyle.title; font.weight: Font.DemiBold
         }
-        Rectangle {
-            implicitHeight: 23; implicitWidth: role.implicitWidth + 16
-            radius: 7; color: "#eeedff"
-            Text {
-                id: role
-                anchors.centerIn: parent
-                text: credential.translates && credential.defines ? qsTrId("settings.shared")
-                      : credential.translates ? qsTrId("settings.translation") : qsTrId("settings.definition")
-                color: "#5149dd"; font.pixelSize: 12
-            }
+        Text {
+            text: credential.translates && credential.defines ? qsTrId("settings.shared")
+                  : credential.translates ? qsTrId("settings.translation") : qsTrId("settings.definition")
+            color: DesktopStyle.soft; font.pixelSize: 13
         }
     }
     SettingsControls.ApiKey {
@@ -71,12 +64,11 @@ ColumnLayout {
     }
     ColumnLayout {
         visible: !!credential.service?.inference && !credential.editor.advanced
-        Layout.topMargin: credential.mobile ? 0 : 5; Layout.fillWidth: true
+        Layout.fillWidth: true
         spacing: credential.mobile ? 0 : 5
-        SettingsControls.Caption { visible: !credential.mobile; text: qsTrId("settings.model") }
         SettingsControls.Input {
             editor: credential.editor
-            heading: qsTrId("mobile.model")
+            heading: credential.mobile ? qsTrId("mobile.model") : qsTrId("settings.model")
             field.objectName: "modelName-" + credential.modelData.id
             text: credential.editor.modelFor(credential.service)
             field.placeholderText: qsTrId("settings.modelId")
@@ -101,13 +93,12 @@ ColumnLayout {
         id: endpoint
         required property var modelData
         visible: credential.service?.id === modelData.id && (!credential.mobile || credential.editor.advanced !== imported)
-        Layout.topMargin: credential.mobile ? 0 : 5; Layout.fillWidth: true
+        Layout.fillWidth: true
         spacing: credential.mobile ? 0 : 5
-        SettingsControls.Caption { visible: !credential.mobile; text: qsTrId("settings.baseUrl").arg(endpoint.modelData.label) }
         SettingsControls.Input {
             id: address
             editor: credential.editor
-            heading: qsTrId("mobile.url")
+            heading: credential.mobile ? qsTrId("mobile.url") : qsTrId("settings.baseUrl").arg(endpoint.modelData.label)
             field.objectName: "baseUrl-" + endpoint.modelData.id
             text: credential.editor.config.baseUrls[endpoint.modelData.id] || ""
             field.placeholderText: endpoint.modelData.defaultBaseUrl
@@ -119,9 +110,10 @@ ColumnLayout {
             (credential.editor.config.baseUrls[modelData.id] || modelData.defaultBaseUrl) !== saved
         readonly property bool changed: !!credential.editor.preset && destination !== saved
         SettingsControls.Hint {
+            indented: true
             mobile: credential.mobile
             visible: endpoint.changed
-            color: mobile ? MobileStyle.danger : "#a13d28"
+            color: mobile ? MobileStyle.danger : DesktopStyle.danger
             textFormat: Text.PlainText
             text: (mobile ? qsTrId("mobile.destination") : qsTrId("setup.destination")).arg(endpoint.destination)
         }

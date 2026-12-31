@@ -17,7 +17,6 @@ ColumnLayout {
     Layout.fillWidth: true
     spacing: editor.mobile ? 0 : 7
     SettingsControls.Divider { visible: !policy.editor.mobile }
-    SettingsControls.Caption { visible: !policy.editor.mobile; text: qsTrId("settings.glossaryStrategy") }
     SettingsControls.Choice {
         editor: policy.editor
         id: strategy
@@ -30,12 +29,12 @@ ColumnLayout {
                 {id: "innovator", label: qsTrId("strategy.innovator")}]
     }
     SettingsControls.Hint {
+        indented: true
         mobile: policy.editor.mobile
         text: strategy.currentValue === "reader" ? qsTrId("strategy.readerHint")
               : strategy.currentValue === "innovator" ? qsTrId("strategy.innovatorHint")
               : qsTrId("strategy.translatorHint")
     }
-    SettingsControls.Caption { visible: !policy.editor.mobile; text: qsTrId("settings.sourceTolerance"); Layout.topMargin: 6 }
     SettingsControls.Choice {
         editor: policy.editor
         id: tolerance
@@ -47,6 +46,7 @@ ColumnLayout {
                 {id: "unchecked", label: qsTrId("tolerance.unchecked")}]
     }
     SettingsControls.Hint {
+        indented: true
         mobile: policy.editor.mobile
         text: tolerance.currentValue === "strict" ? qsTrId("tolerance.strictHint")
               : tolerance.currentValue === "unchecked" ? qsTrId("tolerance.uncheckedHint")

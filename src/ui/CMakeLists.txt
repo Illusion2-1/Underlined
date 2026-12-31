@@ -1,16 +1,16 @@
-set_source_files_properties(qml/MobileStyle.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
+set_source_files_properties(qml/MobileStyle.qml qml/DesktopStyle.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 set(views
-    qml/MobileStyle.qml
+    qml/MobileStyle.qml qml/DesktopStyle.qml qml/PanelControls.qml
     qml/Preferences.qml
     qml/SettingsDraft.qml qml/SettingsControls.qml
-    qml/TranslationLanguages.qml qml/LanguageChoice.qml qml/LanguageSearch.qml
+    qml/TranslationLanguages.qml qml/LanguageChoice.qml qml/LanguageSearch.qml qml/LanguageMenu.qml
     qml/ServiceSelection.qml qml/CredentialSettings.qml qml/TranslationSettings.qml
     qml/VectorSettings.qml
     qml/Setup.qml
     qml/ChatGptPanel.qml
     qml/OfflinePanel.qml
     qml/SystemSettings.qml
-    qml/UsagePanel.qml qml/QuotaPanel.qml qml/GlossaryView.qml qml/GlossarySenses.qml
+    qml/UsageData.qml qml/GlossaryView.qml qml/GlossarySenses.qml
     qml/HistoryView.qml qml/HistoryPreview.qml
     qml/DictionaryView.qml
     qml/ResultBody.qml
@@ -20,6 +20,7 @@ set(mobile_views
     qml/MobilePaper.qml qml/MobileTarget.qml qml/MobileHome.qml qml/MobileCrop.qml
     qml/MobileResult.qml qml/ImageSelection.qml
     qml/MobileDashboard.qml qml/MobileGlossary.qml qml/MobileGlossaryEditor.qml
+    qml/MobileUsage.qml qml/MobileQuota.qml
     qml/MobileHistory.qml qml/MobileHistorySettings.qml
 )
 if(ANDROID)
@@ -29,7 +30,8 @@ if(ANDROID)
 else()
     set(icon underlined.svg)
     set(UNDERLINED_MOBILE_VIEWS "${mobile_views}" PARENT_SCOPE)
-    list(APPEND views qml/Main.qml qml/Dashboard.qml qml/PanelControls.qml qml/GlossaryPanel.qml qml/HistoryPanel.qml
+    list(APPEND views qml/Main.qml qml/Dashboard.qml qml/UsagePanel.qml qml/QuotaPanel.qml
+        qml/GlossaryPanel.qml qml/HistoryPanel.qml
         qml/ShortcutSettings.qml qml/Selection.qml qml/Result.qml)
 endif()
 foreach(view IN LISTS views)
