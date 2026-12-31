@@ -81,6 +81,13 @@ Linux 构建需要 C++17 编译器、Qt 6.5+（含 SVG 图像插件）、CMake 3
 
 桌面端默认构建 Release，调试发布版问题时可用 `make BUILD_TYPE=RelWithDebInfo` 保留符号。Android 的 `make android` 和 `make android-x64` 默认构建 Debug 包，评估体积请使用同一 ABI 的 Release 包。
 
+Windows 下在 PowerShell 或 cmd 中运行 `.\Underlined.exe`，终端会持续显示日志，直到应用退出。要跟踪划词过程，可在「设置 → 系统设置」将日志等级调为 `debug`。也可以在当前 PowerShell 会话中开启调试日志，同时将输出保存到文件。
+
+```powershell
+$env:UNDERLINED_LOG_LEVEL = 'debug'
+.\Underlined.exe | Tee-Object -FilePath .\underlined.log
+```
+
 Android Release APK 压缩原生库和 DEX，减少下载体积。系统会在安装时解压原生库，因此安装后占用的空间可能增加。在 Qt Android 构建环境中运行 `bash tests/android-release.sh <APK 路径>`，可检查压缩方式、Qt 启动清单、必要插件、四种离线 OCR 模型和 ML Kit 反射入口，并检测多余的桌面模块和调试插件。
 
 ### 版本与发布

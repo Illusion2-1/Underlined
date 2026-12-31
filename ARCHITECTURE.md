@@ -47,6 +47,8 @@
 
 主程序在分流 `--read-range` 后调用 [Log::initialize](src/core/log.cpp) 读取日志级别。辅助进程的 stdout 专供选区文本传输。各层通过 [core/log.h](src/core/log.h) 记录事件，使用固定的 `模块.事件` 名称和便于筛选的字段。封装统一添加 UTC 毫秒时间 `time`、进程号 `pid`、`level`、`event`，串行写入 stdout 并逐行刷新。在 Linux 上可用 `UNDERLINED_LOG_LEVEL=debug ./build/linux-x64/Underlined` 临时开启调试日志。
 
+Windows 主程序使用控制台子系统，使 cmd 和 PowerShell 等待应用退出。双击启动时，Windows 11 24H2 及以上版本通过[应用清单](packaging/underlined.manifest.in)中的 `consoleAllocationPolicy` 避免创建控制台。旧版系统由 [Desktop::detachPrivateConsole](src/desktop/windows/windows.cpp) 释放仅有本进程且标准输出连接到控制台的窗口，保留共享终端和重定向输出。
+
 [系统设置](src/ui/qml/SystemSettings.qml) 与快捷键面板共用设置页导航。日志等级由 `Controller::setLogLevel` 单独保存到 `settings.ini` 的 `logLevel`，写入成功后更新原子变量并发出 `logLevelChanged`。这条路径保留服务表单草稿和当前划词会话。启动时按有效的 `UNDERLINED_LOG_LEVEL`、保存的等级、默认值 `info` 依次选择。`off` 仅用于环境变量。
 
 ```cpp

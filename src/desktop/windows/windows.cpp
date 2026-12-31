@@ -39,6 +39,16 @@ private:
 
 Shortcuts *Shortcuts::create(QObject *parent) { return new WinShortcuts(parent); }
 
+void Desktop::detachPrivateConsole()
+{
+    // Older Windows versions ignore consoleAllocationPolicy and create a
+    // console on double-click. Keep shared terminals and redirected stdout.
+    DWORD mode, pid;
+    if (GetConsoleMode(GetStdHandle(STD_OUTPUT_HANDLE), &mode) &&
+        GetConsoleProcessList(&pid, 1) == 1 && pid == GetCurrentProcessId())
+        FreeConsole();
+}
+
 Qt::MouseButtons Desktop::pointerButtons()
 {
     if (GetAsyncKeyState(VK_RBUTTON) & 0x8000)

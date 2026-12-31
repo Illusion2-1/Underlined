@@ -23,6 +23,9 @@ protected:
 
 namespace Desktop {
 QScreen *activeScreen();
+#ifdef Q_OS_WIN
+void detachPrivateConsole();
+#endif
 #ifdef Q_OS_LINUX
 // Only observe a new PRIMARY selection while explicitly armed. Never read CLIPBOARD.
 using SelectionCallback = std::function<void(QPoint, TextResult)>;

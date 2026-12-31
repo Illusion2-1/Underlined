@@ -71,7 +71,8 @@ else()
     target_link_libraries(Underlined PRIVATE underlined_desktop_ui)
 endif()
 set_target_properties(Underlined PROPERTIES
-    WIN32_EXECUTABLE TRUE
+    # Let cmd and PowerShell wait for the GUI and inherit their stdout.
+    WIN32_EXECUTABLE FALSE
     MACOSX_BUNDLE TRUE
     MACOSX_BUNDLE_INFO_PLIST "${PROJECT_SOURCE_DIR}/packaging/Info.plist.in"
     MACOSX_BUNDLE_BUNDLE_VERSION "${PROJECT_VERSION}"
@@ -86,10 +87,15 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
 elseif(WIN32)
     install(TARGETS Underlined RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
     install(FILES packaging/register-protocol.ps1 DESTINATION "${CMAKE_INSTALL_BINDIR}")
+    configure_file(packaging/underlined.manifest.in underlined.manifest @ONLY)
     configure_file(packaging/underlined.rc.in underlined.rc @ONLY)
     target_sources(Underlined PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/underlined.rc")
+    if(MSVC)
+        # The resource script already embeds the application manifest.
+        target_link_options(Underlined PRIVATE /MANIFEST:NO)
+    endif()
     set_source_files_properties("${CMAKE_CURRENT_BINARY_DIR}/underlined.rc" PROPERTIES
-        OBJECT_DEPENDS "${PROJECT_SOURCE_DIR}/packaging/underlined.ico")
+        OBJECT_DEPENDS "${PROJECT_SOURCE_DIR}/packaging/underlined.ico;${CMAKE_CURRENT_BINARY_DIR}/underlined.manifest")
 elseif(APPLE)
     install(TARGETS Underlined BUNDLE DESTINATION .)
     target_sources(Underlined PRIVATE packaging/underlined.icns)

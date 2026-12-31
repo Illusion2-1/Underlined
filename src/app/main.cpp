@@ -39,6 +39,9 @@ int main(int argc, char *argv[])
     if (argc == 6 && QByteArray(argv[1]) == "--read-range")
         return readRange(argc, argv);
 #endif
+#ifdef Q_OS_WIN
+    Desktop::detachPrivateConsole();
+#endif
 
     QElapsedTimer lifetime;
     lifetime.start();
