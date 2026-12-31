@@ -70,9 +70,11 @@ ColumnLayout {
         columns: panel.mobile ? 1 : 2
         columnSpacing: 24; rowSpacing: 18
         ColumnLayout {
+            id: scriptColumn
             Layout.fillWidth: true; Layout.fillHeight: true; Layout.preferredWidth: 1
             spacing: 8
             RowLayout {
+                id: scriptActions
                 spacing: panel.mobile ? 18 : 14
                 Caption { id: scriptTitle; text: qsTrId("preprocess.rules") }
                 Item { Layout.fillWidth: true }
@@ -107,18 +109,24 @@ ColumnLayout {
                 }
             }
         }
-        ColumnLayout {
+        RowLayout {
             Layout.fillWidth: true; Layout.preferredWidth: 1
             Layout.alignment: Qt.AlignTop
-            spacing: 7
-            Caption {
-                Layout.preferredHeight: 32; verticalAlignment: Text.AlignVCenter
-                text: qsTrId("preprocess.guide")
+            Layout.topMargin: panel.mobile ? 0 : scriptActions.implicitHeight + scriptColumn.spacing
+            spacing: 12
+            Rectangle {
+                Layout.fillHeight: true
+                implicitWidth: 3; color: DesktopStyle.rule
             }
-            Note { text: qsTrId("preprocess.instructions") }
-            Note { text: qsTrId("preprocess.join") }
-            Note { text: qsTrId("preprocess.cleanup") }
-            Note { text: qsTrId("preprocess.replace") }
+            ColumnLayout {
+                Layout.fillWidth: true
+                spacing: 6
+                Note { text: qsTrId("preprocess.guide"); font.weight: Font.DemiBold }
+                Note { text: qsTrId("preprocess.instructions") }
+                Note { text: qsTrId("preprocess.join") }
+                Note { text: qsTrId("preprocess.cleanup") }
+                Note { text: qsTrId("preprocess.replace") }
+            }
         }
         ColumnLayout {
             Layout.fillWidth: true; Layout.fillHeight: true; Layout.preferredWidth: 1
