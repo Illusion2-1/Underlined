@@ -192,9 +192,11 @@ QML 加载后，`Controller::startSetup` 调用 `UserSettings::setupNeeded`，�
 
 使用密钥的推理服务通过 `ApiInfo.defaultModel` 声明默认模型。模型按服务 ID 存储在 `models/<id>`，OpenAI Responses 沿用旧键 `model`。预设和导入链接的 `model` 优先用于翻译服务；如果只有词典使用 API 模型，则用于词典。后台定译优先使用术语表为该服务指定的模型。
 
-[Http::send](src/services/network/http.cpp) 统一禁止自动重定向，按[请求策略](src/services/network/http.h) 设置客户端标识、总时限和传输空闲时限。普通查询和账号请求的总时限为 45 秒，配额与向量检索为 15 秒，流请求为 120 秒。流、账号和模型下载另有 45 秒空闲时限，下载不限总时长。适配器保留认证头、Cookie 策略和响应处理；POST 默认使用 JSON，OAuth 显式指定表单类型。
+[Http::send](src/services/network/http.cpp) 统一禁止自动重定向，按[请求策略](src/services/network/http.h) 设置客户端标识、总时限和传输空闲时限。前台大模型翻译（含合并查询）不限总时长，连续 180 秒没有数据传输才超时。单独查词典和后台定译的流请求仍有 120 秒总时限和 45 秒空闲时限。普通查询和账号请求的总时限为 45 秒，配额与向量检索为 15 秒。账号和模型下载另有 45 秒空闲时限，下载不限总时长。适配器保留认证头、Cookie 策略和响应处理；POST 默认使用 JSON，OAuth 显式指定表单类型。
 
 [HttpRequester](src/services/network/httprequester.cpp) 处理普通 JSON 请求。[Inference::Stream](src/services/inference/stream.cpp) 以模板方法统一取消、计量和多轮调度，每轮从独立的 [StreamBody](src/services/inference/streambody.cpp) 逐个取出 SSE 事件，终止或换轮后不再消费旧响应。[InferenceInput](src/services/inference/input.h) 统一判断翻译任务、摘要和历史检索是否适用。各协议分别处理认证、事件和工具历史，最终转换为 [LookupOutput](src/core/domain/lookupresult.h)。
+
+循环检查进入审稿后，遇到临时断网、超时、SSE 提前结束或暂时性服务错误，只重发中断的那一轮。默认等待 1 秒、2 秒，各重试一次；若 `Retry-After` 指定更长的秒数则延后，超过 60 秒或无法解析时交给用户手动重试。未完成的响应不进入历史，不消耗审稿轮数。自动重试计入本次用量，服务商也可能对重复请求计费。若仍未恢复，会话保留内存中的请求器和草稿，点击「重试」后沿用版本和工具历史，重新统计新增用量。切换视图、关闭结果或更换账号会取消续审。
 
 ## 内嵌离线翻译
 

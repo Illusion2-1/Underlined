@@ -1,5 +1,6 @@
 #include "support/fakes.h"
 #include "support/fakenetwork.h"
+#include "services/network/http.h"
 #include "services/providers.h"
 #include <QtTest>
 
@@ -56,7 +57,8 @@ private slots:
         QCOMPARE(network.request.rawHeader("Accept"), "text/event-stream");
         QCOMPARE(network.request.rawHeader("User-Agent"), "Underlined/" + expectedVersion);
         QCOMPARE(network.request.rawHeader("Content-Type"), "application/json");
-        QCOMPARE(network.request.transferTimeout(), 45000);
+        QCOMPARE(Http::translationStream.deadlineMs, 0);
+        QCOMPARE(network.request.transferTimeout(), 180000);
         QCOMPARE(network.request.attribute(QNetworkRequest::RedirectPolicyAttribute).toInt(),
                  int(QNetworkRequest::ManualRedirectPolicy));
 

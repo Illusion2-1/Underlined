@@ -17,7 +17,7 @@ public:
         });
     }
 
-    void start() override
+    void startTurn() override
     {
         client->access(this, [this](TextResult token) {
             if (!token)

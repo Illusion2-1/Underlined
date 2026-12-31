@@ -38,6 +38,8 @@ class Requester : public QObject
 public:
     const qint64 traceId = ++nextTrace; // One lookup, including all its network turns.
     virtual void start() = 0;
+    // After a retryable failure, start() may continue a saved turn with fresh usage counters.
+    virtual bool canResume() const { return false; }
     RequestUsage usage() const { return metrics; }
 
 protected:

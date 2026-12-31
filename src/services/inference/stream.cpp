@@ -2,6 +2,7 @@
 #include "core/log.h"
 #include "services/network/http.h"
 #include <QJsonArray>
+#include <QTimer>
 
 namespace {
 Quota rate(const QNetworkReply &reply, const QByteArray &unit)
@@ -14,6 +15,38 @@ Quota rate(const QNetworkReply &reply, const QByteArray &unit)
     return {limit - remaining, limit};
 }
 
+constexpr int maxRetries = 2;
+
+int retryDelay(const QNetworkReply &reply, int retries)
+{
+    if (retries >= maxRetries)
+        return 0;
+    const auto status = reply.attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+    if (status == 0 || status == 200) {
+        switch (reply.error()) {
+        case QNetworkReply::NoError: // Interrupted SSE or a provider-reported server error.
+        case QNetworkReply::TimeoutError:
+        case QNetworkReply::OperationCanceledError: // Qt transfer timeout; explicit cancellation disconnects first.
+        case QNetworkReply::RemoteHostClosedError:
+        case QNetworkReply::TemporaryNetworkFailureError:
+        case QNetworkReply::NetworkSessionFailedError:
+        case QNetworkReply::HostNotFoundError:
+        case QNetworkReply::ConnectionRefusedError:
+            break;
+        default:
+            return 0;
+        }
+    } else if (status != 408 && status != 500 && status != 502 && status != 503 && status != 504) {
+        return 0;
+    }
+    const int delay = 1000 << retries;
+    if (!reply.hasRawHeader("Retry-After"))
+        return delay;
+    bool ok;
+    const int seconds = reply.rawHeader("Retry-After").toInt(&ok);
+    // Leave long or unrecognized server delays to manual retry rather than retrying early.
+    return ok && seconds >= 0 && seconds <= 60 ? qMax(delay, seconds * 1000) : 0;
+}
 }
 
 namespace Inference {
@@ -27,7 +60,19 @@ Stream::Stream(QNetworkAccessManager &network, const InferenceInput &input, cons
 
 Stream::~Stream()
 {
-    stop("cancelled");
+    closeReply("cancelled");
+}
+
+void Stream::start()
+{
+    if (canResume()) {
+        previousRequests += metrics.requests;
+        retries = 0;
+        metrics = {};
+    } else if (state != State::Ready)
+        return;
+    state = State::Running;
+    startTurn();
 }
 
 void Stream::measureTokens(qint64 count)
@@ -41,7 +86,7 @@ void Stream::measureTokens(qint64 count)
 
 void Stream::send(QNetworkRequest request, const QJsonObject &body, bool summary)
 {
-    if (finishedStream)
+    if (state != State::Running)
         return;
     request.setRawHeader("Accept", "text/event-stream");
     const auto bytes = QJsonDocument(body).toJson(QJsonDocument::Compact);
@@ -51,16 +96,15 @@ void Stream::send(QNetworkRequest request, const QJsonObject &body, bool summary
     QJsonArray tools;
     for (const auto *tool : plan().tools.specs)
         tools.append(tool->name);
-    trace.start(traceId, metrics.requests, "POST", bytes.size(),
+    trace.start(traceId, requestNumber(), "POST", bytes.size(),
                 {{"service", service}, {"tools", tools}, {"summary", summary}});
-    reply = Http::send(network, request, Http::stream, bytes);
+    reply = Http::send(network, request, translating ? Http::translationStream : Http::stream, bytes);
     connect(reply, &QIODevice::readyRead, this, [this] { read(false); });
     connect(reply, &QNetworkReply::finished, this, [this] { read(true); });
 }
 
-void Stream::stop(const char *outcome, const char *reason)
+void Stream::closeReply(const char *outcome, const char *reason)
 {
-    finishedStream = true;
     if (!reply)
         return;
     QJsonObject details{{"events", events}, {"preview", previewStarted},
@@ -75,41 +119,74 @@ void Stream::stop(const char *outcome, const char *reason)
     reply = nullptr;
 }
 
-void Stream::restart(const char *outcome, const char *reason)
+QStringList Stream::clearAttempt()
 {
-    stop(outcome, reason);
-    finishedStream = false;
     responseBody = {};
     received = 0;
     tokens = -1;
     events = 0;
     previewStarted = false;
     summaryStarted = false;
-    const auto lines = resetTurn();
+    return resetTurn();
+}
+
+void Stream::restart(const char *outcome, const char *reason)
+{
+    closeReply(outcome, reason);
+    retries = 0;
+    const auto lines = clearAttempt();
     // Regular corrections clear the preview. Review keeps the last saved version.
     QPointer<Stream> guard(this);
     if (translating)
         emit preview(plan().reviewDraft, lines);
-    if (guard)
-        start();
+    if (guard && state == State::Running)
+        startTurn();
 }
 
-void Stream::fail(Failure error)
+void Stream::interrupt(Failure error)
 {
-    if (finishedStream)
+    if (!error.retryable || plan().stage != Stage::Review)
+        return fail(error);
+
+    // Only complete tool calls enter the codec history. Drop the partial response,
+    // not the draft, its UUIDs or the remaining review budget.
+    const int delay = retryDelay(*reply, retries);
+    if (!delay)
+        return fail(error, true);
+    closeReply("retry_review", error.reason);
+    clearAttempt();
+    ++retries;
+    QTimer::singleShot(delay, Qt::PreciseTimer, this, [this] {
+        if (state == State::Running)
+            startTurn();
+    });
+    const auto progress = qtTrId("result.retryReview") + QString(" (%1/%2)").arg(retries).arg(maxRetries);
+    emit preview(plan().reviewDraft, {progress});
+}
+
+void Stream::fail(Failure error, bool pause)
+{
+    if (state == State::Finished || state == State::Paused) {
+        // An account change invalidates even a paused review.
+        state = State::Finished;
         return;
+    }
+    state = pause ? State::Paused : State::Finished;
     metrics.failureReason = error.reason;
-    stop("failed", error.reason);
+    closeReply("failed", error.reason);
+    if (pause) {
+        clearAttempt();
+        error.message += "\n" + qtTrId("error.reviewPaused");
+    }
     emit finished(tl::make_unexpected(error.message), error.retryable);
 }
 
 void Stream::advance(Outcome outcome)
 {
     if (const auto *search = std::get_if<Inference::HistorySearch>(&outcome)) {
-        stop("tool_reply");
-        finishedStream = false;
+        closeReply("tool_reply");
         history->start(*search, [this](const HistoryReport &report) {
-            if (finishedStream)
+            if (state != State::Running)
                 return;
             QJsonArray examples;
             for (const auto &row : report.examples)
@@ -134,7 +211,8 @@ void Stream::advance(Outcome outcome)
         return restart("correction", correction->reason);
     if (const auto *error = std::get_if<Inference::Failure>(&outcome))
         return fail({qtTrId(error->messageId), error->retryable, error->reason});
-    stop("completed");
+    state = State::Finished;
+    closeReply("completed");
     emit finished(std::get<LookupOutput>(std::move(outcome)));
 }
 
@@ -178,7 +256,7 @@ void Stream::read(bool end)
             return;
     }
     if (end)
-        return fail({qtTrId("error.incomplete"), true, "incomplete_stream"});
+        return interrupt({qtTrId("error.incomplete"), true, "incomplete_stream"});
 
     // Coalesce all events in a network read into one UI update.
     if (changed && translating)

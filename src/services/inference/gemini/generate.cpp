@@ -68,21 +68,21 @@ public:
         request.setRawHeader("x-goog-api-key", input.apiKey.trimmed().toUtf8());
     }
 
-    void start() override { send(request, codec.requestBody(), codec.requestsSummary()); }
+    void startTurn() override { send(request, codec.requestBody(), codec.requestsSummary()); }
 
 private:
     const Inference::InferencePlan &plan() const override { return codec.plan(); }
     void appendOutput(const QJsonObject &output) override { codec.appendOutput(output); }
     QStringList resetTurn() override
     {
-        const auto lines = turn.progress.progress(metrics.requests);
+        const auto lines = turn.progress.progress(requestNumber());
         turn = {};
         return lines;
     }
     void showPreview() override
     {
         publish(turn.translation.isEmpty() ? turn.text : turn.translation,
-                turn.progress.progress(metrics.requests), turn.progress.hasSummary());
+                turn.progress.progress(requestNumber()), turn.progress.hasSummary());
     }
     void failResponse(const QJsonObject &response) override;
     void completeJson(const QJsonDocument &response) override;
@@ -127,9 +127,9 @@ void GeminiStream::failResponse(const QJsonObject &response)
     }
     const auto problem = HttpRequester::error(reply, qtTrId("error.model"));
     if (!problem.message.isEmpty())
-        return fail(problem);
+        return interrupt(problem);
     if (code >= 500 && code < 600)
-        return fail({qtTrId("error.server").arg(code), true, "server_error"});
+        return interrupt({qtTrId("error.server").arg(code), true, "server_error"});
     fail({qtTrId("error.incomplete"), false, "incomplete_response"});
 }
 

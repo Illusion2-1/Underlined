@@ -160,6 +160,17 @@ void Session::retry()
     if (phase != Phase::Retryable)
         return;
     Log::write(Log::Info, "lookup.retry", {{"session", sessionId}, {"view", viewName(query.view)}});
+    if (active && active->canResume()) {
+        const auto id = generation;
+        phase = Phase::Waiting;
+        phaseTimer.start();
+        waiting();
+        if (generation == id && active && phase == Phase::Waiting)
+            active->start();
+        return;
+    }
+    active.reset();
+    draft.clear();
     ++generation;
     lookup();
 }
@@ -223,9 +234,11 @@ void Session::lookup()
         }
         usage.dictionary = result && !result->entries.isEmpty();
         logResult(context, usage, phaseTimer.elapsed(), retryable);
-        draft.clear();
         progress.clear();
-        active.release()->deleteLater();
+        if (result || !retryable || !active->canResume()) {
+            draft.clear();
+            active.release()->deleteLater();
+        }
         emit measured(usage);
         if (id == generation)
             accept(std::move(result), retryable);

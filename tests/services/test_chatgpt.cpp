@@ -374,6 +374,34 @@ private slots:
         QCOMPARE(info->chatgpt->state()["model"].toString(), "model-a");
     }
 
+    void accountChangeInvalidatesPausedReview()
+    {
+        FakeNetwork network;
+        auto factory = makeApiFactory(network);
+        const auto *info = factory.catalog().find(View::Translation, "chatgpt");
+        QVERIFY(info && info->chatgpt);
+        prepare(*info->chatgpt, network);
+        auto config = settings();
+        config.translationPolicy.loopConfirm = true;
+        auto request = factory.create({View::Translation, "stone", config});
+        QVERIFY(request);
+        QSignalSpy done(request->get(), &Requester::finished);
+        (*request)->start();
+        const QJsonObject call{{"type", "function_call"}, {"namespace", "underlined"}, {"call_id", "write"},
+                               {"name", "write_translation"}, {"arguments", R"({"translation":"石头"})"}};
+        const QJsonObject response{{"status", "completed"}, {"output", QJsonArray{call}}};
+        network.reply->respond("data: " + json({{"type", "response.completed"}, {"response", response}}) + "\n\n");
+        network.reply->header("Retry-After", "300");
+        network.reply->respond({}, 503);
+        QVERIFY((*request)->canResume());
+        emit info->chatgpt->accountChanged();
+        QVERIFY(!(*request)->canResume());
+        network.reply = nullptr;
+        (*request)->start();
+        QVERIFY(!network.reply);
+        QCOMPARE(done.size(), 1);
+    }
+
     void fixedEndpointAndStreaming()
     {
         FakeNetwork network;

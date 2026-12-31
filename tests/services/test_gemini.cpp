@@ -220,6 +220,54 @@ private slots:
         QCOMPARE((*request)->usage().tokens, 100);
     }
 
+    void reviewDropsUnfinishedParts()
+    {
+        auto q = lookup();
+        q.settings.translationPolicy.loopConfirm = true;
+        auto request = factory.create(q);
+        QVERIFY(request);
+        QSignalSpy done(request->get(), &Requester::finished);
+        (*request)->start();
+        network.reply->respond(response({translation()}));
+        const auto review = network.body;
+        const auto uuid = body()["contents"][2]["parts"][0]["functionResponse"]["response"]["uuid"];
+        QVERIFY(uuid.isString());
+        network.reply->chunk(frame({translation("discard me")}));
+        network.reply->fail(QNetworkReply::TemporaryNetworkFailureError);
+        network.reply = nullptr;
+        QTRY_VERIFY(network.reply);
+        QCOMPARE(network.body, review);
+        QVERIFY(done.isEmpty());
+        network.reply->respond(frame({call("confirm-uuid", {{"uuid", uuid}})}, "STOP"));
+        QCOMPARE(done.size(), 1);
+        const auto result = done.first()[0].value<LookupResult>();
+        QVERIFY(result);
+        QCOMPARE(result->translation, "pierre");
+        QCOMPARE((*request)->usage().requests, 3);
+    }
+
+    void reviewRespectsServerLimits()
+    {
+        auto q = lookup();
+        q.settings.translationPolicy.loopConfirm = true;
+        auto request = factory.create(q);
+        QVERIFY(request);
+        QSignalSpy done(request->get(), &Requester::finished);
+        (*request)->start();
+        network.reply->respond(response({translation()}));
+        const auto review = network.body;
+        network.reply->header("Retry-After", "300");
+        network.reply->respond({}, 503);
+        QCOMPARE(done.size(), 1);
+        QVERIFY(done.first()[1].toBool() && (*request)->canResume());
+        (*request)->start();
+        QCOMPARE(network.body, review);
+        network.reply->respond({}, 429);
+        QCOMPARE(done.size(), 2);
+        QVERIFY(!done.last()[1].toBool() && !(*request)->canResume());
+        QCOMPARE((*request)->usage().failureReason, "quota_exceeded");
+    }
+
     void glossaryAndCorrection()
     {
         auto q = lookup();

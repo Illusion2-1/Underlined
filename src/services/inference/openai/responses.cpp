@@ -12,7 +12,7 @@ public:
     {
         request.setRawHeader("Authorization", "Bearer " + input.apiKey.trimmed().toUtf8());
     }
-    void start() override { post(request); }
+    void startTurn() override { post(request); }
 
 private:
     QNetworkRequest request;

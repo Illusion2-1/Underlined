@@ -23,14 +23,14 @@ Stream::Stream(QNetworkAccessManager &network, const InferenceInput &input, Rout
 
 QStringList Stream::resetTurn()
 {
-    const auto lines = draft.progress(metrics.requests);
+    const auto lines = draft.progress(requestNumber());
     draft = {};
     return lines;
 }
 
 void Stream::showPreview()
 {
-    publish(draft.translation(), draft.progress(metrics.requests), draft.hasSummary());
+    publish(draft.translation(), draft.progress(requestNumber()), draft.hasSummary());
 }
 
 Stream::Failure Stream::failure(QNetworkReply *reply, const QJsonObject &error)
@@ -59,7 +59,7 @@ void Stream::failResponse(const QJsonObject &response)
         if (param == "reasoning.effort" || param == "reasoning")
             return fail({qtTrId("error.reasoningEffort"), false, "unsupported_reasoning_effort"});
     }
-    fail(failure(reply, response));
+    interrupt(failure(reply, response));
 }
 
 bool Stream::observeItem(const QJsonValue &item, int index, const char *event)

@@ -178,6 +178,106 @@ private slots:
         }
     }
 
+    void resumeInterruptedReview()
+    {
+        FakeNetwork network;
+        auto factory = makeApiFactory(network);
+        FakeCapture capture;
+        Session session(capture, factory);
+        Presentation last{};
+        connect(&session, &Session::present, this, [&](Presentation data) { last = data; });
+        QSignalSpy measured(&session, &Session::measured);
+        QSignalSpy translated(&session, &Session::translated);
+        auto config = settings();
+        config.translationPolicy.loopConfirm = true;
+        session.begin(CaptureMode::Text, config);
+        capture.select("stone");
+        const auto send = [&](QJsonObject item, const QString &id) {
+            item["call_id"] = id;
+            network.reply->respond(frame({{"type", "response.completed"}, {"response", response({item}).object()}}));
+        };
+        const auto output = [&] {
+            const auto input = QJsonDocument::fromJson(network.body)["input"].toArray();
+            return QJsonDocument::fromJson(input.last()["output"].toString().toUtf8());
+        };
+        send(translation(), "write");
+        const auto parent = output()["uuid"];
+        QVERIFY(parent.isString());
+        const auto review = network.body;
+        network.reply->chunk(frame({{"type", "response.output_item.added"}, {"item", call("edit-uuid", {})}})
+                             + "data: {\"type\":");
+        network.reply->fail(QNetworkReply::OperationCanceledError);
+        QVERIFY(last.state == ResultState::Preview && !last.retryable);
+        QCOMPARE(last.content, "石头");
+        QVERIFY(last.progress.join(" ").contains("result.retryReview"));
+        QVERIFY(measured.isEmpty() && translated.isEmpty());
+        network.reply = nullptr;
+        QTRY_VERIFY(network.reply);
+        QCOMPARE(network.body, review);
+
+        const QJsonObject edit{{"old", "石头"}, {"new", "石块"}, {"occurrence", 0}};
+        send(call("edit-uuid", {{"uuid", parent}, {"edits", QJsonArray{edit}}}), "edit");
+        const auto child = output()["uuid"];
+        QCOMPARE(output()["parent_uuid"], parent);
+        QCOMPARE(output()["remaining_calls"].toInt(), Inference::DraftHistory::maxTurns - 2);
+        QCOMPARE(last.content, "石块");
+        const auto confirmation = network.body;
+
+        // A successful edit starts a new retry budget. Neither an early EOF nor
+        // a gateway error may replay the edit or consume another review turn.
+        network.reply->respond(frame({{"type", "response.created"}}));
+        network.reply = nullptr;
+        QTRY_VERIFY(network.reply);
+        QCOMPARE(network.body, confirmation);
+        network.reply->respond({}, 504);
+        network.reply = nullptr;
+        QTRY_VERIFY(network.reply);
+        QCOMPARE(network.body, confirmation);
+        QVERIFY(measured.isEmpty() && translated.isEmpty());
+        network.reply->fail(QNetworkReply::TimeoutError);
+        QVERIFY(last.state == ResultState::Failed && last.retryable);
+        QVERIFY(last.content.contains("error.reviewPaused"));
+        QCOMPARE(measured.size(), 1);
+        const auto failed = measured.first().first().value<RequestUsage>();
+        QCOMPARE(failed.requests, 6);
+        QCOMPARE(failed.failureReason, "timeout");
+        QVERIFY(failed.failed && translated.isEmpty());
+
+        session.retry();
+        QCOMPARE(network.body, confirmation);
+        QVERIFY(last.state == ResultState::Preview && !last.retryable);
+        QCOMPARE(last.content, "石块");
+        send(call("confirm-uuid", {{"uuid", child}}), "confirm");
+        QVERIFY(last.state == ResultState::Complete);
+        QCOMPARE(last.content, "石块");
+        QCOMPARE(translated.size(), 1);
+        QCOMPARE(measured.size(), 2);
+        const auto resumed = measured.last().first().value<RequestUsage>();
+        QCOMPARE(resumed.requests, 1);
+        QCOMPARE(resumed.sent, confirmation.size());
+        QVERIFY(!resumed.failed && !resumed.failureReason);
+    }
+
+    void cancelReviewBackoff()
+    {
+        FakeNetwork network;
+        auto factory = makeApiFactory(network);
+        FakeCapture capture;
+        Session session(capture, factory);
+        auto config = settings();
+        config.translationPolicy.loopConfirm = true;
+        session.begin(CaptureMode::Text, config);
+        capture.select("stone");
+        auto draft = translation();
+        draft["call_id"] = "write";
+        network.reply->respond(response({draft}).toJson());
+        network.reply->fail(QNetworkReply::RemoteHostClosedError);
+        session.dismiss();
+        network.reply = nullptr;
+        QTest::qWait(1200);
+        QVERIFY(!network.reply);
+    }
+
     void imageTranslation()
     {
         FakeNetwork network;

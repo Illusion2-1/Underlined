@@ -11,15 +11,19 @@ class Stream : public Requester
 {
 public:
     ~Stream() override;
+    void start() final;
+    bool canResume() const final { return state == State::Paused; }
 
 protected:
     using Failure = HttpRequester::Failure;
     Stream(QNetworkAccessManager &network, const InferenceInput &input, const QString &service, bool apiKey);
     void send(QNetworkRequest request, const QJsonObject &body, bool summary);
-    void fail(Failure error);
+    void fail(Failure error, bool pause = false);
+    void interrupt(Failure error);
     void restart(const char *outcome, const char *reason = nullptr);
     void advance(Outcome outcome);
     void measureTokens(qint64 count);
+    int requestNumber() const { return previousRequests + metrics.requests; }
     void publish(const QString &text, const QStringList &lines, bool summary);
 
     const bool translating;
@@ -27,6 +31,8 @@ protected:
     QPointer<QNetworkReply> reply;
 
 private:
+    enum class State { Ready, Running, Paused, Finished };
+    virtual void startTurn() = 0;
     virtual const InferencePlan &plan() const = 0;
     virtual void appendOutput(const QJsonObject &output) = 0;
     virtual QStringList resetTurn() = 0;
@@ -34,7 +40,8 @@ private:
     virtual void completeJson(const QJsonDocument &response) = 0;
     virtual bool consume(const QJsonObject &event) = 0;
     virtual void showPreview() = 0;
-    void stop(const char *outcome, const char *reason = nullptr);
+    void closeReply(const char *outcome, const char *reason = nullptr);
+    QStringList clearAttempt();
     void read(bool end);
 
     QNetworkAccessManager &network;
@@ -48,6 +55,8 @@ private:
     bool previewStarted = false;
     bool summaryStarted = false;
     StreamBody responseBody;
-    bool finishedStream = false;
+    int retries = 0;
+    int previousRequests = 0;
+    State state = State::Ready;
 };
 }
