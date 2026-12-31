@@ -171,7 +171,13 @@ void ScreenCapture::run(const QString &program, const QStringList &args, const Q
                    {"crashed", status == QProcess::CrashExit}, {"empty", text.isEmpty()}});
         if (code == 0 && status == QProcess::NormalExit && !text.isEmpty())
             return complete(text);
-        fail(ocr ? "error.ocr" : "error.accessibility");
+        if (ocr)
+            return fail("error.ocr");
+#ifdef Q_OS_WIN
+        fail("error.windowsSelection");
+#else
+        fail("error.accessibility");
+#endif
     });
     QTimer::singleShot(ocr ? 15000 : 4000, process, [process, session = qint64(id)] {
         if (process->state() != QProcess::NotRunning) {

@@ -1,6 +1,7 @@
 #include "desktop/desktop.h"
 #include "desktop/importlinks.h"
 #include "desktop/screencapture.h"
+#include "desktop/windows/selection.h"
 #include <QFileOpenEvent>
 #include <QGuiApplication>
 #include <QPainter>
@@ -37,6 +38,57 @@ private slots:
     {
         QCOMPARE(Desktop::scaleCrop({5, 10, 40, 15}, {100, 50}, {200, 100}), QRect(10, 20, 80, 30));
         QVERIFY(Desktop::scaleCrop({200, 200, 20, 20}, {100, 50}, {100, 50}).isEmpty());
+    }
+
+    void windowsSelection()
+    {
+        struct Node {
+            QString text;
+            Node *parent = nullptr;
+            bool password = false;
+        };
+        struct Reader {
+            bool readable(Node *node) const { return !node->password; }
+            QString selectedText(Node *node) const { return node->text; }
+            Node *parent(Node *node) const { return node->parent; }
+            QString copy() { ++copies; return "copied"; }
+            int copies = 0;
+        } reader;
+        Node document{"document"}, start{"native", &document}, end{"end"}, focus{"focused"};
+        const auto read = [&] { return WindowsSelection::read(&start, &end, &focus, reader); };
+        QCOMPARE(read(), "native");
+        start.text = "  ";
+        QCOMPARE(read(), "document");
+        document.text.clear();
+        QCOMPARE(read(), "end");
+        end.text.clear();
+        QCOMPARE(read(), "focused");
+        QCOMPARE(reader.copies, 0);
+
+        focus.text.clear();
+        QCOMPARE(read(), "copied");
+        QCOMPARE(reader.copies, 1);
+        start.password = true;
+        QVERIFY(read().isEmpty());
+        start.password = false;
+        document.password = true;
+        QVERIFY(read().isEmpty());
+        document.password = false;
+        focus.password = true;
+        QVERIFY(read().isEmpty());
+        QVERIFY(WindowsSelection::read(&start, &end, static_cast<Node *>(nullptr), reader).isEmpty());
+        QCOMPARE(reader.copies, 1);
+    }
+
+    void windowsClipboardSource()
+    {
+        using WindowsSelection::copiedBySource;
+        QVERIFY(copiedBySource(12, 15, 42, 42));
+        QVERIFY(!copiedBySource(12, 12, 42, 42)); // Stale text from the same app.
+        QVERIFY(!copiedBySource(12, 15, 42, 75)); // Another app copied in the meantime.
+        QVERIFY(!copiedBySource(12, 15, 42, 0));
+        QVERIFY(!copiedBySource(0, 15, 42, 42));
+        QVERIFY(!copiedBySource(12, 0, 42, 42));
     }
 
     void localOcr()

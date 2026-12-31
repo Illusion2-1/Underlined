@@ -95,6 +95,8 @@ Log::write(Log::Debug, "capture.reading", {{"session", sessionId}});
 
 [X11 选区](src/desktop/linux/selection.cpp) 使用 Qt 的 Selection 事件，安装 XCB 开发包时还会查询左键释放状态。Linux 缺少原生协议时回退到 [AT-SPI](src/desktop/linux/linuxtext.cpp) 端点取词。Windows 和 macOS 仅在原生划词期间采样鼠标按钮，拖动过程保持源应用焦点。
 
+[Windows 取词](src/desktop/windows/selection.cpp) 在取词子进程内依次查询拖选起点、终点和焦点控件的 UI Automation 选区。叶节点只返回插入点时继续向父控件查找。遇到密码控件或无法确认密码属性时停止读取。没有可用选区时，仅在原窗口和焦点保持不变、剪贴板可备份时尝试一次 `Ctrl+C`。只接受序号已变化且所有者为源进程的剪贴板数据，在同一次打开中读取 Unicode 文本并恢复备份。其他应用写入的数据不会被翻译或覆盖。
+
 ## 界面控制器
 
 [Controller](src/ui/controller.cpp) 保留 QML 使用的属性、信号和方法，负责连接会话、术语表、设置、账号和用量统计。它持有一份服务目录，供以下组件在控制器存活期间使用。

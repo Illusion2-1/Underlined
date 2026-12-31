@@ -471,6 +471,7 @@
     "error.reader": "读取组件启动失败。",
     "error.ocr": "未识别到文字，请检查选区和 OCR 语言包。",
     "error.accessibility": "此处无法直接取词，请检查辅助功能权限，或改用截图识别。",
+    "error.windowsSelection": "未能读取选区。请确认原应用支持 Ctrl+C 复制，或用 Ctrl+Alt+X 截图识别。",
     "error.service": "所选服务不可用，请在设置中重新选择。",
     "error.baseUrl": "服务地址无效，请检查设置。",
     "error.model": "请检查设置中的模型 ID。",

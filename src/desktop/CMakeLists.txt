@@ -6,7 +6,8 @@ add_library(underlined_desktop STATIC
 target_link_libraries(underlined_desktop PUBLIC underlined_core Qt6::Gui Qt6::Network)
 
 if(WIN32)
-    target_sources(underlined_desktop PRIVATE windows/credentials.cpp windows/windows.cpp)
+    target_sources(underlined_desktop PRIVATE windows/credentials.cpp windows/windows.cpp
+        windows/selection.h windows/selection.cpp)
     target_link_libraries(underlined_desktop PRIVATE user32 ole32 oleaut32 advapi32)
 elseif(APPLE)
     target_sources(underlined_desktop PRIVATE macos/credentials.cpp macos/macos.cpp)
