@@ -1,5 +1,6 @@
 #include "session.h"
 #include "glossaryservice.h"
+#include "core/domain/textpreprocessor.h"
 #include "core/log.h"
 
 namespace {
@@ -67,15 +68,17 @@ Session::Session(Capture &capture, const RequestFactory &factory, GlossaryServic
         }
         if (captureMode == CaptureMode::Image)
             return show(qtTrId("error.image"), ResultState::Failed);
-        const QString text = result->trimmed();
-        if (text.isEmpty() || text.size() > 8000) {
-            Log::write(Log::Warning, "capture.rejected", {{"session", sessionId},
-                       {"reason", text.isEmpty() ? "empty" : "too_long"}});
-            return show(text.isEmpty() ? qtTrId("error.empty") : qtTrId("error.length"), ResultState::Failed);
+        const auto program = TextPreprocessor::parse(query.settings.preprocessingScript);
+        if (!program)
+            return show(program.error(), ResultState::Failed);
+        const auto text = program->apply(*result);
+        if (!text) {
+            Log::write(Log::Warning, "capture.rejected", {{"session", sessionId}, {"reason", text.error().reason}});
+            return show(text.error().message, ResultState::Failed);
         }
-        Log::write(Log::Debug, "capture.finished", {{"session", sessionId}, {"utf16_units", text.size()},
+        Log::write(Log::Debug, "capture.finished", {{"session", sessionId}, {"utf16_units", text->size()},
                    {"elapsed_ms", phaseTimer.elapsed()}});
-        query.text = text;
+        query.text = *text;
         lookup();
     });
     connect(&capture, &Capture::imageReady, this, [this](quint64 id, QByteArray jpeg) {

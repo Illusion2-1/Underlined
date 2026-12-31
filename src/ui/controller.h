@@ -24,6 +24,7 @@ class Controller final : public QObject
     Q_PROPERTY(QStringList logLevels READ logLevels CONSTANT)
     Q_PROPERTY(QString logLevel READ logLevel NOTIFY logLevelChanged)
     Q_PROPERTY(QString logLevelOverride READ logLevelOverride CONSTANT)
+    Q_PROPERTY(QString preprocessingScript READ preprocessingScript NOTIFY preprocessingScriptChanged)
     Q_PROPERTY(QVariantMap chatgpt READ chatgpt NOTIFY chatGptChanged)
     Q_PROPERTY(QVariantMap offline READ offline NOTIFY offlineChanged)
     Q_PROPERTY(QVariantList usage READ usage NOTIFY usageChanged)
@@ -75,6 +76,9 @@ public:
     QString logLevel() const { return config.logLevel(); }
     QString logLevelOverride() const;
     Q_INVOKABLE bool setLogLevel(const QString &level);
+    QString preprocessingScript() const { return config.current().preprocessingScript; }
+    Q_INVOKABLE QString setPreprocessingScript(const QString &script);
+    Q_INVOKABLE QVariantMap previewPreprocessing(const QString &script, const QString &sample) const;
     QVariantMap offline() const;
     QVariantMap chatgpt() const { return account ? account->state() : QVariantMap{}; }
     Q_INVOKABLE void prepareChatGpt() { if (account) account->prepare(); }
@@ -108,6 +112,7 @@ signals:
     void historyCallChanged();
     void historyPreviewReady(QVariantMap result);
     void logLevelChanged();
+    void preprocessingScriptChanged();
     void offlineChanged();
     void chatGptChanged();
     void chatGptWelcome();

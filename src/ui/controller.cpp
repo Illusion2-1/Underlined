@@ -1,6 +1,7 @@
 #include "controller.h"
 #include "presets.h"
 #include "uimodels.h"
+#include "core/domain/textpreprocessor.h"
 #include "core/log.h"
 #include <QClipboard>
 #include <QDesktopServices>
@@ -144,6 +145,29 @@ bool Controller::setLogLevel(const QString &level)
         return false;
     emit logLevelChanged();
     return true;
+}
+
+QString Controller::setPreprocessingScript(const QString &script)
+{
+    if (keyringBusy())
+        return qtTrId("settings.busy");
+    const auto error = config.setPreprocessingScript(script);
+    if (error.isEmpty())
+        emit preprocessingScriptChanged();
+    return error;
+}
+
+QVariantMap Controller::previewPreprocessing(const QString &script, const QString &sample) const
+{
+    const auto program = TextPreprocessor::parse(script);
+    if (!program)
+        return {{"error", program.error()}};
+    if (sample.isEmpty())
+        return {};
+    const auto output = program->apply(sample);
+    if (!output)
+        return {{"warning", output.error().message}};
+    return {{"text", *output}};
 }
 
 void Controller::prepareOnline()

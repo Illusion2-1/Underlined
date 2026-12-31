@@ -11,16 +11,19 @@ ColumnLayout {
     property bool mobile: false
     property bool advanced: false
     property Flickable mobileScroll
-    onAdvancedChanged: {
+    onAdvancedChanged: resetScroll()
+    onSectionChanged: resetScroll()
+    function resetScroll() {
         if (mobileScroll) {
             mobileScroll.cancelFlick()
             mobileScroll.contentY = 0
         }
     }
     property var preset: null
-    readonly property alias dirty: draft.dirty
-    readonly property alias error: draft.error
-    readonly property bool canSave: save.enabled
+    readonly property bool preprocessing: section === Preferences.Preprocessing
+    readonly property bool dirty: mobile && preprocessing ? processor.dirty : draft.dirty
+    readonly property string error: preprocessing ? processor.error : draft.error
+    readonly property bool canSave: preprocessing ? processor.canSave : save.enabled
     readonly property bool usesKeys: draft.usesKeys || vectors.hasKeyInput
 
     SettingsDraft {
@@ -77,6 +80,11 @@ ColumnLayout {
     function saveChanges() {
         if (!canSave || draft.submitting)
             return
+        if (preprocessing) {
+            if (processor.save() && mobile)
+                section = Preferences.General
+            return
+        }
         draft.error = ""
         const options = Object.assign({}, selection.values(), policy.values(), {
             models: {}, baseUrls: {}, keys: {}, removeKeys: [],
@@ -96,7 +104,11 @@ ColumnLayout {
 
     signal saved()
     signal importLink()
-    enum Section { General, Shortcuts, System }
+    function closePreprocessing() {
+        processor.reset()
+        section = Preferences.General
+    }
+    enum Section { General, Preprocessing, Shortcuts, System }
     property int section: Preferences.General
     readonly property bool general: section === Preferences.General
     Component.onCompleted: if (preset && draft.usesKeys) controller.prepareOnline()
@@ -125,18 +137,27 @@ ColumnLayout {
         visible: !page.mobile && !page.preset
         spacing: page.width < 720 ? 14 : 24
         Repeater {
-            model: ["general", "shortcuts", "system"]
+            model: ["general", "preprocessing", "shortcuts", "system"]
             delegate: PanelControls.Action {
                 required property int index
                 required property string modelData
                 objectName: "section-" + modelData
-                text: qsTrId("settings." + modelData); font.pixelSize: DesktopStyle.prose
+                text: qsTrId("settings." + modelData)
+                font.pixelSize: page.width < 760 ? DesktopStyle.field : DesktopStyle.title
                 tab: true; selected: page.section === index
                 onClicked: page.section = index
             }
         }
         Item { Layout.fillWidth: true }
         PanelControls.Action { text: qsTrId("setup.import"); font.pixelSize: 13; onClicked: page.importLink() }
+    }
+    PreprocessingSettings {
+        id: processor
+        visible: page.preprocessing
+        Layout.fillWidth: true; Layout.fillHeight: true
+        controller: page.controller
+        mobile: page.mobile
+        onReveal: field => page.reveal(field)
     }
     SystemSettings {
         visible: page.section === Preferences.System
@@ -323,9 +344,15 @@ ColumnLayout {
     }
     SettingsControls.Divider { visible: advancedLink.visible || (importLink.visible && services.implicitHeight > 0); mobile: true }
     SettingsControls.Action {
+        objectName: "openPreprocessing"
+        visible: page.mobile && page.general && !page.advanced && !page.preset
+        text: qsTrId("settings.preprocessing"); navigation: true
+        onClicked: page.section = Preferences.Preprocessing
+    }
+    SettingsControls.Action {
         id: advancedLink
         objectName: "advancedSettings"
-        visible: page.mobile && !draft.advanced && (!page.preset || !draft.offline || offline.installed)
+        visible: page.mobile && page.general && !draft.advanced && (!page.preset || !draft.offline || offline.installed)
         text: qsTrId("mobile.advanced"); navigation: true
         onClicked: page.advanced = true
     }

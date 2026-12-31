@@ -1,5 +1,6 @@
 #include "settings.h"
 #include "storage/appsettings.h"
+#include "core/domain/textpreprocessor.h"
 #include "core/log.h"
 
 namespace {
@@ -25,6 +26,7 @@ UserSettings::UserSettings(const ApiCatalog &catalog, const QHash<QString, QStri
 {
     AppSettings store;
     preferredLogLevel = store.logLevel();
+    active.preprocessingScript = store.value("preprocessingScript").toString();
     languageCatalog.select(store.value("uiLanguage").toString());
     active.apiKeys = keys;
     for (const auto &info : catalog.services)
@@ -110,6 +112,20 @@ bool UserSettings::setLogLevel(const QString &level)
     Log::setLevel(level);
     Log::write(Log::Info, "settings.log_level_saved", {{"preferred", level}, {"overridden", !Log::levelOverride().isEmpty()}});
     return true;
+}
+
+QString UserSettings::setPreprocessingScript(const QString &script)
+{
+    const auto program = TextPreprocessor::parse(script);
+    if (!program)
+        return program.error();
+    AppSettings store;
+    store.setValue("preprocessingScript", script);
+    store.sync();
+    if (store.status() != QSettings::NoError)
+        return qtTrId("preprocess.saveFailed");
+    active.preprocessingScript = script;
+    return {};
 }
 
 bool UserSettings::setHistory(int limit, const QString &eviction, bool allowModel)

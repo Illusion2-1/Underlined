@@ -854,6 +854,80 @@ private slots:
         QCOMPARE(restored.logLevel(), "error");
     }
 
+    void preprocessingSettings_data() { platformRows(); }
+
+    void preprocessingSettings()
+    {
+        QFETCH(bool, mobile);
+        AppSettings store;
+        store.setValue("uiLanguage", "en");
+        FakeCapture capture;
+        FakeFactory factory;
+        SqliteGlossary repository;
+        GlossaryService glossary(factory, repository);
+        Session session(capture, factory, &glossary);
+        FakeNetwork network;
+        const auto services = makeApiFactory(network);
+        Controller controller(session, glossary, services.catalog());
+        ScreenCapture screen;
+        TestShortcuts keys;
+        DesktopActions desktop(controller, screen, keys);
+        MobileInput input;
+        QQmlApplicationEngine engine;
+        auto *root = mobile ? loadMobile(engine, controller, input) : loadDesktop(engine, controller, desktop);
+        QVERIFY(root && QTest::qWaitForWindowExposed(root));
+        if (mobile) {
+            QVERIFY(QMetaObject::invokeMethod(root, "openSettings", Q_ARG(QString, QString()), Q_ARG(QString, QString())));
+        } else {
+            root->resize(730, 580);
+            root->setProperty("editing", true);
+            QTRY_COMPARE(root->property("slide").toDouble(), 3.0);
+        }
+        const auto item = [root](const QString &id) { return findItem(root->contentItem(), id); };
+        const auto click = panelClick(root, mobile);
+        auto *key = item("OPENAI_API_KEY");
+        QVERIFY(key && key->isVisible());
+        key->setProperty("text", "unsaved-key");
+        QVERIFY(QMetaObject::invokeMethod(key, "textEdited"));
+        click(mobile ? "openPreprocessing" : "section-preprocessing");
+        auto *script = item("preprocessingScript");
+        auto *sample = item("preprocessingSample");
+        auto *output = item("preprocessingOutput");
+        const auto saveName = mobile ? "saveSettings" : "savePreprocessing";
+        QVERIFY(script && sample && output && item(saveName));
+        QTRY_VERIFY(script->isVisible() && script->width() > 0);
+        auto *save = item(saveName);
+        QTRY_VERIFY(save->mapToScene({0, save->height()}).y() <= root->height());
+        click("preprocessingExample");
+        QTRY_COMPARE(output->property("text").toString(), "An international team arrived.\n\nNext paragraph.");
+        panelPreview(root)(mobile ? "preprocessing-mobile.png" : "preprocessing-desktop.png");
+        script->setProperty("text", "join\nbad");
+        QVERIFY(!item(saveName)->isEnabled());
+        QVERIFY(controller.setPreprocessingScript("join\nbad").contains("2"));
+        QVERIFY(!store.contains("preprocessingScript"));
+        const QString rules = "join-tight\nreplace \"abc\", \"xyz\"";
+        script->setProperty("text", rules);
+        sample->setProperty("text", "ab\nc");
+        QCOMPARE(output->property("text").toString(), "xyz");
+        QVERIFY(factory.calls.isEmpty());
+        click(saveName);
+        QCOMPARE(controller.preprocessingScript(), rules);
+        QVERIFY(!store.contains("translationId"));
+        if (!mobile)
+            click("section-general");
+        QTRY_VERIFY(key->isVisible());
+        QCOMPARE(key->property("text").toString(), "unsaved-key");
+        controller.begin(CaptureMode::Text);
+        capture.select("ab\nc");
+        QCOMPARE(factory.calls.last().text, "xyz");
+        UserSettings restored(services.catalog(), {});
+        QCOMPARE(restored.current().preprocessingScript, rules);
+        QVERIFY(!restored.setPreprocessingScript("invalid").isEmpty());
+        QCOMPARE(store.value("preprocessingScript").toString(), rules);
+        QVERIFY(restored.setPreprocessingScript("").isEmpty());
+        QVERIFY(store.value("preprocessingScript").toString().isEmpty());
+    }
+
     void resultActions_data() { platformRows(); }
 
     void resultActions()

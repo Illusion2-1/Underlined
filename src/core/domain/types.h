@@ -54,6 +54,7 @@ struct Settings {
     TranslationPolicy translationPolicy;
     HistoryPolicy history;
     VectorConfig vector;
+    QString preprocessingScript;
     inline static const QStringList effortLevels{"none", "minimal", "low", "medium", "high", "xhigh", "max"};
 };
 

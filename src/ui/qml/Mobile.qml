@@ -79,6 +79,8 @@ ApplicationWindow {
                 preferences.advanced = false
             else if (preferences.dirty)
                 sheet.askDiscard()
+            else if (preferences.preprocessing)
+                preferences.closePreprocessing()
             else
                 settings = false
         } else {
@@ -149,7 +151,8 @@ ApplicationWindow {
                 Text {
                     visible: root.settings
                     Layout.leftMargin: 12
-                    text: root.preferences?.advanced ? qsTrId("mobile.advanced") : qsTrId("nav.settings")
+                    text: root.preferences?.preprocessing ? qsTrId("settings.preprocessing")
+                          : root.preferences?.advanced ? qsTrId("mobile.advanced") : qsTrId("nav.settings")
                     font.pixelSize: MobileStyle.title; font.weight: Font.DemiBold; color: MobileStyle.ink
                 }
                 Item { Layout.fillWidth: true }
@@ -406,8 +409,12 @@ ApplicationWindow {
             if (id === current || mode === "info")
                 return
             if (mode === "discard") {
-                if (id === "discard")
-                    root.settings = false
+                if (id === "discard") {
+                    if (root.preferences.preprocessing)
+                        root.preferences.closePreprocessing()
+                    else
+                        root.settings = false
+                }
                 return
             }
             if (searchable) {
