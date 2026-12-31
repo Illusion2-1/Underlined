@@ -42,8 +42,6 @@ jobs:
             preset: linux-x64
           - os: windows-2022
             preset: windows-x64-native
-          - os: macos-15
-            preset: macos-arm64
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -222,10 +220,9 @@ jobs:
         run: |
           prefix="Underlined-$VERSION"
           unzip -tq "$prefix-windows-x64.zip" Underlined.exe
-          unzip -tq "$prefix-macos-arm64.zip" Underlined.app/Contents/MacOS/Underlined
           tar -tJf "$prefix-linux-x64.tar.xz" ./bin/Underlined
           unzip -tq "$prefix-arm64-v8a-release.apk" AndroidManifest.xml
-          sha256sum "$prefix"-{windows-x64.zip,macos-arm64.zip,linux-x64.tar.xz,arm64-v8a-release.apk} > SHA256SUMS
+          sha256sum "$prefix"-{windows-x64.zip,linux-x64.tar.xz,arm64-v8a-release.apk} > SHA256SUMS
       - name: Publish the tested commit
         env:
           GH_TOKEN: ${{ github.token }}

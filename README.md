@@ -64,11 +64,11 @@ Android Release APK 压缩原生库和 DEX，减少下载体积。系统会在�
 
 只修改根目录的 [VERSION](VERSION)，格式为 `主版本.次版本.修订号`，不加 `v` 或前导零。CMake 自动将版本传给 Qt、启动日志、HTTP User-Agent、Windows 文件属性、macOS 应用包和 Android `versionName`。Android `versionCode` 为 `主版本 × 1000000 + 次版本 × 1000 + 修订号`，主版本上限为 2099，其余两段上限为 999，不接受 `0.0.0`。
 
-[GitHub Actions](.github/workflows/build.yml) 使用 Qt 6.11.2 构建 Linux x64、Windows x64、macOS arm64 和 Android arm64-v8a。
+[GitHub Actions](.github/workflows/build.yml) 使用 Qt 6.11.2 构建 Linux x64、Windows x64 和 Android arm64-v8a。
 
 - 分支推送和 PR：运行桌面测试、QML 检查、打包后启动测试和 Android Release APK 检查。首次加入 `VERSION` 只建立基线。
-- 手动运行 `CI`：额外上传三个桌面归档和未签名 APK，不使用正式签名密钥，不创建标签或 Release。
-- 默认分支升版：使用仓库 Secrets `BUILD_CERTIFICATE_BASE64`（PKCS#12 文件的 Base64）和 `P12_PASSWORD` 签名 APK，校验 `underlined-release` 证书指纹。全部平台通过后，从本次提交创建同名版本标签并发布四个安装包和 `SHA256SUMS`。降版会报错，不覆盖已发布的版本。macOS 包使用临时签名，未公证。
+- 手动运行 `CI`：额外上传两个桌面归档和未签名 APK，不使用正式签名密钥，不创建标签或 Release。
+- 默认分支升版：使用仓库 Secrets `BUILD_CERTIFICATE_BASE64`（PKCS#12 文件的 Base64）和 `P12_PASSWORD` 签名 APK，校验 `underlined-release` 证书指纹。全部平台通过后，从本次提交创建同名版本标签并发布三个安装包和 `SHA256SUMS`。降版会报错，不覆盖已发布的版本。
 
 </details>
 
