@@ -15,6 +15,7 @@
 
 namespace {
 using Microsoft::WRL::ComPtr;
+using WindowsSelection::Failure;
 using Element = ComPtr<IUIAutomationElement>;
 
 HWND focusedWindow()
@@ -39,15 +40,17 @@ struct ClipboardBackup {
     std::vector<std::pair<UINT, Block>> formats;
     DWORD sequence = 0;
 
-    bool save(HWND window)
+    bool save(HWND window, Failure &failure)
     {
-        QDeadlineTimer deadline(100);
+        failure = Failure::clipboard_busy;
+        QDeadlineTimer deadline(250);
         while (!OpenClipboard(window)) {
             if (deadline.hasExpired())
                 return false;
             Sleep(10);
         }
         const auto close = qScopeGuard([] { CloseClipboard(); });
+        failure = Failure::clipboard_backup;
         const auto object = RegisterClipboardFormatW(L"DataObject");
         const auto metadata = RegisterClipboardFormatW(L"Ole Private Data");
         SIZE_T remaining = 32 * 1024 * 1024;
@@ -98,7 +101,7 @@ QString clipboardText()
     const auto data = GetClipboardData(CF_UNICODETEXT);
     if (!data)
         return {};
-    const auto length = qMin<SIZE_T>(GlobalSize(data) / sizeof(wchar_t), 8001);
+    const auto length = qMin<SIZE_T>(GlobalSize(data) / sizeof(wchar_t), WindowsSelection::readLimit);
     const auto *text = static_cast<const wchar_t *>(GlobalLock(data));
     if (!text)
         return {};
@@ -107,13 +110,18 @@ QString clipboardText()
     return QString::fromWCharArray(text, end ? SIZE_T(end - text) : length);
 }
 
-bool sendCopy()
+bool shortcutHeld()
 {
     // Don't combine with a held shortcut, or release the user's modifiers.
-    for (int key : {VK_CONTROL, VK_MENU, VK_SHIFT, VK_LWIN, VK_RWIN, VK_LBUTTON, int('C')}) {
+    for (int key : {VK_CONTROL, VK_MENU, VK_SHIFT, VK_LWIN, VK_RWIN, int('C')}) {
         if (GetAsyncKeyState(key) & 0x8000)
-            return false;
+            return true;
     }
+    return false;
+}
+
+bool sendCopy()
+{
     INPUT keys[4]{};
     for (auto &key : keys)
         key.type = INPUT_KEYBOARD;
@@ -132,20 +140,57 @@ bool sendCopy()
 struct Reader {
     HWND window;
     HWND focus;
+    Failure &failure;
+    ComPtr<IUIAutomation> automation;
     ComPtr<IUIAutomationTreeWalker> tree;
     // Leave time for a delayed copy and restoration before the parent
     // terminates a stalled reader at four seconds.
     QDeadlineTimer copyBy{2200};
+
+    QString fail(Failure reason) const
+    {
+        failure = reason;
+        return {};
+    }
 
     bool active() const
     {
         return GetForegroundWindow() == window && focusedWindow() == focus;
     }
 
-    bool readable(const Element &element) const
+    bool contains(POINT point) const
     {
+        return GetAncestor(WindowFromPoint(point), GA_ROOT) == window;
+    }
+
+    Element at(POINT point) const
+    {
+        Element element;
+        automation->ElementFromPoint(point, &element);
+        return element;
+    }
+
+    Element focusedElement() const
+    {
+        Element element;
+        if (focus && GetAncestor(focus, GA_ROOT) == window && active())
+            automation->GetFocusedElement(&element);
+        return element;
+    }
+
+    bool canRetry() const { return copyBy.remainingTime() > 1600; }
+    void waitForPage() const { Sleep(120); }
+
+    WindowsSelection::Access access(const Element &element) const
+    {
+        using WindowsSelection::Access;
         BOOL password = FALSE;
-        return SUCCEEDED(element->get_CurrentIsPassword(&password)) && !password;
+        const auto result = element->get_CurrentIsPassword(&password);
+        if (result == HRESULT(UIA_E_ELEMENTNOTAVAILABLE))
+            return Access::Gone;
+        if (FAILED(result))
+            return Access::Unavailable;
+        return password ? Access::Blocked : Access::Readable;
     }
 
     Element parent(const Element &element) const
@@ -160,87 +205,115 @@ struct Reader {
     {
         ComPtr<IUIAutomationTextPattern> pattern;
         ComPtr<IUIAutomationTextRangeArray> selection;
-        ComPtr<IUIAutomationTextRange> range;
         int count = 0;
         if (FAILED(element->GetCurrentPatternAs(UIA_TextPatternId, IID_IUIAutomationTextPattern,
                    reinterpret_cast<void **>(pattern.GetAddressOf()))) || !pattern ||
             FAILED(pattern->GetSelection(&selection)) || !selection ||
-            FAILED(selection->get_Length(&count)) || count != 1 ||
-            FAILED(selection->GetElement(0, &range)) || !range)
+            FAILED(selection->get_Length(&count)))
             return {};
-        BSTR text = nullptr;
-        if (FAILED(range->GetText(8001, &text)) || !text)
-            return {};
-        auto value = QString::fromWCharArray(text, SysStringLen(text));
-        SysFreeString(text);
-        return value;
+        return WindowsSelection::rangeText(count, [&](int index, int limit) -> QString {
+            ComPtr<IUIAutomationTextRange> range;
+            if (FAILED(selection->GetElement(index, &range)) || !range)
+                return {};
+            BSTR text = nullptr;
+            if (FAILED(range->GetText(limit, &text)) || !text)
+                return {};
+            const auto value = QString::fromWCharArray(text, SysStringLen(text));
+            SysFreeString(text);
+            return value;
+        });
     }
 
     QString copy() const
     {
         const auto source = processId(window);
-        if (!source || processId(focus) != source || GetAncestor(focus, GA_ROOT) != window ||
-            !active() || copyBy.hasExpired())
-            return {};
+        if (!source || processId(focus) != source || GetAncestor(focus, GA_ROOT) != window)
+            return fail(Failure::focus_unavailable);
+        if (!active())
+            return fail(Failure::source_changed);
+        if (copyBy.hasExpired())
+            return fail(Failure::copy_deadline);
         // Ctrl+C can interrupt a running command in a console.
         wchar_t name[128]{};
         GetClassNameW(window, name, 128);
         if (std::wcscmp(name, L"ConsoleWindowClass") == 0 ||
             std::wcscmp(name, L"CASCADIA_HOSTING_WINDOW_CLASS") == 0)
-            return {};
+            return fail(Failure::console_window);
+
+        QDeadlineTimer release(300);
+        while (shortcutHeld()) {
+            if (release.hasExpired())
+                return fail(Failure::shortcut_held);
+            if (!active())
+                return fail(Failure::source_changed);
+            Sleep(10);
+        }
 
         // EmptyClipboard needs a real owner for SetClipboardData to succeed.
         const auto owner = CreateWindowExW(0, L"STATIC", nullptr, 0, 0, 0, 0, 0, HWND_MESSAGE,
                                            nullptr, GetModuleHandleW(nullptr), nullptr);
         if (!owner)
-            return {};
+            return fail(Failure::clipboard_backup);
         const auto destroy = qScopeGuard([owner] { DestroyWindow(owner); });
         ClipboardBackup backup;
-        if (!backup.save(owner))
+        if (!backup.save(owner, failure))
             return {};
-        if (GetClipboardSequenceNumber() != backup.sequence || !active() || copyBy.hasExpired() || !sendCopy())
-            return {};
-        QDeadlineTimer deadline(600);
+        // A web view can change its focused field without changing HWND.
+        const auto current = focusedElement();
+        if (!current || access(current) != WindowsSelection::Access::Readable)
+            return fail(Failure::focus_unavailable);
+        if (GetClipboardSequenceNumber() != backup.sequence)
+            return fail(Failure::clipboard_changed);
+        if (!active() || (GetAsyncKeyState(VK_LBUTTON) & 0x8000))
+            return fail(Failure::source_changed);
+        if (copyBy.hasExpired())
+            return fail(Failure::copy_deadline);
+        if (shortcutHeld() || !sendCopy())
+            return fail(Failure::copy_rejected);
+        QDeadlineTimer deadline(900);
         while (!deadline.hasExpired()) {
             Sleep(10);
             if (GetClipboardSequenceNumber() == backup.sequence || !OpenClipboard(owner))
                 continue;
             const auto close = qScopeGuard([] { CloseClipboard(); });
-            if (!WindowsSelection::copiedBySource(backup.sequence, GetClipboardSequenceNumber(), source,
-                                                  processId(GetClipboardOwner())))
-                return {};
-            // Read and restore under the same lock so a later copy always wins.
+            const auto writer = processId(GetClipboardOwner());
+            if (!writer)
+                continue;
+            if (!WindowsSelection::copiedBySource(backup.sequence, GetClipboardSequenceNumber(), source, writer))
+                return fail(Failure::clipboard_changed);
             const auto text = clipboardText();
+            // The source can clear the clipboard before publishing its text.
+            // Release the lock between polls, then recheck the owner.
+            if (text.isEmpty() && deadline.remainingTime() > 30)
+                continue;
+            // Read and restore under the same lock so a later copy always wins.
             backup.restore();
-            return text;
+            return text.trimmed().isEmpty() ? fail(Failure::clipboard_empty) : text;
         }
-        return {};
+        return fail(Failure::copy_timeout);
     }
 };
 }
 
-QString Desktop::textBetween(QPoint start, QPoint end)
+QString Desktop::textBetween(QPoint start, QPoint end, WindowsSelection::Failure &failure)
 {
+    failure = Failure::automation_unavailable;
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     if (FAILED(CoInitializeEx(nullptr, COINIT_MULTITHREADED)))
         return {};
     const auto cleanup = qScopeGuard([] { CoUninitialize(); });
 
-    const POINT a{start.x(), start.y()}, b{end.x(), end.y()};
-    Reader reader{GetForegroundWindow(), focusedWindow(), {}};
-    if (!reader.window || GetAncestor(WindowFromPoint(a), GA_ROOT) != reader.window)
-        return {};
-    ComPtr<IUIAutomation> automation;
-    if (FAILED(CoCreateInstance(CLSID_CUIAutomation, nullptr, CLSCTX_INPROC_SERVER,
-                                IID_IUIAutomation, reinterpret_cast<void **>(automation.GetAddressOf()))))
-        return {};
-    automation->get_ControlViewWalker(&reader.tree);
-    Element first, last, focused;
-    automation->ElementFromPoint(a, &first);
-    if (GetAncestor(WindowFromPoint(b), GA_ROOT) == reader.window) {
-        automation->ElementFromPoint(b, &last);
-        automation->GetFocusedElement(&focused);
+    Reader reader{GetForegroundWindow(), focusedWindow(), failure, {}, {}};
+    if (!reader.window)
+        return reader.fail(Failure::source_changed);
+    if (!reader.focus) {
+        reader.waitForPage();
+        reader.focus = focusedWindow();
     }
-    const auto text = WindowsSelection::read(first, last, focused, reader);
-    return reader.active() ? text : QString{};
+    if (FAILED(CoCreateInstance(CLSID_CUIAutomation, nullptr, CLSCTX_INPROC_SERVER,
+                                IID_IUIAutomation, reinterpret_cast<void **>(reader.automation.GetAddressOf()))))
+        return {};
+    reader.automation->get_ControlViewWalker(&reader.tree);
+    const auto text = WindowsSelection::read(POINT{start.x(), start.y()}, POINT{end.x(), end.y()}, reader);
+    return reader.active() ? text : reader.fail(Failure::source_changed);
 }

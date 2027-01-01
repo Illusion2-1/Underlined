@@ -97,7 +97,9 @@ Log::write(Log::Debug, "capture.reading", {{"session", sessionId}});
 
 [X11 选区](src/desktop/linux/selection.cpp) 使用 Qt 的 Selection 事件，安装 XCB 开发包时还会查询左键释放状态。Linux 缺少原生协议时回退到 [AT-SPI](src/desktop/linux/linuxtext.cpp) 端点取词。Windows 和 macOS 仅在原生划词期间采样鼠标按钮，拖动过程保持源应用焦点。
 
-[Windows 取词](src/desktop/windows/selection.cpp) 在取词子进程内依次查询拖选起点、终点和焦点控件的 UI Automation 选区。叶节点只返回插入点时继续向父控件查找。遇到密码控件或无法确认密码属性时停止读取。没有可用选区时，仅在原窗口和焦点保持不变、剪贴板可备份时尝试一次 `Ctrl+C`。只接受序号已变化且所有者为源进程的剪贴板数据，在同一次打开中读取 Unicode 文本并恢复备份。其他应用写入的数据不会被翻译或覆盖。
+[Windows 取词](src/desktop/windows/selection.cpp) 在子进程内查询拖选起点、终点和焦点控件的 UI Automation 选区。拖出窗口翻页时忽略窗口外的终点，仍查询原窗口的焦点。已失效的页面控件可跳过，叶节点只返回插入点时继续向父控件查找。同一控件返回多段选区时按顺序合并。首次读空或控件暂时不可用时，若时间充足，等待 120 毫秒后重新查询一次。遇到密码控件、始终无法确认密码属性或切换窗口时停止取词。
+
+未读到选区时，仅在原窗口和焦点保持不变、剪贴板可备份时尝试一次 `Ctrl+C`。等待源程序写入文字时释放剪贴板锁。每次重新打开都核对序号和所有者进程，读取 Unicode 文本后在同一次打开中恢复备份。用 `debug` 日志排查偶发失败时，查看 `capture.reader_exit` 的 `reason` 字段。取词进程通过退出码区分焦点丢失、剪贴板占用、复制超时等原因，日志不记录选区、剪贴板内容或窗口标题。
 
 ## 界面控制器
 

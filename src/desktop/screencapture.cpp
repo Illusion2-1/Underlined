@@ -5,6 +5,7 @@
 #include <QCoreApplication>
 #include <QCursor>
 #include <QGuiApplication>
+#include <QMetaEnum>
 #include <QProcess>
 #include <QStandardPaths>
 #include <QTimer>
@@ -167,8 +168,15 @@ void ScreenCapture::run(const QString &program, const QStringList &args, const Q
     });
     connect(process, &QProcess::finished, operation, [this, process, ocr](int code, QProcess::ExitStatus status) {
         const auto text = QString::fromUtf8(process->readAllStandardOutput()).trimmed();
-        Log::write(Log::Debug, "capture.reader_exit", {{"session", qint64(id)}, {"code", code},
-                   {"crashed", status == QProcess::CrashExit}, {"empty", text.isEmpty()}});
+        QJsonObject fields{{"session", qint64(id)}, {"code", code},
+                           {"crashed", status == QProcess::CrashExit}, {"empty", text.isEmpty()}};
+#ifdef Q_OS_WIN
+        if (!ocr && status == QProcess::NormalExit && code != 0) {
+            if (const auto *reason = QMetaEnum::fromType<WindowsSelection::Failure>().valueToKey(code))
+                fields["reason"] = reason;
+        }
+#endif
+        Log::write(Log::Debug, "capture.reader_exit", fields);
         if (code == 0 && status == QProcess::NormalExit && !text.isEmpty())
             return complete(text);
         if (ocr)

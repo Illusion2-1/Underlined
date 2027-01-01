@@ -4,6 +4,9 @@
 #include <QImage>
 #include <QScreen>
 #include <functional>
+#ifdef Q_OS_WIN
+#include "windows/selection.h"
+#endif
 
 class Shortcuts : public QObject
 {
@@ -35,7 +38,11 @@ SelectionMode watchSelection(QObject *context, QScreen *screen, SelectionCallbac
 Qt::MouseButtons pointerButtons();
 #endif
 // Executed in a disposable child process so a hung accessibility client can be cancelled.
+#ifdef Q_OS_WIN
+QString textBetween(QPoint start, QPoint end, WindowsSelection::Failure &failure);
+#else
 QString textBetween(QPoint start, QPoint end);
+#endif
 using ImageCallback = std::function<void(QImage)>;
 void screenshot(QObject *context, QScreen *screen, QRect localRect, ImageCallback done);
 QRect scaleCrop(QRect selection, QSize logicalSize, QSize imageSize);

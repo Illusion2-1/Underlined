@@ -23,8 +23,15 @@ int readRange(int &argc, char **argv)
 {
     QCoreApplication helper(argc, argv);
     const auto args = helper.arguments();
-    const auto text = Desktop::textBetween({args[2].toInt(), args[3].toInt()},
-                                           {args[4].toInt(), args[5].toInt()});
+    const QPoint start(args[2].toInt(), args[3].toInt()), end(args[4].toInt(), args[5].toInt());
+#ifdef Q_OS_WIN
+    auto failure = WindowsSelection::Failure::no_selection;
+    const auto text = Desktop::textBetween(start, end, failure);
+    if (text.isEmpty())
+        return int(failure);
+#else
+    const auto text = Desktop::textBetween(start, end);
+#endif
     QFile output;
     if (text.isEmpty() || !output.open(stdout, QIODevice::WriteOnly))
         return 1;
