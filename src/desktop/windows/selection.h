@@ -1,6 +1,8 @@
 #pragma once
 
+#include <QList>
 #include <QObject>
+#include <optional>
 
 namespace WindowsSelection {
 Q_NAMESPACE
@@ -8,9 +10,26 @@ Q_NAMESPACE
 enum class Failure {
     no_selection = 1, automation_unavailable, source_changed, protected_control,
     focus_unavailable, copy_deadline, console_window, clipboard_busy, clipboard_backup,
-    clipboard_changed, shortcut_held, copy_rejected, copy_timeout, clipboard_empty
+    clipboard_changed, shortcut_held, copy_rejected, copy_timeout, clipboard_empty,
+    clipboard_unreadable, clipboard_unsupported, clipboard_too_large, clipboard_other_writer,
+    clipboard_restore
 };
 Q_ENUM_NS(Failure)
+
+inline const char *errorId(Failure failure)
+{
+    switch (failure) {
+    case Failure::clipboard_busy: return "error.clipboardBusy";
+    case Failure::clipboard_unsupported: return "error.clipboardUnsupported";
+    case Failure::clipboard_too_large: return "error.clipboardTooLarge";
+    case Failure::clipboard_backup:
+    case Failure::clipboard_unreadable: return "error.clipboardBackup";
+    case Failure::clipboard_changed:
+    case Failure::clipboard_other_writer: return "error.clipboardChanged";
+    case Failure::clipboard_restore: return "error.clipboardRestore";
+    default: return "error.windowsSelection";
+    }
+}
 
 enum class Access { Readable, Gone, Blocked, Unavailable };
 
@@ -91,10 +110,70 @@ QString read(Point start, Point end, Reader &reader)
     }
 }
 
-// Check while the clipboard is open. A sequence change alone can also
-// come from an unrelated application or a clipboard manager.
-inline bool copiedBySource(quint32 before, quint32 after, quint32 source, quint32 owner)
+// Keep each advertised representation in its original order. For example,
+// a document may supply both ANSI and Unicode text alongside a picture.
+template<class Read, class Save>
+bool backupFormats(const QList<quint32> &formats, Read read, Save save, Failure &failure)
 {
-    return before && after && before != after && source && source == owner;
+    quint64 remaining = 32 * 1024 * 1024;
+    for (const auto format : formats) {
+        const auto [data, size] = read(format);
+        if (!size || size > remaining) {
+            failure = size ? Failure::clipboard_too_large : Failure::clipboard_unreadable;
+            return false;
+        }
+        if (!save(format, data)) {
+            failure = Failure::clipboard_backup;
+            return false;
+        }
+        remaining -= size;
+    }
+    return true;
+}
+
+// An editor embedded in a host window may run in a separate process.
+// Only trust the foreground window and its verified focused child.
+struct CopySource {
+    quint32 window;
+    quint32 focus;
+
+    bool accepts(quint32 writer) const
+    {
+        return window && focus && (writer == window || writer == focus);
+    }
+};
+
+// Called with the clipboard open. A missing result means release the lock
+// and poll again. A new owner can defer rendering until we request text.
+template<class Clipboard>
+std::optional<QString> pollCopy(Clipboard &clipboard, CopySource source, bool waitForText, Failure &failure)
+{
+    const auto writer = clipboard.writer();
+    if (!writer || clipboard.unchanged())
+        return std::nullopt;
+    if (!source.accepts(writer)) {
+        failure = Failure::clipboard_other_writer;
+        return QString{};
+    }
+    const auto text = clipboard.text();
+    const auto sequence = clipboard.currentSequence();
+    if (sequence == clipboard.sequence)
+        return std::nullopt;
+    if (!clipboard.sequence || !sequence || writer != clipboard.writer()) {
+        failure = Failure::clipboard_changed;
+        return QString{};
+    }
+    // The source can clear the clipboard before publishing its text.
+    if (text.isEmpty() && waitForText)
+        return std::nullopt;
+    if (!clipboard.restore()) {
+        failure = Failure::clipboard_restore;
+        return QString{};
+    }
+    if (text.trimmed().isEmpty()) {
+        failure = Failure::clipboard_empty;
+        return QString{};
+    }
+    return text;
 }
 }

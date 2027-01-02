@@ -182,7 +182,8 @@ void ScreenCapture::run(const QString &program, const QStringList &args, const Q
         if (ocr)
             return fail("error.ocr");
 #ifdef Q_OS_WIN
-        fail("error.windowsSelection");
+        fail(status == QProcess::NormalExit ? WindowsSelection::errorId(WindowsSelection::Failure(code))
+                                            : "error.windowsSelection");
 #else
         fail("error.accessibility");
 #endif

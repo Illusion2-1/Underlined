@@ -3,12 +3,9 @@
 #include <QDeadlineTimer>
 #include <QScopeGuard>
 #include <cwchar>
-#include <memory>
-#include <type_traits>
 #include <utility>
 #include <vector>
-#include <windows.h>
-#include <ole2.h>
+#include "clipboarddata.h"
 #include <wrl/client.h>
 #include <initguid.h>
 #include <uiautomation.h>
@@ -36,67 +33,117 @@ DWORD processId(HWND window)
 // Materialize the old formats before copying. A delayed OLE data object can
 // stop serving its contents as soon as the clipboard owner changes.
 struct ClipboardBackup {
-    using Block = std::unique_ptr<std::remove_pointer_t<HGLOBAL>, decltype(&GlobalFree)>;
-    std::vector<std::pair<UINT, Block>> formats;
+    std::vector<std::pair<UINT, WindowsSelection::ClipboardData>> formats;
     DWORD sequence = 0;
+    HWND previousOwner = nullptr;
+
+    DWORD writer() const { return processId(GetClipboardOwner()); }
+    DWORD currentSequence() const { return GetClipboardSequenceNumber(); }
+    QString text() const;
+
+    bool unchanged() const
+    {
+        return sequence == currentSequence() && previousOwner == GetClipboardOwner();
+    }
 
     bool save(HWND window, Failure &failure)
     {
-        failure = Failure::clipboard_busy;
         QDeadlineTimer deadline(250);
-        while (!OpenClipboard(window)) {
-            if (deadline.hasExpired())
+        for (int attempt = 0; ; ++attempt) {
+            failure = Failure::clipboard_busy;
+            while (!OpenClipboard(window)) {
+                if (deadline.hasExpired())
+                    return false;
+                Sleep(10);
+            }
+            {
+                const auto close = qScopeGuard([] { CloseClipboard(); });
+                if (attempt && !unchanged()) {
+                    failure = Failure::clipboard_changed;
+                    return false;
+                }
+                previousOwner = GetClipboardOwner();
+                const bool saved = snapshot(failure);
+                sequence = currentSequence();
+                if (!sequence) {
+                    failure = Failure::clipboard_backup;
+                    return false;
+                }
+                if (saved)
+                    return true;
+            }
+            // A delayed renderer can be temporarily unavailable. Release
+            // the clipboard and discard the partial backup before retrying.
+            if (attempt || failure != Failure::clipboard_unreadable || deadline.remainingTime() < 30)
                 return false;
-            Sleep(10);
+            formats.clear();
+            Sleep(30);
         }
-        const auto close = qScopeGuard([] { CloseClipboard(); });
+    }
+
+    bool snapshot(Failure &failure)
+    {
         failure = Failure::clipboard_backup;
         const auto object = RegisterClipboardFormatW(L"DataObject");
         const auto metadata = RegisterClipboardFormatW(L"Ole Private Data");
-        SIZE_T remaining = 32 * 1024 * 1024;
+        // GetClipboardData can render or synthesize more formats. Finish
+        // enumeration before requesting any of them.
+        QList<quint32> required;
         UINT format = 0;
         for (;;) {
             SetLastError(ERROR_SUCCESS);
             format = EnumClipboardFormats(format);
             if (!format) {
-                if (GetLastError() != ERROR_SUCCESS || (formats.empty() && CountClipboardFormats() != 0))
+                if (GetLastError() != ERROR_SUCCESS)
                     return false;
-                sequence = GetClipboardSequenceNumber();
-                return sequence != 0;
+                break;
             }
             // OLE bookkeeping belongs to the old owner. Windows can
             // synthesize CF_BITMAP from the device-independent bitmap.
             if (format == object || format == metadata ||
                 (format == CF_BITMAP && IsClipboardFormatAvailable(CF_DIB)))
                 continue;
-            // Leave private, owner-rendered and GDI handle formats alone.
-            if (format == CF_BITMAP || format == CF_METAFILEPICT || format == CF_PALETTE ||
-                format == CF_ENHMETAFILE || (format >= CF_OWNERDISPLAY && format < 0xc000))
+            // A private or owner-display format can depend on the original
+            // owner. Never replace it with a partial text-only snapshot.
+            if (format == CF_BITMAP || (format >= CF_OWNERDISPLAY && format < 0xc000)) {
+                failure = Failure::clipboard_unsupported;
                 return false;
-            const auto data = GetClipboardData(format);
-            const auto size = data ? GlobalSize(data) : 0;
-            if (!size || size > remaining)
-                return false;
-            Block copy(OleDuplicateData(data, CLIPFORMAT(format), GMEM_MOVEABLE), GlobalFree);
+            }
+            required.append(format);
+        }
+
+        if (required.isEmpty() && CountClipboardFormats() != 0)
+            return false;
+        const auto read = [](UINT id) {
+            const auto data = GetClipboardData(id);
+            return std::make_pair(data, WindowsSelection::clipboardDataSize(id, data));
+        };
+        const auto store = [this](UINT id, HANDLE data) {
+            auto copy = WindowsSelection::duplicateClipboardData(id, data);
             if (!copy)
                 return false;
-            formats.emplace_back(format, std::move(copy));
-            remaining -= size;
-        }
+            formats.emplace_back(id, std::move(copy));
+            return true;
+        };
+        return WindowsSelection::backupFormats(required, read, store, failure);
     }
 
-    void restore()
+    bool restore()
     {
         if (!EmptyClipboard())
-            return;
+            return false;
+        bool complete = true;
         for (auto &[format, data] : formats) {
             if (SetClipboardData(format, data.get()))
                 data.release();
+            else
+                complete = false;
         }
+        return complete;
     }
 };
 
-QString clipboardText()
+QString ClipboardBackup::text() const
 {
     const auto data = GetClipboardData(CF_UNICODETEXT);
     if (!data)
@@ -226,8 +273,8 @@ struct Reader {
 
     QString copy() const
     {
-        const auto source = processId(window);
-        if (!source || processId(focus) != source || GetAncestor(focus, GA_ROOT) != window)
+        const WindowsSelection::CopySource source{processId(window), processId(focus)};
+        if (!source.window || !source.focus || GetAncestor(focus, GA_ROOT) != window)
             return fail(Failure::focus_unavailable);
         if (!active())
             return fail(Failure::source_changed);
@@ -262,9 +309,11 @@ struct Reader {
         const auto current = focusedElement();
         if (!current || access(current) != WindowsSelection::Access::Readable)
             return fail(Failure::focus_unavailable);
-        if (GetClipboardSequenceNumber() != backup.sequence)
+        if (!backup.unchanged())
             return fail(Failure::clipboard_changed);
-        if (!active() || (GetAsyncKeyState(VK_LBUTTON) & 0x8000))
+        if (!active() || GetAncestor(focus, GA_ROOT) != window ||
+            processId(window) != source.window || processId(focus) != source.focus ||
+            (GetAsyncKeyState(VK_LBUTTON) & 0x8000))
             return fail(Failure::source_changed);
         if (copyBy.hasExpired())
             return fail(Failure::copy_deadline);
@@ -273,22 +322,12 @@ struct Reader {
         QDeadlineTimer deadline(900);
         while (!deadline.hasExpired()) {
             Sleep(10);
-            if (GetClipboardSequenceNumber() == backup.sequence || !OpenClipboard(owner))
+            if (backup.unchanged() || !OpenClipboard(owner))
                 continue;
             const auto close = qScopeGuard([] { CloseClipboard(); });
-            const auto writer = processId(GetClipboardOwner());
-            if (!writer)
-                continue;
-            if (!WindowsSelection::copiedBySource(backup.sequence, GetClipboardSequenceNumber(), source, writer))
-                return fail(Failure::clipboard_changed);
-            const auto text = clipboardText();
-            // The source can clear the clipboard before publishing its text.
-            // Release the lock between polls, then recheck the owner.
-            if (text.isEmpty() && deadline.remainingTime() > 30)
-                continue;
             // Read and restore under the same lock so a later copy always wins.
-            backup.restore();
-            return text.trimmed().isEmpty() ? fail(Failure::clipboard_empty) : text;
+            if (auto text = WindowsSelection::pollCopy(backup, source, deadline.remainingTime() > 30, failure))
+                return *text;
         }
         return fail(Failure::copy_timeout);
     }

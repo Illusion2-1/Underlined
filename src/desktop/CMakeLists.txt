@@ -7,8 +7,8 @@ target_link_libraries(underlined_desktop PUBLIC underlined_core Qt6::Gui Qt6::Ne
 
 if(WIN32)
     target_sources(underlined_desktop PRIVATE windows/credentials.cpp windows/windows.cpp
-        windows/selection.h windows/selection.cpp)
-    target_link_libraries(underlined_desktop PRIVATE user32 ole32 oleaut32 advapi32)
+        windows/selection.h windows/selection.cpp windows/clipboarddata.h)
+    target_link_libraries(underlined_desktop PRIVATE user32 gdi32 ole32 oleaut32 advapi32)
 elseif(APPLE)
     target_sources(underlined_desktop PRIVATE macos/credentials.cpp macos/macos.cpp)
     target_link_libraries(underlined_desktop PRIVATE "-framework Carbon" "-framework ApplicationServices" "-framework Security")
