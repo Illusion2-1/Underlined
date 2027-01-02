@@ -68,7 +68,8 @@ target_link_libraries(Underlined PRIVATE underlined_storage underlined_services 
 if(ANDROID)
     target_link_libraries(Underlined PRIVATE underlined_android)
 else()
-    target_link_libraries(Underlined PRIVATE underlined_desktop_ui)
+    find_package(Qt6 REQUIRED COMPONENTS Widgets)
+    target_link_libraries(Underlined PRIVATE underlined_desktop_ui Qt6::Widgets)
 endif()
 set_target_properties(Underlined PROPERTIES
     # Let cmd and PowerShell wait for the GUI and inherit their stdout.

@@ -435,7 +435,7 @@ private slots:
         QVERIFY(!body["store"].toBool(true) && body["stream"].toBool());
         QCOMPARE(body["input"][0]["content"].toString(), "stone");
         QCOMPARE(body["tools"][0]["type"].toString(), "namespace");
-        QCOMPARE(body["tools"][0]["tools"].toArray().size(), 2);
+        QCOMPARE(body["tools"][0]["tools"].toArray().size(), 3);
         const QJsonObject call{{"type", "function_call"}, {"namespace", "underlined"},
                                {"name", "write_translation"}, {"arguments", R"({"translation":"石头"})"}};
         const QJsonObject response{{"status", "completed"}, {"usage", QJsonObject{{"total_tokens", 40}}},

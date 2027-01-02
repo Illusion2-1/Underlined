@@ -11,7 +11,7 @@ class Stream : public Inference::Stream
 protected:
     using Route = OpenAI::Route;
     Stream(QNetworkAccessManager &network, const InferenceInput &input, Route route);
-    void post(QNetworkRequest request) { send(request, codec.requestBody(), codec.requestsSummary()); }
+    void post(QNetworkRequest request) { send(request, codec.requestBody(mayReplayExamples()), codec.requestsSummary()); }
     virtual Failure failure(QNetworkReply *reply, const QJsonObject &error);
 
 private:

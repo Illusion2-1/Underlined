@@ -1,7 +1,7 @@
 #include "client.h"
+#include "../models.h"
 #include "core/log.h"
 #include <QJsonArray>
-#include <algorithm>
 #include <utility>
 
 namespace ChatGpt {
@@ -29,15 +29,21 @@ Client::Client(QNetworkAccessManager &network, const QString &directory)
 
 bool Client::hasModel(const QString &slug) const
 {
-    return std::any_of(models.cbegin(), models.cend(), [&](const QVariant &item) {
-        return item.toMap()["id"] == slug;
-    });
+    return !limits(slug).id.isEmpty();
+}
+
+ModelInfo Client::limits(const QString &slug) const
+{
+    for (const auto &item : models)
+        if (item.id == slug)
+            return item;
+    return {};
 }
 
 QString Client::model() const
 {
     const auto selected = profiles.account(auth.accountId())["model"].toString();
-    return hasModel(selected) ? selected : models.value(0).toMap()["id"].toString();
+    return hasModel(selected) ? selected : models.value(0).id;
 }
 
 QString Client::problem() const
@@ -54,13 +60,16 @@ QString Client::problem() const
 
 QVariantMap Client::state() const
 {
+    QVariantList choices;
+    for (const auto &item : models)
+        choices.append(item.fields());
     QStringList labels;
     const auto ids = profiles.data["accounts"].toObject().keys();
     for (const auto &id : ids) {
         const auto email = profiles.account(id)["email"].toString();
         labels << (email.isEmpty() ? "ChatGPT" : email) + "  ·  " + id.right(8);
     }
-    return {{"accounts", labels}, {"active", ids.indexOf(auth.accountId())}, {"models", models},
+    return {{"accounts", labels}, {"active", ids.indexOf(auth.accountId())}, {"models", choices},
             {"signedIn", auth.signedIn()}, {"enabled", auth.enabled()}, {"model", model()},
             {"ready", problem().isEmpty()}, {"limited", limited}, {"busy", busy()},
             {"waiting", auth.waiting()}, {"error", message}};
@@ -101,7 +110,7 @@ void Client::loadModels()
             for (const QJsonValue item : body["models"].toArray()) {
                 const auto slug = item["slug"].toString();
                 if (item["visibility"] == "list" && !slug.isEmpty())
-                    models.append(QVariantMap{{"id", slug}, {"label", item["display_name"].toString(slug)}});
+                    models.append(Inference::modelInfo(item, slug, item["display_name"].toString()));
             }
             Log::write(Log::Debug, "chatgpt.models_loaded", {{"count", models.size()}});
             finishListing(models.isEmpty() ? qtTrId("chatgpt.modelsError") : QString{});

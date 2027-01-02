@@ -13,6 +13,9 @@ public:
     QList<HistoryEntry> entries(const QString &target = {}) const override;
     std::optional<HistoryEntry> latest() const;
     bool touch(const QList<qint64> &ids) override;
+    bool update(qint64 id, const QString &source, const QString &translation, int rating);
+    quint64 revision() const override { return generation; }
+    bool permitsSearch() const override { return policy.permitsSearch(); }
     bool remove(qint64 id);
     bool clear();
     bool available() const { return ready; }
@@ -22,5 +25,6 @@ private:
     bool trim(bool recording = false);
     SqliteConnection connection;
     HistoryPolicy policy;
+    quint64 generation = 0;
     bool ready = false;
 };

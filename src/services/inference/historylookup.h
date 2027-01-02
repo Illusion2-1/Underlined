@@ -14,6 +14,7 @@ class HistoryLookup final : public QObject
 public:
     HistoryLookup(QNetworkAccessManager &network, const InferenceInput &input, RequestUsage &usage);
     ~HistoryLookup() override;
+    bool valid() const { return reader->permitsSearch() && reader->revision() == revision; }
     void start(const HistorySearch &search, std::function<void(HistoryReport)> done);
 
 private:
@@ -33,6 +34,7 @@ private:
     Rows candidates;
     QList<HistoryHit> fallback;
     bool semantic = false;
+    quint64 revision = 0;
     std::function<void(HistoryReport)> done;
 };
 }

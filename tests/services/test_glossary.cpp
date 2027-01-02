@@ -803,7 +803,7 @@ private slots:
             send("sequential_thinking", {{"thought", "Use 升起"}, {"thoughtNumber", 2},
                                          {"totalThoughts", 2}, {"nextThoughtNeeded", false}});
             QVERIFY(last.progress.last().endsWith("sequential_thinking") && last.progress.last() != firstStep);
-            QCOMPARE(body()["tools"].toArray().size(), 1);
+            QCOMPARE(body()["tools"].toArray().size(), 2);
             QCOMPARE(body()["tools"][0]["name"].toString(), "write_translation");
             network.reply->chunk(R"(data: {"type":"response.output_item.added","output_index":1,"item":{"type":"function_call","name":"write_translation"}}
 

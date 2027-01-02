@@ -55,6 +55,63 @@ class ResponsesTests : public QObject
 {
     Q_OBJECT
 private slots:
+    void segmentedStream()
+    {
+        FakeNetwork network;
+        auto factory = makeApiFactory(network);
+        FakeCapture capture;
+        Session session(capture, factory);
+        Presentation latest{};
+        connect(&session, &Session::present, this, [&](Presentation data) { latest = data; });
+        QSignalSpy translated(&session, &Session::translated);
+        QSignalSpy measured(&session, &Session::measured);
+        session.begin(CaptureMode::Text, settings());
+        capture.select(QString(18000, 'x'));
+        const auto body = [&] { return QJsonDocument::fromJson(network.body); };
+        QCOMPARE(body()["input"].toString().size(), 18000);
+        const auto truncated = frame({{"type", "response.incomplete"},
+            {"response", QJsonObject{{"incomplete_details", QJsonObject{{"reason", "max_output_tokens"}}}}}});
+        network.reply->respond(truncated);
+        QVERIFY(body()["instructions"].toString().contains("shorter segment"));
+        auto part = call("append_translation", {{"translation", "第一行\n"}});
+        part["call_id"] = "seg-1";
+        network.reply->respond(response({part}).toJson());
+        QCOMPARE(latest.content, "第一行\n");
+        QCOMPARE(latest.state, ResultState::Preview);
+        QCOMPARE(body()["input"][2]["call_id"].toString(), "seg-1");
+        const auto history = body()["input"];
+        network.reply->respond(truncated);
+        QCOMPARE(body()["input"], history);
+        QCOMPARE(latest.content, "第一行\n");
+        QVERIFY(translated.isEmpty());
+        network.reply->respond(response({dictionary(), translation()}).toJson());
+        QCOMPARE(latest.content, "第一行\n石头");
+        QCOMPARE(latest.state, ResultState::Complete);
+        QCOMPARE(translated.size(), 1);
+        QCOMPARE(measured.first().first().value<RequestUsage>().requests, 4);
+        session.toggle();
+        QCOMPARE(latest.entries.size(), 1);
+    }
+
+    void segmentCorrection()
+    {
+        for (const auto route : {OpenAI::Route::ApiKey, OpenAI::Route::ChatGpt}) {
+            InferenceInput input;
+            input.input = "stone";
+            input.language = "ZH-HANS";
+            OpenAI::Codec codec(input, route);
+            const auto original = codec.requestBody().value("input");
+            auto part = call("append_translation", {{"translation", "wrong"}});
+            QVERIFY(std::holds_alternative<Inference::Failure>(codec.complete(response({part}))));
+            QVERIFY(codec.plan().prefix.isEmpty());
+            part["call_id"] = "1";
+            QVERIFY(std::holds_alternative<Inference::ToolReply>(codec.complete(response({part}))));
+            QVERIFY(std::holds_alternative<Inference::Correction>(codec.complete(response({translation()}))));
+            QCOMPARE(codec.requestBody()["input"], original);
+            QCOMPARE(std::get<LookupOutput>(codec.complete(response({translation()}))).translation, "石头");
+        }
+    }
+
     void correctionReusesHistory()
     {
         for (const auto route : {OpenAI::Route::ApiKey, OpenAI::Route::ChatGpt}) {
@@ -299,7 +356,7 @@ private slots:
         QCOMPARE(parts[0]["type"].toString(), "input_text");
         QCOMPARE(parts[1]["type"].toString(), "input_image");
         QCOMPARE(parts[1]["image_url"].toString().toLatin1(), "data:image/jpeg;base64," + jpeg.toBase64());
-        QCOMPARE(request["tools"].toArray().size(), 1);
+        QCOMPARE(request["tools"].toArray().size(), 2);
         QCOMPARE(request["tools"][0]["name"].toString(), "write_translation");
         QVERIFY(!request["store"].toBool() && !latest.switchable);
         auto *first = network.reply;
@@ -433,7 +490,7 @@ private slots:
         QCOMPARE(body["tool_choice"].toString(), "required");
         QVERIFY(body["parallel_tool_calls"].toBool());
         const auto tools = body["tools"].toArray();
-        QCOMPARE(tools.size(), 2);
+        QCOMPARE(tools.size(), 3);
         QCOMPARE(tools.at(0)["name"].toString(), "write_translation");
         QCOMPARE(tools.at(1)["name"].toString(), "write_dictionary");
         for (const QJsonValue tool : tools) {
@@ -547,7 +604,8 @@ private slots:
         auto *retry = network.reply;
         QVERIFY(retry != combined);
         const auto body = QJsonDocument::fromJson(network.body).object();
-        QCOMPARE(body["tool_choice"]["name"].toString(), "write_translation");
+        QCOMPARE(body["tool_choice"].toString(), "required");
+        QCOMPARE(body["tools"][1]["name"].toString(), "append_translation");
         retry->respond(response({message()}).toJson());
         QVERIFY(latest.state == ResultState::Failed);
         session.toggle();
@@ -565,8 +623,9 @@ private slots:
         QVERIFY(request);
         (*request)->start();
         const auto body = QJsonDocument::fromJson(network.body).object();
-        QCOMPARE(body["tools"].toArray().size(), 1);
-        QCOMPARE(body["tool_choice"]["name"].toString(), "write_translation");
+        QCOMPARE(body["tools"].toArray().size(), 2);
+        QCOMPARE(body["tool_choice"].toString(), "required");
+        QCOMPARE(body["tools"][1]["name"].toString(), "append_translation");
         QSignalSpy finished(request->get(), &Requester::finished);
         network.reply->respond(response({dictionary()}).toJson());
         QCOMPARE(finished.count(), 1);

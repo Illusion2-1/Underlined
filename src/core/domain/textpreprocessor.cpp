@@ -3,7 +3,7 @@
 #include <QRegularExpression>
 
 namespace {
-constexpr int textLimit = 8000;
+constexpr int scriptLimit = 4096;
 
 bool readLiteral(QStringView &args, QString &value)
 {
@@ -55,27 +55,29 @@ QString joinLines(const QString &text, bool tight)
 }
 
 // Bound expansion before allocating it, including across successive rules.
-bool replaceLiteral(QString &text, const QString &from, const QString &to)
+bool replaceLiteral(QString &text, const QString &from, const QString &to, qsizetype expansionLimit)
 {
     const QStringView source(text);
     QString output;
     qsizetype start = 0;
     for (auto pos = source.indexOf(from); pos >= 0; pos = source.indexOf(from, start)) {
-        if (output.size() + pos - start + to.size() > textLimit)
+        if (output.size() + pos - start + to.size() > expansionLimit)
             return false;
         output += source.sliced(start, pos - start);
         output += to;
         start = pos + from.size();
     }
+    if (output.size() + source.size() - start > expansionLimit)
+        return false;
     output += source.sliced(start);
     text = std::move(output);
-    return text.size() <= textLimit;
+    return true;
 }
 }
 
 tl::expected<TextPreprocessor, QString> TextPreprocessor::parse(const QString &script)
 {
-    if (script.size() > 4096)
+    if (script.size() > scriptLimit)
         return tl::make_unexpected(qtTrId("preprocess.limit"));
     TextPreprocessor program;
     int number = 0;
@@ -115,8 +117,6 @@ tl::expected<QString, TextPreprocessor::Rejection> TextPreprocessor::apply(const
     auto text = input.trimmed();
     if (text.isEmpty())
         return tl::make_unexpected(Rejection{"empty", qtTrId("error.empty")});
-    if (text.size() > textLimit)
-        return tl::make_unexpected(Rejection{"too_long", qtTrId("error.length")});
     if (rules.isEmpty())
         return text;
 
@@ -124,6 +124,9 @@ tl::expected<QString, TextPreprocessor::Rejection> TextPreprocessor::apply(const
         .replace(QChar::ParagraphSeparator, QStringLiteral("\n\n"));
     static const QRegularExpression brokenWord(R"((?<=\p{L})[-\x{ad}]\h*\n\h*(?=\p{Ll}))");
     static const QRegularExpression horizontalSpace(R"(\h+)");
+    // Bound runaway replacement scripts relative to the selection, independent
+    // of model capacity. Plain selections are never truncated.
+    const auto expansionLimit = qMax<qsizetype>(scriptLimit, text.size()) * 16;
     for (const auto &rule : rules) {
         switch (rule.operation) {
         case Join:
@@ -137,7 +140,7 @@ tl::expected<QString, TextPreprocessor::Rejection> TextPreprocessor::apply(const
             text.replace(horizontalSpace, " ");
             break;
         case Replace:
-            if (!replaceLiteral(text, rule.from, rule.to))
+            if (!replaceLiteral(text, rule.from, rule.to, expansionLimit))
                 return tl::make_unexpected(Rejection{"too_long", qtTrId("preprocess.tooLong")});
             break;
         }
@@ -145,7 +148,5 @@ tl::expected<QString, TextPreprocessor::Rejection> TextPreprocessor::apply(const
     text = text.trimmed();
     if (text.isEmpty())
         return tl::make_unexpected(Rejection{"empty", qtTrId("preprocess.empty")});
-    if (text.size() > textLimit)
-        return tl::make_unexpected(Rejection{"too_long", qtTrId("preprocess.tooLong")});
     return text;
 }

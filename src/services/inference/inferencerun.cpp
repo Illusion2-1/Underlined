@@ -1,6 +1,7 @@
 #include "inferencerun.h"
 #include "prompts.h"
 #include "core/log.h"
+#include <algorithm>
 #include <utility>
 
 namespace Inference {
@@ -12,6 +13,7 @@ InferenceRun::InferenceRun(const InferenceInput &input)
     current.content = Prompts::content(input);
     current.instructions = Prompts::instructions(input, combined);
     current.jpeg = input.jpeg;
+    current.outputLimit = input.limits.output;
     if (input.task == InferenceTask::Dictionary) {
         current.stage = Stage::Dictionary;
         current.tools.specs = {&writeDictionary()};
@@ -28,6 +30,7 @@ InferenceRun::InferenceRun(const InferenceInput &input)
         current.tools.specs.append(&writeDictionary());
         current.tools.parallel = true;
     }
+    current.tools.specs.append(&appendTranslation());
     if (input.canSearchHistory())
         current.tools.specs.append(input.vectorApi.ready() ? &semanticHistory() : &localHistory());
     if (loop)
@@ -168,6 +171,8 @@ Outcome InferenceRun::finish(QList<ToolValue> values)
     if (corrected)
         return Failure{source ? "error.sourceText" : "error.glossaryMissing", reason, true};
     corrected = true;
+    current.prefix.clear();
+    segments = 0;
     current.instructions += Prompts::correction(issue);
     return Correction{reason};
 }
@@ -180,13 +185,27 @@ Failure InferenceRun::invalid(const char *messageId) const
     return {messageId, "invalid_tool_call"};
 }
 
+bool InferenceRun::shortenTurn()
+{
+    if (current.stage != Stage::Writing || lengthRetries >= 2)
+        return false;
+    ++lengthRetries;
+    if (lengthRetries == 1)
+        current.instructions += " An attempt exceeded the output limit and was discarded. "
+                                "Resume from the last acknowledged segment, or the beginning if none. "
+                                "Use append_translation for a much shorter segment, leaving room for JSON.";
+    else
+        current.instructions += " Keep the next segment very short.";
+    return true;
+}
+
 Outcome InferenceRun::advance(const QList<ToolCall> &calls)
 {
     auto decoded = current.tools.decode(calls);
     if (!decoded)
         return invalid(decoded.error());
 
-    const auto &first = decoded->first();
+    auto &first = decoded->first();
     switch (current.stage) {
     case Stage::Discovery:
         return discover(std::get<Candidates>(first));
@@ -202,6 +221,27 @@ Outcome InferenceRun::advance(const QList<ToolCall> &calls)
             current.tools.specs.removeAll(&semanticHistory());
             current.instructions += " History search is complete. Now write the requested output.";
             return *search;
+        }
+        if (const auto *part = std::get_if<TranslationPart>(&first)) {
+            if (decoded->size() != 1)
+                return invalid("error.unexpectedTool");
+            // Bound the number of billable follow-ups, even for a looping model.
+            if (++segments > 64)
+                return Failure{"error.segmentLimit", "segment_limit", true};
+            current.tools.specs.removeAll(&localHistory());
+            current.tools.specs.removeAll(&semanticHistory());
+            current.prefix += part->text;
+            return ToolReply{{{"saved_segments", segments}, {"next", "Continue without repeating saved text. "
+                               "Use write_translation for the final segment."}}};
+        }
+        if (!current.prefix.isEmpty()) {
+            auto translation = std::find_if(decoded->begin(), decoded->end(), [](const ToolValue &v) {
+                return std::holds_alternative<Translation>(v);
+            });
+            if (translation == decoded->end())
+                return invalid("error.unexpectedTool");
+            std::get<Translation>(*translation).text.prepend(current.prefix);
+            current.prefix.clear();
         }
         if (loop)
             return review(first);

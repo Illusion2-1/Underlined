@@ -15,7 +15,7 @@ Codec::Codec(const InferenceInput &input, Route route)
 {
 }
 
-QJsonObject Codec::requestBody() const
+QJsonObject Codec::requestBody(bool includeExamples) const
 {
     const auto &plan = run.plan();
     QJsonArray tools;
@@ -32,13 +32,21 @@ QJsonObject Codec::requestBody() const
     }
 
     QJsonValue content = plan.content;
-    if (!history.isEmpty())
+    if (!includeExamples && examplesIndex >= 0) {
+        auto replay = history;
+        auto result = replay.at(examplesIndex).toObject();
+        result["output"] = R"({"examples":[]})";
+        replay[examplesIndex] = result;
+        content = replay;
+    } else if (!history.isEmpty()) {
         content = history;
-    else if (route == Route::ChatGpt || !plan.jpeg.isEmpty())
+    } else if (route == Route::ChatGpt || !plan.jpeg.isEmpty())
         content = QJsonArray{userMessage()};
     QJsonObject body{{"model", model}, {"input", content}, {"instructions", plan.instructions},
                      {"tools", tools}, {"tool_choice", choice}, {"parallel_tool_calls", plan.tools.parallel},
                      {"store", false}, {"stream", true}};
+    if (route == Route::ApiKey && plan.outputLimit)
+        body["max_output_tokens"] = plan.outputLimit;
     QJsonObject reasoning;
     if (requestsEffort())
         reasoning["effort"] = effort;
@@ -91,16 +99,24 @@ Inference::Outcome Codec::complete(const QJsonDocument &response)
     const bool invalidHistory = unexpected || callIds.isEmpty() || callIds.contains(QString{})
         || (callIds.size() > 1 && QSet<QString>(callIds.cbegin(), callIds.cend()).size() != callIds.size());
     const bool parallelReview = run.plan().stage == Inference::Stage::Review && calls.size() > 1;
-    if ((run.plan().isPreparation() || parallelReview) && invalidHistory)
+    const bool append = calls.size() == 1 && calls.first().name == Inference::appendTranslation().name;
+    if ((run.plan().isPreparation() || parallelReview || append) && invalidHistory)
         return run.invalid("error.tool");
 
     // Retain the original text or image once. Corrections reuse the last clean
     // history and never replay a rejected final translation as a tool call.
     auto outcome = run.advance(calls);
+    if (segmentStart >= 0 && std::holds_alternative<Inference::Correction>(outcome)) {
+        while (history.size() > segmentStart)
+            history.removeLast();
+        segmentStart = -1;
+    }
     const auto *reply = std::get_if<Inference::ToolReply>(&outcome);
     if (reply || std::holds_alternative<Inference::HistorySearch>(outcome)) {
         if (invalidHistory)
             return run.invalid("error.tool");
+        if (segmentStart < 0 && !run.plan().prefix.isEmpty())
+            segmentStart = history.size();
         if (history.isEmpty())
             history.append(userMessage());
         for (const QJsonValue item : items)
@@ -115,6 +131,8 @@ Inference::Outcome Codec::complete(const QJsonDocument &response)
 
 void Codec::appendOutput(const QJsonObject &output)
 {
+    if (output.contains("examples"))
+        examplesIndex = history.size();
     // Parallel edits share a single atomic result, but Responses needs one output per call.
     const auto text = QString::fromUtf8(QJsonDocument(output).toJson(QJsonDocument::Compact));
     for (const auto &id : pendingCalls)

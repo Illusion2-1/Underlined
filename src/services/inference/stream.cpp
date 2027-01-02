@@ -138,7 +138,7 @@ void Stream::restart(const char *outcome, const char *reason)
     // Regular corrections clear the preview. Review keeps the last saved version.
     QPointer<Stream> guard(this);
     if (translating)
-        emit preview(plan().reviewDraft, lines);
+        emit preview(plan().preview == PreviewMode::None ? plan().reviewDraft : plan().prefix, lines);
     if (guard && state == State::Running)
         startTurn();
 }
@@ -188,10 +188,19 @@ void Stream::advance(Outcome outcome)
         history->start(*search, [this](const HistoryReport &report) {
             if (state != State::Running)
                 return;
+            if (report.tool.isEmpty()) {
+                appendOutput({{"examples", QJsonArray{}}});
+                return restart("tool_reply", "history_invalidated");
+            }
             QJsonArray examples;
-            for (const auto &row : report.examples)
-                examples.append(QJsonObject{{"source", row.source}, {"translation", row.translation}});
-            appendOutput({{"examples", examples}});
+            for (const auto &row : report.examples) {
+                examples.append(QJsonObject{{"source", row.source}, {"translation", row.translation},
+                    {"source_language", row.from}, {"user_edited", row.edited}, {"truncated", row.truncated},
+                    {"rating", row.rating ? QJsonValue(row.rating) : QJsonValue(QJsonValue::Null)}});
+            }
+            appendOutput({{"query", report.query}, {"target_language", report.target},
+                          {"search", report.fallback || report.tool == localHistory().name ? "local" : "semantic"},
+                          {"examples", examples}});
             QPointer<Stream> guard(this);
             emit historySearched(report);
             if (guard)
@@ -273,6 +282,7 @@ void Stream::publish(const QString &text, const QStringList &lines, bool summary
         previewStarted = true;
         Log::write(Log::Debug, "stream.preview_started", trace.context());
     }
-    emit preview(text.isEmpty() ? plan().reviewDraft : text, lines);
+    const auto visible = plan().preview == PreviewMode::None ? plan().reviewDraft : plan().prefix + text;
+    emit preview(visible, lines);
 }
 }

@@ -2,17 +2,22 @@
 #include <QDateTime>
 #include <QSqlDatabase>
 #include <QSqlQuery>
+#include <QSqlRecord>
 
 SqliteHistory::SqliteHistory()
 {
     ready = connection.ensureOpen("history.sqlite", [this] {
         QSqlQuery query(connection.database());
-        return query.exec("PRAGMA secure_delete=ON")
-            && query.exec("CREATE TABLE IF NOT EXISTS history (id INTEGER PRIMARY KEY AUTOINCREMENT,"
+        if (!query.exec("PRAGMA secure_delete=ON")
+            || !query.exec("CREATE TABLE IF NOT EXISTS history (id INTEGER PRIMARY KEY AUTOINCREMENT,"
                           "source TEXT NOT NULL, translation TEXT NOT NULL, lang TEXT NOT NULL,"
                           "target TEXT NOT NULL, stamp INTEGER NOT NULL, accessed INTEGER NOT NULL,"
                           "hits INTEGER NOT NULL DEFAULT 1, UNIQUE(source,translation,lang,target))")
-            && query.exec("CREATE INDEX IF NOT EXISTS history_access ON history(accessed)");
+            || !query.exec("CREATE INDEX IF NOT EXISTS history_access ON history(accessed)"))
+            return false;
+        const auto fields = connection.database().record("history");
+        return (fields.contains("rating") || query.exec("ALTER TABLE history ADD COLUMN rating INTEGER NOT NULL DEFAULT 0"))
+            && (fields.contains("edited") || query.exec("ALTER TABLE history ADD COLUMN edited INTEGER NOT NULL DEFAULT 0"));
     });
 }
 
@@ -20,6 +25,7 @@ bool SqliteHistory::configure(const HistoryPolicy &next)
 {
     if (!ready || !next.valid())
         return false;
+    ++generation;
     policy = next;
     return trim();
 }
@@ -81,7 +87,7 @@ QList<HistoryEntry> SqliteHistory::select(const QString &target, bool latestOnly
         return rows;
     QSqlQuery query(connection.database());
     query.setForwardOnly(true);
-    QString sql = "SELECT id,source,translation,lang,target,stamp FROM history";
+    QString sql = "SELECT id,source,translation,lang,target,stamp,rating,edited FROM history";
     if (!target.isEmpty())
         sql += " WHERE target=?";
     sql += " ORDER BY stamp DESC, id DESC";
@@ -93,7 +99,8 @@ QList<HistoryEntry> SqliteHistory::select(const QString &target, bool latestOnly
     if (query.exec()) {
         while (query.next())
             rows.append({query.value(0).toLongLong(), query.value(1).toString(), query.value(2).toString(),
-                         query.value(3).toString(), query.value(4).toString(), query.value(5).toLongLong()});
+                         query.value(3).toString(), query.value(4).toString(), query.value(5).toLongLong(),
+                         query.value(6).toInt(), query.value(7).toBool()});
     }
     return rows;
 }
@@ -114,6 +121,27 @@ bool SqliteHistory::touch(const QList<qint64> &ids)
     });
 }
 
+bool SqliteHistory::update(qint64 id, const QString &source, const QString &translation, int rating)
+{
+    if (!ready || source.trimmed().isEmpty() || translation.trimmed().isEmpty() || rating < 0 || rating > 5)
+        return false;
+    QSqlQuery query(connection.database());
+    // A correction can coincide with another translation. Keep the edited row's
+    // identity and timestamps, and merge the duplicate in the same statement.
+    query.prepare("UPDATE OR REPLACE history SET edited=(edited OR source<>? OR translation<>?), "
+                  "source=?,translation=?,rating=? WHERE id=?");
+    query.addBindValue(source);
+    query.addBindValue(translation);
+    query.addBindValue(source);
+    query.addBindValue(translation);
+    query.addBindValue(rating);
+    query.addBindValue(id);
+    if (!query.exec() || query.numRowsAffected() != 1)
+        return false;
+    ++generation;
+    return true;
+}
+
 bool SqliteHistory::remove(qint64 id)
 {
     if (!ready)
@@ -121,10 +149,16 @@ bool SqliteHistory::remove(qint64 id)
     QSqlQuery query(connection.database());
     query.prepare("DELETE FROM history WHERE id=?");
     query.addBindValue(id);
-    return query.exec();
+    if (!query.exec() || query.numRowsAffected() != 1)
+        return false;
+    ++generation;
+    return true;
 }
 
 bool SqliteHistory::clear()
 {
-    return ready && QSqlQuery(connection.database()).exec("DELETE FROM history");
+    if (!ready || !QSqlQuery(connection.database()).exec("DELETE FROM history"))
+        return false;
+    ++generation;
+    return true;
 }

@@ -20,4 +20,6 @@ struct HistoryEntry {
     QString from;
     QString target;
     qint64 timestamp;
+    int rating = 0; // 0 is unrated. 1 and 2 are excluded from model searches.
+    bool edited = false;
 };

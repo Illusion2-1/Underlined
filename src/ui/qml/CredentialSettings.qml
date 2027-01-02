@@ -11,6 +11,12 @@ ColumnLayout {
     readonly property bool translates: editor.translator?.key === modelData.id
     readonly property bool defines: editor.lexicon?.key === modelData.id
     readonly property var service: translates ? editor.translator : defines ? editor.lexicon : null
+    readonly property var catalog: editor.controller.modelCatalogs[service?.id] || ({})
+    readonly property var endpoint: endpoints.count ? endpoints.itemAt(0) : null
+    readonly property var choices: catalog.endpoint && endpoint
+        && catalog.endpoint.replace(/\/+$/, "") === endpoint.destination.replace(/\/+$/, "") ? catalog.models : []
+    readonly property var selected: choices.find(item => item.id === editor.modelFor(service)
+        || (service?.id === "gemini" && "models/" + item.id === editor.modelFor(service)))
     visible: !!service
     Layout.fillWidth: true
     spacing: mobile ? 0 : 6
@@ -66,7 +72,50 @@ ColumnLayout {
         visible: !!credential.service?.inference && !credential.editor.advanced
         Layout.fillWidth: true
         spacing: credential.mobile ? 0 : 5
+        RowLayout {
+            spacing: 12
+            Layout.fillWidth: true
+            SettingsControls.Choice {
+                id: modelChoice
+                modelSearch: true
+                popup: LanguageMenu { field: modelChoice; modelSearch: true }
+                objectName: "modelChoices-" + credential.modelData.id
+                visible: credential.choices.length > 0
+                editor: credential.editor
+                heading: credential.mobile ? qsTrId("mobile.model") : qsTrId("settings.model")
+                model: credential.choices.concat([{id: "__custom__", label: qsTrId("models.custom")}])
+                selectedId: credential.selected?.id || "__custom__"
+                onActivated: index => credential.editor.setModel(credential.service,
+                    index === credential.choices.length ? "" : model[index].id)
+            }
+            SettingsControls.Hint {
+                visible: !credential.choices.length
+                mobile: credential.mobile
+                text: credential.catalog.loading ? qsTrId("models.loading")
+                    : credential.catalog.failed ? qsTrId("models.failed") : qsTrId("models.hint")
+            }
+            PanelControls.Action {
+                objectName: "refreshModels-" + credential.modelData.id
+                Layout.rightMargin: credential.mobile ? MobileStyle.gutter : 0
+                enabled: !credential.catalog.loading && !credential.editor.controller.keyringBusy
+                    && !apiKey.removeKey && !!credential.endpoint
+                    && (apiKey.hasInput || (credential.modelData.ready
+                        && credential.endpoint.destination === credential.endpoint.saved))
+                text: qsTrId("quota.refresh")
+                onClicked: {
+                    credential.editor.error = ""
+                    credential.endpoint.checkedUrl()
+                    if (!credential.editor.error)
+                        apiKey.listModels(credential.service.id, credential.endpoint.destination)
+                }
+            }
+        }
+        SettingsControls.ModelLimits {
+            objectName: "modelLimits-" + credential.modelData.id
+            mobile: credential.mobile; info: credential.selected
+        }
         SettingsControls.Input {
+            visible: !credential.selected
             editor: credential.editor
             heading: credential.mobile ? qsTrId("mobile.model") : qsTrId("settings.model")
             field.objectName: "modelName-" + credential.modelData.id

@@ -13,6 +13,9 @@ Item {
     readonly property var config: controller.preferences
     readonly property bool active: dataSet.active > 0
     readonly property bool chat: config.translationChatGpt
+    readonly property var models: chat ? controller.chatgpt.models || []
+        : controller.modelCatalogs[config.translationId]?.models || []
+    readonly property bool chooseModel: chat || models.length > 0
     readonly property string target: config.targets.find(item => item.id === dataSet.language)?.label || dataSet.language
     readonly property string modelName: book.model || (chat ? controller.chatgpt.model || "ChatGPT" : config.model)
     readonly property string summary: target + "    ·    " + (dataSet.resolution

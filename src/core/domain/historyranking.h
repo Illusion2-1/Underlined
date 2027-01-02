@@ -9,6 +9,10 @@ struct HistoryHit {
     double cosine = 0;
     double keyword = 0;
     double rrf = 0;
+    QString from;
+    int rating = 0;
+    bool edited = false;
+    bool truncated = false;
 };
 
 struct HistoryReport {
@@ -26,6 +30,7 @@ struct Matches {
     QList<HistoryEntry> shortlist;
 };
 
+HistoryHit hit(const HistoryEntry &entry, const QString &query);
 QString excerpt(const QString &text, const QString &query);
 QList<int> ranked(const QList<double> &scores);
 Matches match(const QList<HistoryEntry> &rows, const QString &query);

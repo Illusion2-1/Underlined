@@ -263,13 +263,14 @@ private:
         connect(ready, &QSocketNotifier::activated, this, [this, ready] {
             char buffer[4096];
             const auto n = ::read(fd, buffer, sizeof(buffer));
-            if (n > 0)
+            if (n > 0) {
+                // The producer is another process and may never close its pipe.
+                if (bytes.size() + n > 32 * 1024 * 1024)
+                    return finish(tl::make_unexpected(qtTrId("error.length")));
                 bytes.append(buffer, n);
-            if (n > 0 && bytes.size() <= 32000)
                 return;
+            }
             ready->setEnabled(false);
-            if (bytes.size() > 32000)
-                return finish(tl::make_unexpected(qtTrId("error.length")));
             if (n < 0 || bytes.isEmpty())
                 return fail();
             finish(QString::fromUtf8(bytes));

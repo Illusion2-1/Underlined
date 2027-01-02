@@ -52,8 +52,10 @@ private slots:
         const auto expand = TextPreprocessor::parse("replace \"x\", \"xx\"");
         QVERIFY(expand);
         QVERIFY(expand->apply(QString(4000, 'x')));
-        QVERIFY(!expand->apply(QString(4001, 'x')));
-        QVERIFY(!expand->apply(QString(8001, 'a')));
+        QCOMPARE(expand->apply(QString(16000, 'x'))->size(), 32000);
+        QCOMPARE(expand->apply(QString(16000, 'a'))->size(), 16000);
+        const auto runaway = TextPreprocessor::parse(QString("replace \"x\", \"xx\"\n").repeated(20));
+        QVERIFY(runaway && !runaway->apply("x"));
     }
 
     void preprocessOncePerCapture()

@@ -3,6 +3,7 @@
 #include "../stream.h"
 #include "core/log.h"
 #include "services/providers.h"
+#include "../models.h"
 #include <QRegularExpression>
 
 namespace {
@@ -24,7 +25,7 @@ bool Turn::appendFragment(const QJsonValue &part)
         || (!call["partialArgs"].isUndefined() && !call["partialArgs"].isArray()))
         return false;
     if (partial.isEmpty()) {
-        if (call["name"] != "write_translation")
+        if (call["name"] != "write_translation" && call["name"] != "append_translation")
             return false;
         partial = part.toObject();
         translation.clear();
@@ -68,7 +69,7 @@ public:
         request.setRawHeader("x-goog-api-key", input.apiKey.trimmed().toUtf8());
     }
 
-    void startTurn() override { send(request, codec.requestBody(), codec.requestsSummary()); }
+    void startTurn() override { send(request, codec.requestBody(mayReplayExamples()), codec.requestsSummary()); }
 
 private:
     const Inference::InferencePlan &plan() const override { return codec.plan(); }
@@ -114,6 +115,8 @@ void GeminiStream::failResponse(const QJsonObject &response)
             codec.disableArgumentStreaming();
             return restart("retry_without_argument_streaming", "unsupported_argument_streaming");
         }
+        if (message.contains("input token") || message.contains("context length"))
+            return fail({qtTrId("error.contextLimit"), false, "context_limit"});
         if (message.contains("api key not valid"))
             return fail({qtTrId("error.auth"), false, "authorization_failed"});
         const bool thinking = message.contains("thinking");
@@ -146,7 +149,8 @@ bool GeminiStream::observe(const QJsonValue &part)
         if (!tool)
             return false;
         const bool announced = turn.progress.announce(tool->name);
-        if (tool != &Inference::writeTranslation() || plan().preview == Inference::PreviewMode::None)
+        if ((tool != &Inference::writeTranslation() && tool != &Inference::appendTranslation())
+            || plan().preview == Inference::PreviewMode::None)
             return announced;
         turn.translation = call["args"]["translation"].toString();
         return true;
@@ -203,7 +207,8 @@ bool GeminiStream::consume(const QJsonObject &event)
                 fail({qtTrId("error.tool"), false, "invalid_tool_call"});
                 return false;
             }
-            turn.progress.announce(Inference::writeTranslation().name);
+            if (call["name"].isString())
+                turn.progress.announce(call["name"].toString());
             changed = true;
         } else {
             changed |= observe(part);
@@ -213,7 +218,9 @@ bool GeminiStream::consume(const QJsonObject &event)
     if (finish.isUndefined() || finish == "FINISH_REASON_UNSPECIFIED")
         return changed;
     measureTokens(turn.tokens);
-    if (finish != "STOP" || !turn.partial.isEmpty())
+    if (finish == "MAX_TOKENS" && codec.shortenTurn())
+        restart("retry_shorter_segment", "output_limit");
+    else if (finish != "STOP" || !turn.partial.isEmpty())
         fail({qtTrId("error.incomplete"), finish == "MALFORMED_FUNCTION_CALL", "incomplete_response"});
     else
         advance(codec.complete(turn.parts));
@@ -225,6 +232,7 @@ void registerGemini(ApiFactory &factory, QNetworkAccessManager &network)
 {
     ApiInfo info{"gemini", "Gemini API (AI Studio)", "GEMINI_API_KEY", "Gemini",
                  "https://generativelanguage.googleapis.com/v1beta"};
+    info.models = std::make_shared<Inference::Models>(network, Inference::Models::Gemini);
     info.defaultModel = "gemini-flash-latest";
     factory.addInference(info, [&network](const InferenceInput &input) -> CreatedRequest {
         auto selected = input;

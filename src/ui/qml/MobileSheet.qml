@@ -7,7 +7,8 @@ Popup {
     id: sheet
     property string title
     property var options: []
-    property bool searchable: false
+    property bool modelSearch: false
+    property bool searchable: modelSearch
     property string current
     property real shift: 1
     property real drag: 0
@@ -110,6 +111,7 @@ Popup {
             mobile: true
             Layout.fillWidth: true; Layout.leftMargin: 20; Layout.rightMargin: 20; Layout.bottomMargin: 8
             options: sheet.searchable ? sheet.options : []
+            placeholderText: sheet.modelSearch ? qsTrId("models.search") : qsTrId("language.search")
             onTextChanged: list.positionViewAtBeginning()
             onAccepted: {
                 if (results.length) {
@@ -132,7 +134,7 @@ Popup {
                 anchors.horizontalCenter: parent.horizontalCenter
                 topPadding: 16
                 visible: sheet.searchable && list.count === 0
-                text: qsTrId("language.empty")
+                text: sheet.modelSearch ? qsTrId("models.empty") : qsTrId("language.empty")
                 color: MobileStyle.soft; font.pixelSize: MobileStyle.body
             }
             delegate: AbstractButton {
@@ -163,7 +165,7 @@ Popup {
                         wrapMode: Text.Wrap
                     }
                     Text {
-                        visible: sheet.searchable && option.modelData.id !== "AUTO"
+                        visible: sheet.searchable && !sheet.modelSearch && option.modelData.id !== "AUTO"
                         text: option.modelData.id || ""; font.pixelSize: 13; color: MobileStyle.soft
                     }
                     MobileIcon { visible: option.selected; name: "check"; color: MobileStyle.accent }

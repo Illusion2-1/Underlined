@@ -5,6 +5,7 @@ import QtQuick.Layouts
 
 PanelControls.Hanging {
     required property ComboBox field
+    property bool modelSearch: false
     id: menu
     x: field.leftPadding - padding
     y: (field.height + field.contentItem.height) / 2 - 2
@@ -30,6 +31,7 @@ PanelControls.Hanging {
             id: search
             Layout.fillWidth: true
             options: menu.field.model
+            placeholderText: menu.modelSearch ? qsTrId("models.search") : qsTrId("language.search")
             onResultsChanged: list.currentIndex = 0
             onAccepted: menu.select(list.currentIndex)
             Keys.onDownPressed: list.incrementCurrentIndex()
@@ -47,7 +49,7 @@ PanelControls.Hanging {
                 required property int index
                 width: list.width; height: 36
                 text: modelData.label
-                code: modelData.id === "AUTO" ? "" : modelData.id
+                code: menu.modelSearch || modelData.id === "AUTO" ? "" : modelData.id
                 highlighted: ListView.isCurrentItem
                 selected: modelData.id === menu.field.currentValue
                 onClicked: menu.select(index)
@@ -55,7 +57,7 @@ PanelControls.Hanging {
             Label {
                 anchors.centerIn: parent
                 visible: list.count === 0
-                text: qsTrId("language.empty")
+                text: menu.modelSearch ? qsTrId("models.empty") : qsTrId("language.empty")
                 color: MobileStyle.soft
             }
         }

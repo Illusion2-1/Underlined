@@ -45,6 +45,7 @@ private slots:
     void init()
     {
         history = std::make_shared<SqliteHistory>();
+        QVERIFY(history->configure({500, "FIFO", true}));
         QVERIFY(history->clear());
         QVERIFY(history->record("stone", "石头", "AUTO", "ZH-HANS"));
         QVERIFY(history->record("wall", "墙", "EN-US", "ZH-HANS"));
@@ -85,6 +86,61 @@ private slots:
         QVERIFY(history->configure({0, eviction}));
         QVERIFY(history->record("ignored", "无", "AUTO", "ZH-HANS"));
         QVERIFY(history->entries().isEmpty());
+    }
+
+    void correctionsAndRatings()
+    {
+        const auto stone = history->entries("ZH-HANS").last().id;
+        QVERIFY(!history->update(stone, "", "岩石", 3));
+        QVERIFY(!history->update(stone, "stone", " ", 3));
+        QVERIFY(!history->update(stone, "stone", "岩石", 6));
+        QVERIFY(!history->update(-1, "stone", "岩石", 5));
+        QVERIFY(history->update(stone, "stone", "岩石", 5));
+        QVERIFY(history->record("stone", "岩石", "AUTO", "ZH-HANS"));
+        QVERIFY(history->record("stone", "错误", "AUTO", "ZH-HANS"));
+        history = std::make_shared<SqliteHistory>();
+        auto matches = HistoryRanking::match(history->entries("ZH-HANS"), "stone");
+        QCOMPARE(matches.local.size(), 1);
+        const auto hit = matches.local.first();
+        QCOMPARE(hit.id, stone);
+        QCOMPARE(hit.translation, "岩石");
+        QCOMPARE(hit.rating, 5);
+        QVERIFY(hit.edited);
+        QCOMPARE(matches.shortlist.size(), 2);
+        QVERIFY(history->update(stone, "stone", "错误", 1));
+        QCOMPARE(history->entries("ZH-HANS").size(), 2);
+        matches = HistoryRanking::match(history->entries("ZH-HANS"), "stone");
+        QVERIFY(matches.local.isEmpty());
+        QCOMPARE(matches.shortlist.size(), 1);
+        QVERIFY(history->update(stone, "stone", "石", 0));
+        QCOMPARE(HistoryRanking::match(history->entries("ZH-HANS"), "stone").local.first().rating, 0);
+    }
+
+    void revokedDuringSearch()
+    {
+        FakeNetwork network;
+        auto factory = makeApiFactory(network);
+        auto q = lookup(history);
+        q.settings.vector = {"https://search.example/v2", "embed", "rank"};
+        q.settings.apiKeys[VectorConfig::keyEnv] = "secret";
+        const auto stone = history->entries("ZH-HANS").last().id;
+        QVERIFY(history->update(stone, "stone", "bad", 2));
+        auto request = factory.create(q);
+        QVERIFY(request);
+        (*request)->start();
+        network.reply->respond(call("vectored_sematic_search", {{"query", "wall"}}));
+        QTRY_VERIFY(network.request.url().path().endsWith("/embeddings"));
+        QVERIFY(!network.body.contains("bad"));
+        QCOMPARE(QJsonDocument::fromJson(network.body)["input"].toArray().size(), 2);
+        QVERIFY(history->configure({500, "FIFO", false}));
+        network.reply->respond(R"({"data":[{"index":0,"embedding":[1]},{"index":1,"embedding":[1]}]})");
+        QVERIFY(network.request.url().path().endsWith("/responses"));
+        QVERIFY(examples(network).isEmpty());
+        QVERIFY(!network.body.contains("墙"));
+        QSignalSpy done(request->get(), &Requester::finished);
+        network.reply->respond(call("write_translation", {{"translation", "石墙"}}));
+        QCOMPARE(done.size(), 1);
+        QVERIFY(done.first().first().value<LookupResult>());
     }
 
     void invalidPolicyKeepsHistory()
@@ -183,8 +239,12 @@ private slots:
         QCOMPARE(examples(network).at(0)["translation"].toString(), "石头");
         const auto body = QJsonDocument::fromJson(network.body);
         QCOMPARE(body["input"][2]["call_id"].toString(), "tool-1");
-        QCOMPARE(body["tools"].toArray().size(), 1);
+        QCOMPARE(body["tools"].toArray().size(), 2);
         QCOMPARE((*request)->usage().requests, 2);
+        QVERIFY(history->clear());
+        network.reply->respond(call("append_translation", {{"translation", "一堵"}}));
+        QVERIFY(examples(network).isEmpty());
+        QVERIFY(!network.body.contains("石头"));
         QSignalSpy done(request->get(), &Requester::finished);
         network.reply->respond(call("write_translation", {{"translation", "石墙"}}));
         QCOMPARE(done.size(), 1);

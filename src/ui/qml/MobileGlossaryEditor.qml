@@ -185,16 +185,16 @@ ColumnLayout {
                         implicitHeight: 48; implicitWidth: 136
                     }
                 }
-                LabelText { visible: editor.view.dataSet.resolution && !editor.view.chat; text: qsTrId("glossary.model") }
+                LabelText { visible: editor.view.dataSet.resolution && !editor.view.chooseModel; text: qsTrId("glossary.model") }
                 Field {
                     objectName: "glossaryModel"
-                    visible: editor.view.dataSet.resolution && !editor.view.chat
+                    visible: editor.view.dataSet.resolution && !editor.view.chooseModel
                     maximumLength: 160; text: editor.modelName
                     placeholderText: qsTrId("glossary.defaultModel")
                     onTextChanged: editor.modelName = text
                 }
                 SettingsControls.Action {
-                    visible: editor.view.dataSet.resolution && editor.view.chat
+                    visible: editor.view.dataSet.resolution && editor.view.chooseModel
                     navigation: true
                     text: qsTrId("glossary.model") + "\n" + (editor.modelName || qsTrId("glossary.defaultModel"))
                     onClicked: options.models()
@@ -283,9 +283,10 @@ ColumnLayout {
             mode = "effort"
             show(qsTrId("glossary.effort"), editor.view.config.effortLevels, editor.effort)
         }
+        modelSearch: mode === "model"
         function models() {
             mode = "model"
-            const rows = editor.view.controller.chatgpt.models || []
+            const rows = editor.view.models
             show(qsTrId("glossary.model"), [{id: "follow", label: qsTrId("glossary.defaultModel")}].concat(rows),
                  editor.modelName || "follow")
         }

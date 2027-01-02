@@ -23,6 +23,7 @@ protected:
     void restart(const char *outcome, const char *reason = nullptr);
     void advance(Outcome outcome);
     void measureTokens(qint64 count);
+    bool mayReplayExamples() const { return !history || history->valid(); }
     int requestNumber() const { return previousRequests + metrics.requests; }
     void publish(const QString &text, const QStringList &lines, bool summary);
 

@@ -23,6 +23,69 @@ class Tests : public QObject
 {
     Q_OBJECT
 private slots:
+    void modelCatalogs()
+    {
+        FakeNetwork network;
+        const auto factory = makeApiFactory(network);
+        const auto base = parseBaseUrl("https://proxy.example/llm/v1");
+        const auto openai = factory.catalog().find(View::Translation, "openai-responses")->models;
+        const auto gemini = factory.catalog().find(View::Translation, "gemini")->models;
+        QVERIFY(openai && gemini);
+        openai->load(base, "secret", false);
+        QCOMPARE(network.operation, QNetworkAccessManager::GetOperation);
+        QCOMPARE(network.request.url(), QUrl("https://proxy.example/llm/v1/models"));
+        QCOMPARE(network.request.rawHeader("Authorization"), "Bearer secret");
+        QVERIFY(!network.request.hasRawHeader("x-goog-api-key"));
+        auto *old = network.reply;
+        openai->load(base, "next", false);
+        QVERIFY(old->aborted);
+        old->respond(R"({"data":[{"id":"stale"}]})");
+        network.reply->respond(R"({"data":[{"id":"plain"},{"id":"custom","context_length":32000,
+            "top_provider":{"max_completion_tokens":2048}}],"has_more":true,"last_id":"custom"})");
+        QCOMPARE(network.request.url().query(), "after=custom");
+        network.reply->respond(R"({"data":[{"id":"custom"},{"id":"extra","max_input_tokens":9000}]})");
+        QCOMPARE(openai->state()["models"].toList().size(), 3);
+        QCOMPARE(openai->find(base, "next", "plain").output, 0);
+        QCOMPARE(openai->find(base, "next", "custom").context, 32000);
+        QCOMPARE(openai->find(base, "next", "extra").input, 9000);
+        QCOMPARE(openai->find(base, "secret", "custom").output, 0);
+        QCOMPARE(openai->find(parseBaseUrl("https://other.example"), "next", "custom").output, 0);
+        Lookup q{View::Translation, "source", {}};
+        q.settings.translator = "openai-responses";
+        q.settings.baseUrls[q.settings.translator] = base.toString();
+        q.settings.apiKeys["OPENAI_API_KEY"] = "next";
+        q.settings.model = "custom";
+        auto request = factory.create(q);
+        QVERIFY(request);
+        (*request)->start();
+        QCOMPARE(QJsonDocument::fromJson(network.body)["max_output_tokens"].toInt(), 2048);
+        gemini->load(base, "google", false);
+        QCOMPARE(network.request.rawHeader("x-goog-api-key"), "google");
+        QVERIFY(!network.request.hasRawHeader("Authorization"));
+        network.reply->respond(R"({"models":[{"name":"models/embed","supportedGenerationMethods":["embedContent"]}],
+            "nextPageToken":"two"})");
+        QCOMPARE(network.request.url().query(), "pageToken=two");
+        network.reply->respond(R"({"models":[{"name":"models/flash","displayName":"Flash",
+            "supportedGenerationMethods":["generateContent"],"inputTokenLimit":100000,"outputTokenLimit":4096}]})");
+        QCOMPARE(gemini->state()["models"].toList().size(), 1);
+        QCOMPARE(gemini->find(base, "google", "models/flash").input, 100000);
+        QCOMPARE(gemini->find(base, "google", "flash").label, "Flash");
+        q.settings.translator = "gemini";
+        q.settings.baseUrls[q.settings.translator] = base.toString();
+        q.settings.apiKeys["GEMINI_API_KEY"] = "google";
+        q.settings.model = "flash";
+        auto google = factory.create(q);
+        QVERIFY(google);
+        (*google)->start();
+        QCOMPARE(QJsonDocument::fromJson(network.body)["generationConfig"]["maxOutputTokens"].toInt(), 4096);
+        gemini->load(base, "google", true);
+        network.reply->respond("{}", 503);
+        QVERIFY(gemini->state()["failed"].toBool());
+        QCOMPARE(gemini->find(base, "google", "flash").output, 4096);
+        gemini->load(base, {}, false);
+        QVERIFY(gemini->state()["models"].toList().isEmpty());
+    }
+
     void streamContract_data()
     {
         QTest::addColumn<QString>("service");

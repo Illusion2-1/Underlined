@@ -44,8 +44,12 @@ bool ApiFactory::addInference(ApiInfo info, InferenceAdapter adapter, Capabiliti
     }
     info.capabilities = features | Capability::Inference;
     const Inference::InputMapper mapper{info.id, info.defaultModel, features};
-    const auto build = [adapter = std::move(adapter), mapper](const Lookup &q, const QString &key, const QUrl &baseUrl) {
-        return adapter(mapper.map(q, key, baseUrl));
+    const auto build = [adapter = std::move(adapter), mapper, models = info.models](
+                           const Lookup &q, const QString &key, const QUrl &baseUrl) {
+        auto input = mapper.map(q, key, baseUrl);
+        if (models)
+            input.limits = models->find(baseUrl, key, input.model.trimmed());
+        return adapter(input);
     };
     Entry entry{info.keyEnv, info.defaultBaseUrl, build};
     if (translates)

@@ -148,7 +148,7 @@ QString ClipboardBackup::text() const
     const auto data = GetClipboardData(CF_UNICODETEXT);
     if (!data)
         return {};
-    const auto length = qMin<SIZE_T>(GlobalSize(data) / sizeof(wchar_t), WindowsSelection::readLimit);
+    const auto length = GlobalSize(data) / sizeof(wchar_t);
     const auto *text = static_cast<const wchar_t *>(GlobalLock(data));
     if (!text)
         return {};
@@ -258,12 +258,12 @@ struct Reader {
             FAILED(pattern->GetSelection(&selection)) || !selection ||
             FAILED(selection->get_Length(&count)))
             return {};
-        return WindowsSelection::rangeText(count, [&](int index, int limit) -> QString {
+        return WindowsSelection::rangeText(count, [&](int index) -> QString {
             ComPtr<IUIAutomationTextRange> range;
             if (FAILED(selection->GetElement(index, &range)) || !range)
                 return {};
             BSTR text = nullptr;
-            if (FAILED(range->GetText(limit, &text)) || !text)
+            if (FAILED(range->GetText(-1, &text)) || !text)
                 return {};
             const auto value = QString::fromWCharArray(text, SysStringLen(text));
             SysFreeString(text);

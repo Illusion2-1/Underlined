@@ -96,6 +96,31 @@ private slots:
         QVERIFY(network.reply->aborted);
     }
 
+    void segmentReplay()
+    {
+        auto request = factory.create(lookup());
+        QVERIFY(request);
+        QSignalSpy done(request->get(), &Requester::finished);
+        QSignalSpy preview(request->get(), &Requester::preview);
+        (*request)->start();
+        auto part = call("append_translation", {{"translation", "la "}}, "part");
+        part["thoughtSignature"] = "keep";
+        network.reply->respond(response({part}));
+        QCOMPARE(body()["contents"][1]["parts"][0].toObject(), part);
+        QCOMPARE(body()["contents"][2]["parts"][0]["functionResponse"]["id"].toString(), "part");
+        const auto saved = body()["contents"];
+        network.reply->respond(response({translation("discard")}, "MAX_TOKENS"));
+        QCOMPARE(body()["contents"], saved);
+        QCOMPARE(preview.last().first().toString(), "la ");
+        QVERIFY(done.isEmpty());
+        network.reply->respond(response({translation()}));
+        QCOMPARE(done.size(), 1);
+        const auto result = done.first().first().value<LookupResult>();
+        QVERIFY(result);
+        QCOMPARE(result->translation, "la pierre");
+        QCOMPARE((*request)->usage().tokens, 75);
+    }
+
     void combinedStream()
     {
         auto q = lookup();
@@ -110,7 +135,7 @@ private slots:
         QCOMPARE(body()["contents"][0]["parts"][0]["text"].toString(), "stone");
         QVERIFY(body()["systemInstruction"]["parts"][0]["text"].toString().contains("FR"));
         QCOMPARE(body()["toolConfig"]["functionCallingConfig"]["mode"].toString(), "ANY");
-        QCOMPARE(tools().size(), 2);
+        QCOMPARE(tools().size(), 3);
         QCOMPARE(tools().at(0)["name"].toString(), "write_translation");
         QVERIFY(tools().at(0)["parametersJsonSchema"]["properties"]["translation"].isObject());
         QCOMPARE(thinking()["thinkingBudget"].toInt(), 4096);
@@ -324,6 +349,8 @@ private slots:
     void history()
     {
         struct Reader final : HistoryReader {
+            bool allowed = true;
+            bool permitsSearch() const override { return allowed; }
             QList<HistoryEntry> entries(const QString &target) const override
             {
                 return {{1, "stone", "pierre", "EN", target, 1}};
@@ -331,19 +358,26 @@ private slots:
             bool touch(const QList<qint64> &) override { return true; }
         };
         auto q = lookup();
-        q.history = std::make_shared<Reader>();
+        auto reader = std::make_shared<Reader>();
+        q.history = reader;
         q.settings.history.allowModel = true;
         auto request = factory.create(q);
         QVERIFY(request);
         QSignalSpy searched(request->get(), &Requester::historySearched);
         (*request)->start();
-        QCOMPARE(tools().size(), 2);
+        QCOMPARE(tools().size(), 3);
         network.reply->respond(response({call("vector_similarity_rrf", {{"query", "stone"}})}));
         QTRY_COMPARE(searched.size(), 1);
-        QCOMPARE(tools().size(), 1);
+        QCOMPARE(tools().size(), 2);
         const auto result = body()["contents"][2]["parts"][0]["functionResponse"]["response"];
         QCOMPARE(result["examples"][0]["translation"].toString(), "pierre");
         QCOMPARE((*request)->usage().requests, 2);
+        reader->allowed = false;
+        network.reply->respond(response({call("append_translation", {{"translation", "la "}})}));
+        QVERIFY(!network.body.contains("pierre"));
+        const auto redacted = body()["contents"][2]["parts"][0]["functionResponse"];
+        QCOMPARE(redacted["name"].toString(), "vector_similarity_rrf");
+        QVERIFY(redacted["response"]["examples"].toArray().isEmpty());
     }
 
     void summaryFallbackAndErrors()

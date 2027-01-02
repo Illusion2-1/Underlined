@@ -14,6 +14,7 @@ QVariantMap historyReport(const HistoryReport &report)
     QVariantList examples;
     for (const auto &hit : report.examples)
         examples.append(QVariantMap{{"source", hit.source}, {"translation", hit.translation},
+                                    {"rating", hit.rating}, {"edited", hit.edited}, {"truncated", hit.truncated},
                                     {"cosine", hit.cosine}, {"keyword", hit.keyword}, {"rrf", hit.rrf}});
     return {{"tool", report.tool}, {"query", report.query}, {"target", report.target},
             {"fallback", report.fallback}, {"examples", examples}};

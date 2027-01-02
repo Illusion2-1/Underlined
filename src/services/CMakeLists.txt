@@ -16,6 +16,7 @@ add_library(underlined_services STATIC
     network/http.h network/http.cpp
     network/httprequester.h network/httprequester.cpp
     network/networktrace.h network/networktrace.cpp
+    inference/models.h inference/models.cpp
     inference/inputmapper.h inference/inputmapper.cpp
     inference/historylookup.h inference/historylookup.cpp
     inference/stream.h inference/stream.cpp

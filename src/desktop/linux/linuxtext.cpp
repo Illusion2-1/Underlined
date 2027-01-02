@@ -1,5 +1,6 @@
 #include <atspi/atspi.h>
 #include "desktop/desktop.h"
+#include <climits>
 #include <memory>
 
 namespace {
@@ -46,7 +47,7 @@ QString hitTest(AtspiAccessible *node, QPoint from, QPoint to, int depth)
         int b = offset(text.get(), to);
         if (a > b)
             std::swap(a, b);
-        if (a >= 0 && b >= a && b - a < 8000) {
+        if (a >= 0 && b >= a && b < INT_MAX) {
             auto *value = atspi_text_get_text(text.get(), a, b + 1, nullptr);
             const auto selected = QString::fromUtf8(value);
             g_free(value);

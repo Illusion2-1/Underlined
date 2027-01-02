@@ -46,6 +46,10 @@ Stream::Failure Stream::failure(QNetworkReply *reply, const QJsonObject &error)
 
 void Stream::failResponse(const QJsonObject &response)
 {
+    if (response["incomplete_details"]["reason"] == "max_output_tokens" && codec.shortenTurn())
+        return restart("retry_shorter_segment", "output_limit");
+    if (response["error"]["code"] == "context_length_exceeded")
+        return fail({qtTrId("error.contextLimit"), false, "context_limit"});
     const auto param = response["error"]["param"].toString(response["param"].toString());
     if (metrics.httpStatus == 400 || metrics.httpStatus == 422 || metrics.httpStatus == 200) {
         const auto message = response["error"]["message"].toString(response["message"].toString());
@@ -82,6 +86,8 @@ bool Stream::observeItem(const QJsonValue &item, int index, const char *event)
 void Stream::completeJson(const QJsonDocument &response)
 {
     measureTokens(tokenCount(response));
+    if (response["status"] == "incomplete" && response["incomplete_details"]["reason"] == "max_output_tokens")
+        return failResponse(response.object());
     // Some gateways only report calls in the terminal event (or a single JSON response).
     const auto items = response["output"].toArray();
     for (int i = 0; i < items.size(); ++i)

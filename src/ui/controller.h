@@ -25,6 +25,7 @@ class Controller final : public QObject
     Q_PROPERTY(QString logLevel READ logLevel NOTIFY logLevelChanged)
     Q_PROPERTY(QString logLevelOverride READ logLevelOverride CONSTANT)
     Q_PROPERTY(QString preprocessingScript READ preprocessingScript NOTIFY preprocessingScriptChanged)
+    Q_PROPERTY(QVariantMap modelCatalogs READ modelCatalogs NOTIFY modelCatalogsChanged)
     Q_PROPERTY(QVariantMap chatgpt READ chatgpt NOTIFY chatGptChanged)
     Q_PROPERTY(QVariantMap offline READ offline NOTIFY offlineChanged)
     Q_PROPERTY(QVariantList usage READ usage NOTIFY usageChanged)
@@ -50,6 +51,8 @@ public:
     Q_INVOKABLE bool setHistory(int limit, const QString &eviction, bool allowModel)
     { return !keyringBusy() && history.configure(limit, eviction, allowModel); }
     Q_INVOKABLE bool readHistory(qint64 id) { return history.read(id); }
+    Q_INVOKABLE bool updateHistory(qint64 id, const QString &source, const QString &translation, int rating)
+    { return history.update(id, source, translation, rating); }
     Q_INVOKABLE bool removeHistory(qint64 id) { return history.remove(id); }
     Q_INVOKABLE bool clearHistory() { return history.clear(); }
     void startSetup();
@@ -80,6 +83,8 @@ public:
     Q_INVOKABLE QString setPreprocessingScript(const QString &script);
     Q_INVOKABLE QVariantMap previewPreprocessing(const QString &script, const QString &sample) const;
     QVariantMap offline() const;
+    QVariantMap modelCatalogs() const;
+    Q_INVOKABLE void refreshModels(const QString &id, const QString &url, const QString &key);
     QVariantMap chatgpt() const { return account ? account->state() : QVariantMap{}; }
     Q_INVOKABLE void prepareChatGpt() { if (account) account->prepare(); }
     Q_INVOKABLE void signInChatGpt(int index, bool consent);
@@ -114,6 +119,7 @@ signals:
     void logLevelChanged();
     void preprocessingScriptChanged();
     void offlineChanged();
+    void modelCatalogsChanged();
     void chatGptChanged();
     void chatGptWelcome();
     void saveFinished(QString error);
@@ -125,6 +131,7 @@ signals:
     void hidden();
     void resultChanged();
 private:
+    void loadModels();
     Session &session;
     GlossaryService &terms;
     const ApiCatalog catalog;

@@ -17,7 +17,10 @@
 #else
 #include "desktop/importlinks.h"
 #include "desktopactions.h"
+#include <QApplication>
 #include <QIcon>
+#include <QMenu>
+#include <QSystemTrayIcon>
 namespace {
 int readRange(int &argc, char **argv)
 {
@@ -56,7 +59,12 @@ int main(int argc, char *argv[])
     QCoreApplication::setApplicationName("Underlined");
     QCoreApplication::setApplicationVersion(UNDERLINED_VERSION);
     QGuiApplication::setDesktopFileName("io.underlined.Underlined");
+#ifdef Q_OS_ANDROID
     QGuiApplication app(argc, argv);
+#else
+    QApplication app(argc, argv);
+    app.setQuitOnLastWindowClosed(false);
+#endif
     const bool smokeTest = app.arguments().contains("--smoke-test");
     if (smokeTest)
         QStandardPaths::setTestModeEnabled(true);
@@ -121,7 +129,8 @@ int main(int argc, char *argv[])
     engine.loadFromModule("Underlined", "Mobile");
 #else
     engine.setInitialProperties({{"controller", QVariant::fromValue(&controller)},
-                                 {"desktop", QVariant::fromValue(&desktop)}});
+                                 {"desktop", QVariant::fromValue(&desktop)},
+                                 {"trayAvailable", QSystemTrayIcon::isSystemTrayAvailable()}});
     engine.loadFromModule("Underlined", "Main");
 #endif
     if (engine.rootObjects().isEmpty()) {
@@ -132,6 +141,34 @@ int main(int argc, char *argv[])
     if (!capture.attach())
         controller.startSetup();
 #else
+    auto *window = qobject_cast<QWindow *>(engine.rootObjects().first());
+    const auto restore = [window] {
+        if (window->windowState() == Qt::WindowMinimized)
+            window->showNormal();
+        else
+            window->show();
+        window->raise();
+        window->requestActivate();
+    };
+    QMenu menu;
+    QSystemTrayIcon tray(app.windowIcon());
+    tray.setToolTip(app.applicationName());
+    tray.setContextMenu(&menu);
+    auto *open = menu.addAction(qtTrId("tray.open"), window, restore);
+    menu.addSeparator();
+    auto *quit = menu.addAction(qtTrId("tray.quit"), &app, [] { QCoreApplication::exit(); });
+    quit->setMenuRole(QAction::NoRole);
+    QObject::connect(&menu, &QMenu::aboutToShow, &menu, [open, quit] {
+        open->setText(qtTrId("tray.open"));
+        quit->setText(qtTrId("tray.quit"));
+    });
+    QObject::connect(&tray, &QSystemTrayIcon::activated, window, [restore](auto reason) {
+        if (reason == QSystemTrayIcon::Trigger || reason == QSystemTrayIcon::DoubleClick)
+            restore();
+    });
+    if (!smokeTest)
+        tray.show();
+    QObject::connect(&controller, &Controller::importRequested, window, restore);
     QObject::disconnect(pending);
     QObject::connect(&links, &ImportLinks::received, &controller, &Controller::importLink);
     if (!link.isEmpty())
@@ -140,7 +177,6 @@ int main(int argc, char *argv[])
         controller.startSetup();
     if (smokeTest) {
         QTimer::singleShot(150, &app, [&] {
-            const auto *window = qobject_cast<QWindow *>(engine.rootObjects().first());
             app.exit(window && window->isVisible() ? 0 : 1);
         });
     } else {

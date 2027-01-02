@@ -289,7 +289,12 @@ GlossaryView {
         property string importSummary: ""
         readonly property bool importing: !!importSummary
         onClosed: if (importing) page.controller.discardGlossaryImport()
-        readonly property var models: [{id: "", label: qsTrId("glossary.defaultModel")}].concat(page.controller.chatgpt.models || [])
+        readonly property var models: {
+            const options = [{id: "", label: qsTrId("glossary.defaultModel")}].concat(page.models)
+            if (apiModel.text && !options.some(m => m.id === apiModel.text))
+                options.push({id: apiModel.text, label: apiModel.text})
+            return options
+        }
         function edit(item) {
             bookId = item.id || 0
             importSummary = item.termCount === undefined ? "" : item.languages || qsTrId("glossary.count").arg(0)
@@ -299,7 +304,6 @@ GlossaryView {
             threshold.value = item.threshold || 3
             apiModel.text = item.model || ""
             effort.currentIndex = Math.max(0, page.config.effortLevels.findIndex(m => m.id === item.reasoningEffort))
-            chatModel.currentIndex = Math.max(0, models.findIndex(m => m.id === item.model))
             contextSource.currentIndex = 0
             problem = ""
             open()
@@ -349,14 +353,17 @@ GlossaryView {
                     Field {
                         id: apiModel
                         objectName: "glossaryModel"
-                        visible: !page.chat
+                        visible: !page.chooseModel
                         maximumLength: 160
                         placeholderText: qsTrId("glossary.defaultModel") + "  ·  " + page.config.model
                     }
                     Choice {
-                        id: chatModel
-                        visible: page.chat
+                        id: bookModel
+                        popup: LanguageMenu { field: bookModel; modelSearch: true }
+                        visible: page.chooseModel
                         model: editor.models; textRole: "label"
+                        currentIndex: Math.max(0, model.findIndex(m => m.id === apiModel.text))
+                        onActivated: index => apiModel.text = model[index].id
                     }
                 }
                 ColumnLayout {
@@ -402,7 +409,7 @@ GlossaryView {
                           : editor.bookId ? qsTrId("glossary.save") : qsTrId("glossary.enable")
                     onClicked: {
                         if (page.controller.saveGlossary(editor.bookId, titleField.text, description.text,
-                                                         threshold.value, page.chat ? chatModel.currentValue || "" : apiModel.text,
+                                                         threshold.value, apiModel.text,
                                                          effort.currentValue || "default", rules.text, editor.importing,
                                                          contextSource.currentValue || 0)) {
                             if (editor.importing)

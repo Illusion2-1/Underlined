@@ -19,6 +19,8 @@ Controller::Controller(Session &session, GlossaryService &terms,
     connect(&history, &HistoryFlow::callChanged, this, &Controller::historyCallChanged);
     connect(&history, &HistoryFlow::previewReady, this, &Controller::historyPreviewReady);
     for (const auto &info : catalog.services) {
+        if (info.models)
+            connect(info.models.get(), &InferenceModels::changed, this, &Controller::modelCatalogsChanged);
         if (info.chatgpt) {
             account = info.chatgpt;
             connect(account.get(), &ChatGptAccount::changed, this, &Controller::chatGptChanged);
@@ -41,7 +43,9 @@ Controller::Controller(Session &session, GlossaryService &terms,
     connect(&settingsFlow, &SettingsFlow::saveFinished, this, &Controller::saveFinished);
     connect(&terms, &GlossaryService::snapshotChanged, this, &Controller::glossaryChanged);
     connect(&terms, &GlossaryService::statusChanged, this, &Controller::glossaryStatusChanged);
+    connect(this, &Controller::settingsChanged, this, &Controller::loadModels);
     settingsFlow.start(models.get(), account.get());
+    loadModels();
 
     connect(&session, &Session::hidden, this, [this] {
         const bool visible = currentResult.active();
@@ -122,6 +126,49 @@ bool Controller::skipSetup()
 void Controller::importLink(const QString &link)
 {
     emit importRequested(Presets::fromLink(link, catalog, config.languages()));
+}
+
+QVariantMap Controller::modelCatalogs() const
+{
+    QVariantMap catalogs;
+    for (const auto &service : catalog.services)
+        if (service.models)
+            catalogs.insert(service.id, service.models->state());
+    return catalogs;
+}
+
+void Controller::loadModels()
+{
+    if (keyringBusy())
+        return;
+    const auto &settings = config.current();
+    for (const auto &service : catalog.services) {
+        if (!service.models)
+            continue;
+        const bool active = !catalog.offline(settings)
+            && (settings.translator == service.id || settings.dictionary == service.id);
+        const auto url = settings.baseUrls.value(service.id);
+        service.models->load(parseBaseUrl(url.isEmpty() ? service.defaultBaseUrl : url),
+                             active ? settings.apiKeys.value(service.keyEnv) : QString{}, false);
+    }
+}
+
+void Controller::refreshModels(const QString &id, const QString &url, const QString &key)
+{
+    if (keyringBusy())
+        return;
+    for (const auto &service : catalog.services) {
+        if (service.id != id || !service.models)
+            continue;
+        const auto endpoint = parseBaseUrl(url);
+        if (!endpoint.isValid())
+            return;
+        const auto saved = config.current().baseUrls.value(id);
+        const auto savedUrl = parseBaseUrl(saved.isEmpty() ? service.defaultBaseUrl : saved);
+        // Only a committed destination may reuse a saved credential.
+        const auto secret = key.isEmpty() && endpoint == savedUrl ? config.current().apiKeys.value(service.keyEnv) : key;
+        service.models->load(endpoint, secret, true);
+    }
 }
 
 QVariantMap Controller::offline() const

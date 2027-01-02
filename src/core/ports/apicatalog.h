@@ -3,6 +3,7 @@
 #include "core/domain/usage.h"
 #include "core/domain/types.h"
 #include "offlinemodels.h"
+#include "inferencemodels.h"
 #include "chatgptaccount.h"
 #include <functional>
 #include <memory>
@@ -27,6 +28,7 @@ struct ApiInfo {
     std::shared_ptr<ChatGptAccount> chatgpt;
     Capabilities capabilities;
     QString defaultModel;
+    std::shared_ptr<InferenceModels> models;
 
     bool usesModel() const { return !keyEnv.isEmpty() && capabilities.testFlag(Capability::Inference); }
 

@@ -23,7 +23,14 @@ ApplicationWindow {
     Behavior on slide { NumberAnimation { duration: 230; easing.type: Easing.OutCubic } }
     readonly property string uiLanguage: controller.preferences.uiLanguage
     onUiLanguageChanged: Qt.uiLanguage = uiLanguage
-    onClosing: Qt.quit()
+    property bool trayAvailable: true
+    // Without a notification area the taskbar must still offer a way back.
+    onClosing: close => {
+        if (!trayAvailable) {
+            close.accepted = false
+            showMinimized()
+        }
+    }
 
     function go(index: int) {
         // Change the underlying tab while Settings is active so no third page opens.
@@ -70,6 +77,11 @@ ApplicationWindow {
                     lined: !word.selected && word.hot
                 }
                 onClicked: root.go(index)
+            }
+            PanelControls.Action {
+                visible: !root.trayAvailable
+                text: qsTrId("tray.quit")
+                onClicked: Qt.exit(0)
             }
             Tab { id: home; index: 0; objectName: "tab-home"; text: qsTrId("nav.home") }
             Tab { id: glossary; index: 1; objectName: "tab-glossary"; text: qsTrId("nav.glossary") }

@@ -1,5 +1,6 @@
 add_library(underlined_core STATIC
     domain/glossary.h domain/glossary.cpp domain/lookupresult.h
+    domain/modelinfo.h ports/inferencemodels.h
     domain/history.h domain/historyranking.h domain/historyranking.cpp
     domain/textpreprocessor.h domain/textpreprocessor.cpp
     domain/terminology.h domain/terminology.cpp domain/translationpolicy.h domain/types.h domain/usage.h

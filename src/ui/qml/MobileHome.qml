@@ -39,13 +39,6 @@ ColumnLayout {
             id: footer
             anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
             spacing: 0
-            Text {
-                visible: source.length > 7000
-                Layout.alignment: Qt.AlignRight; Layout.rightMargin: home.gutter; Layout.bottomMargin: 12
-                text: source.length + " / 8000"
-                color: source.length > 8000 ? MobileStyle.danger : MobileStyle.soft
-                font.pixelSize: MobileStyle.body
-            }
             AbstractButton {
                 id: setup
                 visible: !home.ready && !home.busy && !home.typing
@@ -104,7 +97,7 @@ ColumnLayout {
         MobileButton {
             glyph: "forward"; text: qsTrId("mobile.translate")
             primary: true
-            enabled: !!source.text.trim() && source.length <= 8000 && !home.busy
+            enabled: !!source.text.trim() && !home.busy
             onClicked: home.translate()
         }
     }

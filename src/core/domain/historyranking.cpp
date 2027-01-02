@@ -1,8 +1,10 @@
 #include "historyranking.h"
 #include <QHash>
+#include <QMap>
 #include <algorithm>
 #include <cmath>
 #include <numeric>
+#include <tuple>
 
 namespace HistoryRanking {
 QString excerpt(const QString &text, const QString &query)
@@ -17,6 +19,16 @@ QString excerpt(const QString &text, const QString &query)
     auto result = text.mid(start, limit);
     if (!result.isEmpty() && result.back().isHighSurrogate())
         result.chop(1);
+    return result;
+}
+
+HistoryHit hit(const HistoryEntry &entry, const QString &query)
+{
+    HistoryHit result{entry.id, excerpt(entry.source, query), excerpt(entry.translation, query)};
+    result.from = entry.from;
+    result.rating = entry.rating;
+    result.edited = entry.edited;
+    result.truncated = result.source.size() != entry.source.size() || result.translation.size() != entry.translation.size();
     return result;
 }
 
@@ -38,8 +50,29 @@ QList<int> ranked(const QList<double> &scores)
     return order;
 }
 
-Matches match(const QList<HistoryEntry> &rows, const QString &query)
+static int preference(const HistoryEntry &row)
 {
+    return (row.edited ? 2 : 0) + qMax(0, row.rating - 3);
+}
+
+Matches match(const QList<HistoryEntry> &entries, const QString &query)
+{
+    // Apply feedback before scoring, including the recent rows used for semantic recall.
+    // For an identical source and language pair send just one rendering.
+    QList<HistoryEntry> rows;
+    QMap<std::tuple<QString, QString, QString>, qsizetype> positions;
+    for (const auto &entry : entries) {
+        if (entry.rating == 1 || entry.rating == 2)
+            continue;
+        const auto key = std::make_tuple(entry.from, entry.target, entry.source.simplified());
+        const auto position = positions.constFind(key);
+        if (position == positions.cend()) {
+            positions.insert(key, rows.size());
+            rows.append(entry);
+        } else if (preference(entry) > preference(rows[*position])) {
+            rows[*position] = entry;
+        }
+    }
     constexpr int candidateLimit = 24;
     const auto phrase = query.toCaseFolded();
     const auto words = phrase.split(' ', Qt::SkipEmptyParts);
@@ -68,13 +101,24 @@ Matches match(const QList<HistoryEntry> &rows, const QString &query)
         for (int i = 0; i < order.size() && scores->at(order[i]) > 0; ++i)
             fused[order[i]] += 1.0 / (61 + i);
     }
+    QList<double> order = fused;
+    for (qsizetype i = 0; i < rows.size(); ++i) {
+        // Preserve relevance for weak overlaps. Feedback breaks close rankings.
+        order[i] *= 1 + 0.025 * preference(rows[i]);
+        if (rows[i].source.simplified().toCaseFolded() == phrase)
+            order[i] += 1;
+    }
     Matches matches;
     // Include recent entries for semantic recall even when the query shares no characters.
-    for (int i : ranked(fused)) {
+    for (int i : ranked(order)) {
         const auto &row = rows[i];
-        if (fused[i] > 0 && matches.local.size() < resultLimit)
-            matches.local.append({row.id, excerpt(row.source, query), excerpt(row.translation, query),
-                                  cosine[i], keyword[i], fused[i]});
+        if (fused[i] > 0 && matches.local.size() < resultLimit) {
+            auto example = hit(row, query);
+            example.cosine = cosine[i];
+            example.keyword = keyword[i];
+            example.rrf = fused[i];
+            matches.local.append(example);
+        }
         matches.shortlist.append(row);
         if (matches.shortlist.size() == candidateLimit)
             break;

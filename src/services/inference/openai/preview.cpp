@@ -4,7 +4,7 @@
 #include <QRegularExpression>
 
 namespace {
-// Only expose a string from write_translation. Close the unfinished string locally
+// Only expose a string from translation tools. Close the unfinished string locally
 // for Qt's JSON decoder, leaving split escapes for the next chunk.
 QString translationPrefix(const QString &arguments)
 {
@@ -57,7 +57,7 @@ bool Preview::item(const QJsonValue &item, int index, const Inference::ToolSpec 
     if (!tool)
         return false;
     const bool announced = announce(tool->name);
-    if (mode == Inference::PreviewMode::None || tool != &Inference::writeTranslation())
+    if (mode == Inference::PreviewMode::None || (tool != &Inference::writeTranslation() && tool != &Inference::appendTranslation()))
         return announced;
     // Some gateways acknowledge a completed item without repeating its arguments.
     if (!announced && item["arguments"].toString().isEmpty())

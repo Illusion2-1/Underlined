@@ -23,11 +23,11 @@ private slots:
         QTest::addColumn<Stage>("stage");
         QTest::addColumn<QStringList>("names");
         QTest::newRow("translation") << InferenceTask::Translation << Stage::Writing
-            << QStringList{"write_translation"};
+            << QStringList{"write_translation", "append_translation"};
         QTest::newRow("dictionary") << InferenceTask::Dictionary << Stage::Dictionary
             << QStringList{"write_dictionary"};
         QTest::newRow("combined") << InferenceTask::Both << Stage::Writing
-            << QStringList{"write_translation", "write_dictionary"};
+            << QStringList{"write_translation", "write_dictionary", "append_translation"};
         QTest::newRow("resolution") << InferenceTask::Glossary << Stage::Resolution
             << QStringList{"write_glossary"};
     }
@@ -447,6 +447,25 @@ private slots:
         QVERIFY(std::holds_alternative<LookupOutput>(unchecked.advance({leaked})));
     }
 
+    void segmentedReview()
+    {
+        InferenceInput input;
+        input.policy.loopConfirm = true;
+        input.language = "ZH-HANS";
+        InferenceRun run(input);
+        const ToolCall part{"append_translation", {{"translation", "第一段\n"}}};
+        QVERIFY(std::holds_alternative<Failure>(run.advance({part, part})));
+        QVERIFY(std::holds_alternative<Failure>(run.advance({{"append_translation", {{"translation", " "}}}})));
+        QVERIFY(std::holds_alternative<ToolReply>(run.advance({part})));
+        QVERIFY(run.plan().reviewDraft.isEmpty());
+        const auto saved = run.advance({{"write_translation", {{"translation", "第二段"}}}});
+        const auto uuid = std::get<ToolReply>(saved).output["uuid"].toString();
+        QCOMPARE(run.plan().reviewDraft, "第一段\n第二段");
+        QVERIFY(!run.plan().tools.find("append_translation"));
+        const auto result = run.advance({{"confirm-uuid", {{"uuid", uuid}}}});
+        QCOMPARE(std::get<LookupOutput>(result).translation, "第一段\n第二段");
+    }
+
     void reviewBranches()
     {
         InferenceInput input;
@@ -455,7 +474,7 @@ private slots:
         input.policy.loopConfirm = true;
         InferenceRun run(input);
         QCOMPARE(run.plan().stage, Stage::Writing);
-        QCOMPARE(run.plan().tools.specs.size(), 1);
+        QCOMPARE(run.plan().tools.specs.size(), 2);
         QVERIFY(!run.plan().tools.parallel);
         QCOMPARE(run.plan().preview, PreviewMode::TranslationOnly);
         QJsonObject result;

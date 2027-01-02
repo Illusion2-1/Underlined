@@ -39,10 +39,15 @@ void HistoryLookup::start(const HistorySearch &search, std::function<void(Histor
     query = search.query;
     semantic = search.remote;
     done = std::move(callback);
+    revision = reader->revision();
+    if (!valid())
+        return finish({});
     auto *worker = new QFutureWatcher<HistoryRanking::Matches>(this);
     connect(worker, &QFutureWatcherBase::finished, this, [this, worker] {
         const auto matches = worker->result();
         worker->deleteLater();
+        if (!valid())
+            return finish({});
         fallback = matches.local;
         candidates = matches.shortlist;
         if (semantic && !candidates.isEmpty())
@@ -68,6 +73,8 @@ void HistoryLookup::post(const QString &route, const QJsonObject &body, std::fun
         reply->deleteLater();
         const auto data = reply->isReadable() ? reply->readAll() : QByteArray{};
         usage.received += data.size();
+        if (!valid())
+            return finish({});
         if (reply->error() != QNetworkReply::NoError
             || reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() != 200)
             return finish(fallback);
@@ -131,7 +138,7 @@ void HistoryLookup::rerank(const QJsonObject &response)
                 return finish(fallback);
             seen.insert(index);
             const auto &row = best[index];
-            rows.append({row.id, excerpt(row.source, query), excerpt(row.translation, query)});
+            rows.append(HistoryRanking::hit(row, query));
             if (rows.size() == resultLimit)
                 break;
         }
@@ -141,6 +148,8 @@ void HistoryLookup::rerank(const QJsonObject &response)
 
 void HistoryLookup::finish(const QList<HistoryHit> &rows, bool reranked)
 {
+    if (!valid())
+        return done({});
     QList<qint64> ids;
     for (const auto &row : rows)
         ids.prepend(row.id);

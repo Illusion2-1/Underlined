@@ -1,6 +1,7 @@
 #include "stream.h"
 #include "core/log.h"
 #include "services/providers.h"
+#include "../models.h"
 
 namespace {
 class ApiStream final : public OpenAI::Stream
@@ -22,6 +23,7 @@ private:
 void registerOpenAI(ApiFactory &factory, QNetworkAccessManager &network)
 {
     ApiInfo info{"openai-responses", "OpenAI Responses", "OPENAI_API_KEY", "OpenAI", "https://api.openai.com/v1"};
+    info.models = std::make_shared<Inference::Models>(network, Inference::Models::OpenAI);
     info.defaultModel = "gpt-4.1-mini";
     factory.addInference(info, [&network](const InferenceInput &input) -> CreatedRequest {
         if (input.model.trimmed().isEmpty()) {

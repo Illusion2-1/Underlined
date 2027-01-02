@@ -6,6 +6,7 @@
 
 namespace Inference {
 struct Translation { QString text; };
+struct TranslationPart { QString text; };
 struct GlossaryTranslation { QString text; TermUsage usage; };
 struct Candidate { QString source; QString context; bool confirmedName; };
 struct OtherSense { QString term; QString quote; int sense = 0; };
@@ -21,7 +22,7 @@ struct DraftAction {
     QString uuid;
     QList<DraftEdit> edits;
 };
-using ToolValue = std::variant<Translation, DictionaryEntry, GlossaryTranslation, Candidates, ThinkingStep,
+using ToolValue = std::variant<Translation, TranslationPart, DictionaryEntry, GlossaryTranslation, Candidates, ThinkingStep,
                                DraftAction, HistorySearch>;
 using DecodedTool = tl::expected<ToolValue, const char *>;
 
@@ -33,6 +34,7 @@ struct ToolSpec {
 };
 
 const ToolSpec &writeTranslation();
+const ToolSpec &appendTranslation();
 const ToolSpec &writeDictionary();
 const ToolSpec &writeGlossary();
 const ToolSpec &lookupGlossary();

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/domain/terminology.h"
+#include "core/domain/modelinfo.h"
 #include "core/domain/translationpolicy.h"
 #include "core/ports/history.h"
 #include "services/vectorapi.h"
@@ -24,6 +25,7 @@ struct InferenceInput {
     QString sourceLanguage = "AUTO";
     std::shared_ptr<HistoryReader> history;
     VectorApi vectorApi;
+    ModelInfo limits;
 
     bool translates() const { return task == InferenceTask::Translation || task == InferenceTask::Both; }
     bool wantsSummary() const { return translates() && reasoningEffort != "none"; }

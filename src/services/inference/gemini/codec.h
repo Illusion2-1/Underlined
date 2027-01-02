@@ -9,7 +9,8 @@ class Codec
 public:
     explicit Codec(const InferenceInput &input);
     const Inference::InferencePlan &plan() const { return run.plan(); }
-    QJsonObject requestBody() const;
+    QJsonObject requestBody(bool includeExamples = true) const;
+    bool shortenTurn() { return run.shortenTurn(); }
     Inference::Outcome complete(const QJsonArray &parts);
     void appendOutput(const QJsonObject &output);
     bool requestsSummary() const { return thinking.contains("includeThoughts"); }
@@ -20,6 +21,8 @@ public:
 
 private:
     Inference::InferenceRun run;
+    qsizetype segmentStart = -1;
+    qsizetype examplesIndex = -1;
     QJsonObject thinking;
     bool streamArguments;
     QJsonArray contents;

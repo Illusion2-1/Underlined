@@ -32,8 +32,17 @@ DecodedTool decodeGlossary(const QJsonObject &args)
 const ToolSpec &writeTranslation()
 {
     static const ToolSpec tool{"write_translation",
-        "Write only the translated text, preserving line breaks.",
+        "Write the complete translation, or just the final segment after append_translation. Preserve line breaks.",
         translationFields(), decodeText<Translation>};
+    return tool;
+}
+
+const ToolSpec &appendTranslation()
+{
+    static const ToolSpec tool{"append_translation",
+        "Save one non-final segment of a long translation. Call alone. Include boundary whitespace. "
+        "Continue in the next turn and finish with write_translation.",
+        translationFields(), decodeText<TranslationPart>};
     return tool;
 }
 

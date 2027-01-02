@@ -200,7 +200,10 @@ ColumnLayout {
                         anchors { top: parent.top; left: parent.left; right: parent.right; margins: panel.mobile ? 13 : 0 }
                         spacing: panel.mobile ? 7 : 5
                         Caption {
-                            text: "#" + (example.index + 1) + (example.modelData.rrf > 0
+                            text: "#" + (example.index + 1)
+                                + (example.modelData.edited ? "   ·   " + qsTrId("history.edited") : "")
+                                + (example.modelData.rating ? "   ★ " + example.modelData.rating + "/5" : "")
+                                + (example.modelData.rrf > 0
                                 ? "     " + qsTrId("history.scores").arg(example.modelData.cosine.toFixed(3))
                                     .arg(example.modelData.keyword).arg(example.modelData.rrf.toFixed(6)) : "")
                             color: panel.mobile ? "#5149dd" : DesktopStyle.soft; font.weight: Font.Medium

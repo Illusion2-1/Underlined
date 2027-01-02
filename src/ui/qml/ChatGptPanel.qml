@@ -153,6 +153,10 @@ ColumnLayout {
                 panel.controller.chooseChatGptModel(currentValue)
         }
     }
+    SettingsControls.ModelLimits {
+        mobile: panel.mobile
+        info: modelChoice.model[modelChoice.currentIndex]
+    }
     SettingsControls.Action {
         visible: panel.mobile && !!panel.connection.enabled
         text: qsTrId("chatgpt.using"); value: qsTrId("chatgpt.manage")

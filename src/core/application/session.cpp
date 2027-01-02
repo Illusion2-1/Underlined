@@ -38,7 +38,9 @@ Session::Session(Capture &capture, const RequestFactory &factory, GlossaryServic
     : capture(capture), factory(factory), glossary(glossary)
 {
     if (glossary) {
-        connect(glossary, &GlossaryService::edited, this, &Session::dismiss);
+        // The requester owns its snapshot. Never commit observations collected
+        // before a manual edit into the new glossary.
+        connect(glossary, &GlossaryService::edited, this, [this] { query.glossary = {}; });
         connect(glossary, &GlossaryService::measured, this, &Session::measured);
     }
     connect(&capture, &Capture::cancelled, this, [this](quint64 id) {

@@ -594,7 +594,9 @@ private slots:
         QCOMPARE(AppSettings().value("language").toString(), "JA");
         QCOMPARE(glossary.snapshot().language, "JA");
         QVERIFY(!QJsonDocument::fromVariant(controller.preferences()).toJson().contains("secret"));
-        QVERIFY(!network.reply);
+        QCOMPARE(network.operation, QNetworkAccessManager::GetOperation);
+        QCOMPARE(network.request.url(), QUrl("https://api.openai.com/v1/models"));
+        QCOMPARE(network.request.rawHeader("Authorization"), "Bearer new-secret");
     }
 
     void quotaRefresh()
@@ -1661,6 +1663,88 @@ private slots:
         controller.dismiss();
     }
 
+    void independentPopup()
+    {
+        ScreenCapture screen;
+        FakeCapture capture;
+        FakeNetwork network;
+        const auto services = makeApiFactory(network);
+        FakeFactory factory;
+        factory.features = ApiFactory::defaultInference;
+        SqliteGlossary repository;
+        GlossaryService glossary(factory, repository);
+        Session session(capture, factory, &glossary);
+        TestShortcuts keys;
+        Controller controller(session, glossary, services.catalog());
+        DesktopActions desktop(controller, screen, keys);
+        QQmlApplicationEngine engine;
+        auto *root = loadDesktop(engine, controller, desktop);
+        QVERIFY(root && QTest::qWaitForWindowExposed(root));
+        auto *popup = root->findChild<QQuickWindow *>("popup");
+        QVERIFY(controller.saveGlossary(0, "Original", {}, 2, {}));
+        desktop.begin(false);
+        capture.select("Eos");
+        QVERIFY(popup && QTest::qWaitForWindowExposed(popup));
+        QVERIFY(factory.calls.last().glossary.enabled);
+        auto pending = factory.current;
+        QSignalSpy hidden(&controller, &Controller::hidden);
+        QVERIFY(root->close());
+        QVERIFY(!root->isVisible() && popup->isVisible());
+        QVERIFY(controller.clearHistory());
+        QVERIFY(controller.setHistory(30, "FIFO", true));
+        QVERIFY(controller.saveGlossary(0, "New", {}, 2, {}));
+        QVERIFY(pending && pending == factory.current);
+        emit pending->finished(LookupOutput{"曙光", {}, {{"Eos", "old context"}}});
+        QVERIFY(glossary.snapshot().entries().isEmpty());
+        QCOMPARE(controller.historyEntries().size(), 1);
+        QVERIFY(controller.result().complete());
+        root->show();
+        QVERIFY(QTest::qWaitForWindowExposed(root));
+        const auto id = controller.historyEntries().first().toMap()["id"].toLongLong();
+        QVERIFY(controller.updateHistory(id, "Eos", "黎明", 5));
+        QVERIFY(controller.removeHistory(id));
+        QVERIFY(controller.saveTerm(0, "Eos", "曙光"));
+        QVERIFY(popup->isVisible() && hidden.isEmpty());
+        QVERIFY(controller.result().complete());
+    }
+
+    void modelPicker()
+    {
+        qputenv("OPENAI_API_KEY", "secret");
+        FakeCapture capture;
+        FakeNetwork network;
+        auto factory = makeApiFactory(network);
+        SqliteGlossary repository;
+        GlossaryService glossary(factory, repository);
+        Session session(capture, factory, &glossary);
+        Controller controller(session, glossary, factory.catalog());
+        ScreenCapture screen;
+        TestShortcuts keys;
+        DesktopActions desktop(controller, screen, keys);
+        QQmlApplicationEngine engine;
+        auto *root = loadDesktop(engine, controller, desktop);
+        QVERIFY(root && QTest::qWaitForWindowExposed(root));
+        auto item = [root](const QString &name) { return findItem(root->contentItem(), name); };
+        const auto click = panelClick(root);
+        click("tab-settings");
+        QTRY_COMPARE(root->property("slide").toDouble(), 3.0);
+        QCOMPARE(network.request.url(), QUrl("https://api.openai.com/v1/models"));
+        network.reply->respond(R"({"data":[{"id":"gpt-4.1-mini"},{"id":"other","max_output_tokens":512}]})");
+        auto *field = item("modelChoices-OPENAI_API_KEY");
+        QTRY_VERIFY(field && field->isVisible());
+        QCOMPARE(field->property("currentValue").toString(), "gpt-4.1-mini");
+        QVERIFY(QMetaObject::invokeMethod(field, "activated", Q_ARG(int, 1)));
+        auto *limits = item("modelLimits-OPENAI_API_KEY");
+        QTRY_VERIFY(limits && limits->isVisible() && limits->property("text").toString().contains("512"));
+        panelPreview(root)("model-picker.png");
+        click("save");
+        QCOMPARE(controller.settings().current().modelFor("openai-responses"), "other");
+        QVERIFY(!QJsonDocument::fromVariant(controller.modelCatalogs()).toJson().contains("secret"));
+        auto *previous = network.reply;
+        controller.refreshModels("openai-responses", "https://unconfirmed.example/v1", {});
+        QCOMPARE(network.reply, previous);
+    }
+
     void popupActions()
     {
         ScreenCapture screen;
@@ -1873,7 +1957,8 @@ private slots:
         QCOMPARE(examples.size(), 3);
         QCOMPARE(examples.first().toMap()["source"].toString(), "Eos sent one last signal.");
         QCOMPARE(examples.last().toMap()["keyword"].toInt(), 0);
-        QVERIFY(!network.reply);
+        // The active API may have loaded its model catalog. Local search never sends history.
+        QVERIFY(!network.reply || network.request.url().path().endsWith("/models"));
         QVERIFY(controller.lastHistoryCall().isEmpty());
         QTRY_VERIFY(item("historyHit-0"));
         screenshot("history-preview.png");
@@ -1892,7 +1977,9 @@ private slots:
         QCOMPARE(sent.size(), examples.size());
         for (int i = 0; i < sent.size(); ++i) {
             const auto row = examples[i].toMap();
-            const QJsonObject expected{{"source", row["source"].toString()}, {"translation", row["translation"].toString()}};
+            const QJsonObject expected{{"source", row["source"].toString()}, {"translation", row["translation"].toString()},
+                                       {"source_language", "AUTO"}, {"rating", QJsonValue::Null},
+                                       {"user_edited", false}, {"truncated", false}};
             QCOMPARE(sent.at(i).toObject(), expected);
         }
         controller.dismiss();
@@ -1984,6 +2071,14 @@ private slots:
         search->setProperty("text", "STONE");
         QTRY_COMPARE(list->property("count").toInt(), 1);
         QTRY_COMPARE(item("historyTranslation")->property("text").toString(), "石头");
+        click("editHistory");
+        QTRY_VERIFY(item("historyEditTranslation") && item("historyEditTranslation")->isVisible());
+        item("historyEditTranslation")->setProperty("text", "岩石");
+        click("historyRating-5");
+        preview("history-editor.png");
+        click("historyEditSave");
+        QTRY_COMPARE(item("historyTranslation")->property("text").toString(), "岩石");
+        QCOMPARE(controller.historyEntries().last().toMap()["rating"].toInt(), 5);
         click("historySettings");
         QTRY_VERIFY(item("historyLimit") && item("historyLimit")->isVisible());
         for (const auto *name : {"historyLimit", "historyEviction", "historyAllowModel"}) {
@@ -2261,6 +2356,14 @@ private slots:
         preview("mobile-history-detail.png");
         click("copyHistory");
         QCOMPARE(QGuiApplication::clipboard()->text(), "曙光号发出了最后一个信号。");
+        click("editHistory");
+        QTRY_VERIFY(item("historyEditTranslation"));
+        click("historyRating-4");
+        item("historyEditTranslation")->setProperty("text", "曙光号发出最后的信号。");
+        preview("mobile-history-editor.png");
+        click("historyEditSave");
+        QTRY_COMPARE(item("historyTranslation")->property("text").toString(), "曙光号发出最后的信号。");
+        QCOMPARE(controller.historyEntries().last().toMap()["rating"].toInt(), 4);
         back();
         QCOMPARE(item("historySearch")->property("text").toString(), "SIGNAL");
         click("historyPreview");

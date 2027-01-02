@@ -24,6 +24,7 @@ public:
     void preview(const QString &query);
     bool configure(int limit, const QString &eviction, bool allowModel);
     bool read(qint64 id);
+    bool update(qint64 id, const QString &source, const QString &translation, int rating);
     bool remove(qint64 id);
     bool clear();
 
@@ -36,9 +37,8 @@ private:
     std::pair<QString, QString> languages() const;
     void record(const QString &source, const QString &translation);
     void invalidateSearch();
-    bool afterRemoval(bool removed);
+    bool afterChange(bool saved);
 
-    Session &session;
     UserSettings &config;
     const ApiCatalog &catalog;
     const std::shared_ptr<SqliteHistory> store;

@@ -19,6 +19,23 @@ QtObject {
             color: MobileStyle.ground
         }
     }
+    component ModelLimits: Hint {
+        required property var info
+        visible: !!info
+        indented: true
+        text: {
+            if (!info)
+                return ""
+            const parts = []
+            if (info.input)
+                parts.push(qsTrId("models.input").arg(info.input))
+            if (info.context)
+                parts.push(qsTrId("models.context").arg(info.context))
+            if (info.output)
+                parts.push(qsTrId("models.output").arg(info.output))
+            return parts.length ? parts.join("   ·   ") + " tokens" : qsTrId("models.unknown")
+        }
+    }
     component Header: Hint {
         mobile: true
         topPadding: 22; bottomPadding: 8; font.weight: Font.DemiBold
@@ -122,6 +139,9 @@ QtObject {
         Layout.fillWidth: true
         spacing: mobile ? 0 : 6
 
+        function listModels(service: string, destination: string) {
+            editor.controller.refreshModels(service, destination, secret.text.trim())
+        }
         function clearInput() {
             secret.field.clear()
             removeKey = false
@@ -178,7 +198,8 @@ QtObject {
         required property bool mobile
         property Component choicePopup
         property bool reselect: false
-        property bool searchable: false
+        property bool modelSearch: false
+        property bool searchable: modelSearch
         Layout.fillWidth: true
         Layout.preferredWidth: 1
         implicitHeight: mobile ? 56 : 40

@@ -7,6 +7,9 @@ HistoryView {
     id: page
     searchText: search.text
     readonly property var entry: filtered[list.currentIndex] || null
+    onSaved: id => {
+        list.currentIndex = Math.max(0, filtered.findIndex(row => row.id === id))
+    }
     onEntryChanged: detail.contentY = 0
 
     function showLatest() {
@@ -113,7 +116,8 @@ HistoryView {
                             }
                             LabelText {
                                 Layout.fillWidth: true; Layout.preferredWidth: 1
-                                text: row.modelData.translation.replace(/\s+/g, " ")
+                                text: (row.modelData.rating ? "★ " + row.modelData.rating + "   " : "")
+                                      + row.modelData.translation.replace(/\s+/g, " ")
                             }
                         }
                         onClicked: {
@@ -155,11 +159,18 @@ HistoryView {
                         Passage { objectName: "historyTranslation"; text: page.entry?.translation || "" }
                         LabelText {
                             font.pixelSize: DesktopStyle.small
-                            text: page.entry ? Qt.formatDateTime(page.entry.time, "yyyy-MM-dd  hh:mm") : ""
+                            text: page.entry ? Qt.formatDateTime(page.entry.time, "yyyy-MM-dd  hh:mm")
+                                  + "   ·   " + page.feedback(page.entry) : ""
                         }
                     }
                 }
                 RowLayout {
+                    spacing: 16
+                    PanelControls.Action {
+                        objectName: "editHistory"
+                        text: qsTrId("history.edit")
+                        onClicked: page.edit(page.entry)
+                    }
                     PanelControls.Action {
                         text: qsTrId("history.copy")
                         primary: true

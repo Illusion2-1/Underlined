@@ -13,7 +13,8 @@ class Codec
 {
 public:
     Codec(const InferenceInput &input, Route route);
-    QJsonObject requestBody() const;
+    QJsonObject requestBody(bool includeExamples = true) const;
+    bool shortenTurn() { return run.shortenTurn(); }
     Inference::Outcome complete(const QJsonDocument &response);
     void appendOutput(const QJsonObject &output);
     const Inference::InferencePlan &plan() const { return run.plan(); }
@@ -23,6 +24,8 @@ public:
 
 private:
     Inference::InferenceRun run;
+    qsizetype segmentStart = -1;
+    qsizetype examplesIndex = -1;
     Route route;
     QString model;
     QString effort;

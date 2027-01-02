@@ -2,6 +2,7 @@
 
 #include "accounthttp.h"
 #include "authflow.h"
+#include "core/domain/modelinfo.h"
 
 namespace ChatGpt {
 class Client final : public ChatGptAccount
@@ -20,6 +21,7 @@ public:
     void access(QObject *context, AuthFlow::Continue next);
     bool hasModel(const QString &slug) const;
     QString model() const;
+    ModelInfo limits(const QString &slug) const;
     QString problem() const;
     HttpRequester::Failure failure(QNetworkReply *reply, const QJsonObject &body) { return http.failure(reply, body); }
 
@@ -31,7 +33,7 @@ private:
     AccountHttp http;
     AuthFlow auth;
     QString message;
-    QVariantList models;
+    QList<ModelInfo> models;
     bool listing = false;
     bool limited = false;
 };

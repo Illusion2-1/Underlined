@@ -355,6 +355,7 @@ ApplicationWindow {
             title: field.heading
             options: field.model
             searchable: field.searchable
+            modelSearch: !!field.modelSearch
             current: field.currentValue || ""
             onAboutToShow: InputMethod.hide()
             onChosen: id => {

@@ -45,13 +45,13 @@ Codec::Codec(const InferenceInput &input)
 
 bool Codec::streamsTranslation() const
 {
-    // Argument streaming applies to every declared tool. Only the single-string
-    // translation schema can be incrementally displayed and replayed as one call.
+    // Argument streaming applies to every declared tool. Both translation
+    // functions share the same single-string schema.
     return streamArguments && plan().preview != Inference::PreviewMode::None
-        && plan().tools.specs.size() == 1 && plan().tools.specs.first() == &Inference::writeTranslation();
+        && plan().tools.specs.size() == 2 && plan().tools.find(Inference::appendTranslation().name);
 }
 
-QJsonObject Codec::requestBody() const
+QJsonObject Codec::requestBody(bool includeExamples) const
 {
     QJsonArray declarations;
     for (const auto *tool : plan().tools.specs) {
@@ -62,11 +62,23 @@ QJsonObject Codec::requestBody() const
     QJsonObject calling{{"mode", "ANY"}};
     if (streamsTranslation())
         calling["streamFunctionCallArguments"] = true;
-    QJsonObject body{{"systemInstruction", instruction}, {"contents", contents},
+    auto replay = contents;
+    if (!includeExamples && examplesIndex >= 0) {
+        auto result = replay.at(examplesIndex)["parts"][0]["functionResponse"].toObject();
+        result["response"] = QJsonObject{{"examples", QJsonArray{}}};
+        replay[examplesIndex] = QJsonObject{{"role", "user"},
+            {"parts", QJsonArray{QJsonObject{{"functionResponse", result}}}}};
+    }
+    QJsonObject body{{"systemInstruction", instruction}, {"contents", replay},
                      {"tools", QJsonArray{QJsonObject{{"functionDeclarations", declarations}}}},
                      {"toolConfig", QJsonObject{{"functionCallingConfig", calling}}}};
+    QJsonObject config;
     if (!thinking.isEmpty())
-        body["generationConfig"] = QJsonObject{{"thinkingConfig", thinking}};
+        config["thinkingConfig"] = thinking;
+    if (plan().outputLimit)
+        config["maxOutputTokens"] = plan().outputLimit;
+    if (!config.isEmpty())
+        body["generationConfig"] = config;
     return body;
 }
 
@@ -93,8 +105,15 @@ Inference::Outcome Codec::complete(const QJsonArray &parts)
         calls.append({call["name"].toString(), call["args"].toObject()});
     }
     auto outcome = run.advance(calls);
+    if (segmentStart >= 0 && std::holds_alternative<Inference::Correction>(outcome)) {
+        while (contents.size() > segmentStart)
+            contents.removeLast();
+        segmentStart = -1;
+    }
     const auto *reply = std::get_if<Inference::ToolReply>(&outcome);
     if (reply || std::holds_alternative<Inference::HistorySearch>(outcome)) {
+        if (segmentStart < 0 && !run.plan().prefix.isEmpty())
+            segmentStart = contents.size();
         // Signatures belong to their original parts, not to the turn or the function name.
         contents.append(QJsonObject{{"role", "model"}, {"parts", parts}});
         for (const QJsonValue part : parts)
@@ -108,6 +127,8 @@ Inference::Outcome Codec::complete(const QJsonArray &parts)
 
 void Codec::appendOutput(const QJsonObject &output)
 {
+    if (output.contains("examples"))
+        examplesIndex = contents.size();
     QJsonArray parts;
     for (const QJsonValue call : std::as_const(pending)) {
         QJsonObject response{{"name", call["name"]}, {"response", output}};

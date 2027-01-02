@@ -53,6 +53,7 @@ void registerChatGpt(ApiFactory &factory, QNetworkAccessManager &network)
                 return tl::make_unexpected(qtTrId("chatgpt.modelsError"));
             selected.model = input.resolution.model;
         }
+        selected.limits = client->limits(selected.model);
         return std::unique_ptr<Requester>(new ChatGptStream(network, client, selected));
     }, ApiFactory::defaultInference | Capability::ImageInput);
 }

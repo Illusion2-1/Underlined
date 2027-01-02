@@ -176,14 +176,14 @@ private slots:
     void windowsSelectionRanges()
     {
         const auto read = [](const QStringList &parts) {
-            return WindowsSelection::rangeText(int(parts.size()), [&](int index, int limit) {
-                return parts.at(index).left(limit);
+            return WindowsSelection::rangeText(int(parts.size()), [&](int index) {
+                return parts.at(index);
             });
         };
         QCOMPARE(read({"first page", "second page"}), "first page\nsecond page");
         QCOMPARE(read({"one ", "", "sentence"}), "one sentence");
         QVERIFY(read({"partial", QString{}}).isEmpty());
-        QCOMPARE(read({QString(7999, 'a'), "longer"}).size(), WindowsSelection::readLimit);
+        QCOMPARE(read({QString(16000, 'a'), "longer"}), QString(16000, 'a') + "\nlonger");
     }
 
     void windowsClipboardFormats()

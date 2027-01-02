@@ -10,11 +10,14 @@ HistoryView {
     property var entry: null
     property bool previewing: false
     readonly property MobileHistorySettings settings: settingsLoader.item as MobileHistorySettings
-    readonly property bool dirty: !!settings?.dirty
+    readonly property bool dirty: editing || !!settings?.dirty
+    onSaved: id => entry = rows.find(row => row.id === id) || null
     readonly property bool browsing: !entry && !previewing && !settingsLoader.active
 
     function goBack(): bool {
-        if (confirm.visible)
+        if (editing)
+            cancelEdit()
+        else if (confirm.visible)
             confirm.close()
         else if (settings)
             settings.cancel()
@@ -62,6 +65,12 @@ HistoryView {
                 visible: page.browsing
                 glyph: "settings"; text: qsTrId("history.settings")
                 onClicked: { InputMethod.hide(); settingsLoader.active = true }
+            }
+            MobileButton {
+                objectName: "editHistory"
+                visible: !!page.entry
+                glyph: "edit"; text: qsTrId("history.edit")
+                onClicked: page.edit(page.entry)
             }
             MobileButton {
                 objectName: "deleteHistory"
@@ -115,6 +124,7 @@ HistoryView {
                         Note {
                             text: Qt.formatDateTime(row.modelData.time, "yyyy-MM-dd  hh:mm") + "   ·   "
                                   + page.language(row.modelData.target)
+                                  + (row.modelData.rating ? "   ★ " + row.modelData.rating : "")
                             elide: Text.ElideRight; maximumLineCount: 1
                         }
                         Note {
@@ -151,7 +161,8 @@ HistoryView {
                 ColumnLayout {
                     id: passages
                     x: MobileStyle.gutter; y: 20; width: detail.width - 2 * x; spacing: 12
-                    Note { text: page.entry ? Qt.formatDateTime(page.entry.time, "yyyy-MM-dd  hh:mm") : "" }
+                    Note { text: page.entry ? Qt.formatDateTime(page.entry.time, "yyyy-MM-dd  hh:mm")
+                                               + "   ·   " + page.feedback(page.entry) : "" }
                     Note { text: qsTrId("history.source").arg(page.language(page.entry?.from || "")) }
                     Note {
                         text: page.entry?.source || ""; font.pixelSize: MobileStyle.readingLong

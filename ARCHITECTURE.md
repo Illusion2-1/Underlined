@@ -87,7 +87,7 @@ Log::write(Log::Debug, "capture.reading", {{"session", sessionId}});
 
 移动端界面文字只用于操作名称、当前取值、用户内容和需要处理的问题，不解释实现方式。图片页的主按钮标明翻译整图还是选区。服务支持图片时直接发送图片，旁边的图标按钮改用本机 OCR。其他服务由主按钮先识别再翻译。结果页不显示标题栏，使用系统返回键和边缘手势。图片结果返回预览时保留框选范围，关闭预览时释放位图。手动输入的文字返回编辑页，外部分享的文字直接返回来源应用，分享的图片在关闭预览时返回来源应用。Activity 重新获得焦点时显示系统栏，以免沿用相机的沉浸模式，导致第一次侧滑只唤出系统栏。
 
-本机 OCR 走 `Capture::finished`，复用文本校验、词典和翻译。直传走 `Capture::imageReady`，仅接受显式声明 `ImageInput` 的翻译服务。会话保留裁剪后的 JPEG 供重试，结束会话时释放。请求工厂拒绝将图片交给词典、术语定译或纯文本适配器。[Responses 编码器](src/services/inference/openai/codec.cpp) 把 JPEG 转成 [input_image](https://developers.openai.com/api/docs/guides/images-vision)。默认只提供 `write_translation`，启用分步记录或循环检查时会按阶段开放相应工具，并在历史中保留原图。图片直传计入成功翻译次数，原文字符数记为零。
+本机 OCR 走 `Capture::finished`，复用文本校验、词典和翻译。直传走 `Capture::imageReady`，仅接受显式声明 `ImageInput` 的翻译服务。会话保留裁剪后的 JPEG 供重试，结束会话时释放。请求工厂拒绝将图片交给词典、术语定译或纯文本适配器。[Responses 编码器](src/services/inference/openai/codec.cpp) 把 JPEG 转成 [input_image](https://developers.openai.com/api/docs/guides/images-vision)。默认提供 `write_translation` 和 `append_translation`，启用分步记录或循环检查时会按阶段开放相应工具，并在历史中保留原图。图片直传计入成功翻译次数，原文字符数记为零。
 
 ## 全局快捷键与原生划词
 
@@ -125,6 +125,8 @@ Log::write(Log::Debug, "capture.reading", {{"session", sessionId}});
 ## 桌面界面
 
 [DesktopStyle](src/ui/qml/DesktopStyle.qml) 和 [PanelControls](src/ui/qml/PanelControls.qml) 都编入两端共用的 QML 视图。桌面沿用 `MobileStyle` 的基础色，用衬线体排原文、无衬线体排译文。`Mark` 用下划线标出可操作的文字，用底色突出选中项；`Trace` 用线条表示进度或配额比例；`Hanging` 让菜单从控件的下划线处展开。
+
+桌面入口使用 `QApplication` 和 `QSystemTrayIcon`，关闭最后一个窗口时仍然运行。托盘菜单可恢复主窗口和退出，收到导入链接也会恢复主窗口。没有可用托盘时保留任务栏入口。Android 继续使用 `QGuiApplication`。
 
 [主窗口](src/ui/qml/Main.qml) 保留各页实例。导航指示器的位置和宽度按 `Main.slide` 插值，内容区只让 `pageIndex` 指定的页面短距离滑入并淡入，跨页切换时不展示中间页。
 
@@ -164,13 +166,15 @@ QML 加载后，`Controller::startSetup` 调用 `UserSettings::setupNeeded`，�
 
 [桌面历史页](src/ui/qml/HistoryPanel.qml)与[移动历史页](src/ui/qml/MobileHistory.qml)共用 [HistoryView](src/ui/qml/HistoryView.qml) 的快照、筛选和语言名称。Android 输入页底部的时钟按钮打开历史列表，返回列表时保留搜索词和滚动位置。历史设置单独保存，降低上限需要删除记录时先确认。模型访问默认关闭。
 
+历史库升级时保留原记录和访问计数，新增 `rating` 和 `edited`。0 表示未评分，1–2 星记录在本地排名和远程候选生成前排除。同语言方向、相同原文只取一个译法，优先保留高分和手工修订项。精确命中的原文优先展示，其余按融合排名和用户反馈排序。重复翻译不清除反馈。
+
 用户授权后，仅在前台大模型文本翻译的写入阶段向模型提供一个历史检索工具。向量服务四项配置齐全时只提供语义检索，否则只提供本地检索。模型可以不查，或单独调用一次。查询与其他工具混用会被拒绝。
 
-`Codec` 校验 `call_id` 并暂存调用，[HistoryLookup](src/services/inference/historylookup.cpp) 读取同目标语言的记录，在工作线程计算字符二元组词频向量的余弦相似度和关键词子串得分，通过 RRF 合并排名。语义检索取前 24 条候选（不足用最近记录补充），与查询一并向量化，取余弦相似度前 10 条送重排。接口失败时内部回退到本地结果，不向模型开放本地工具。每次最多返回 5 组原文和译文，各截取 500 个 UTF-16 单元。后续轮次不再声明历史工具。取消翻译、撤销授权、删除历史时一并取消未完成的检索。
+`Codec` 校验 `call_id` 并暂存调用，[HistoryLookup](src/services/inference/historylookup.cpp) 读取同目标语言的记录，在工作线程计算字符二元组词频向量的余弦相似度和关键词子串得分，通过 RRF 合并排名。语义检索取前 24 条候选（不足用最近记录补充），与查询一并向量化，取余弦相似度前 10 条送重排。接口失败时内部回退到本地结果，不向模型开放本地工具。每次最多返回 5 组原文和译文，各截取 500 个 UTF-16 单元。后续轮次不再声明历史工具。撤销授权、编辑、评分、删除或清空历史会让旧的检索快照失效。后续请求不再转发旧片段，翻译继续进行。
 
 [检索预览](src/ui/qml/HistoryPreview.qml) 的本地试搜与模型工具共用 [HistoryRanking](src/core/domain/historyranking.cpp)，不调用网络接口，也不更新访问计数。字符相似度是相邻字符对的余弦相似度；关键词按空格切分，每个命中的子串加 1 分，完整短语命中再加词数加 1。两项分别从第 1 名开始排名，仅正分项参与 `RRF = Σ 1 / (60 + 名次)`。总分表示相对次序，不是置信度。
 
-「最近一次模型调用」显示工具回送时的查询与片段，不在新译文入库后重跑检索。仅在内存保留最近一次结果，修改历史设置、删除记录或退出应用后清除。工具输出只含原文、译文片段，不附带本地分数或记录 ID。查询和片段不写入诊断日志。
+「最近一次模型调用」显示工具回送时的查询与片段，不在新译文入库后重跑检索。仅在内存保留最近一次结果，修改历史设置、编辑或删除记录、退出应用后清除。工具输出包含查询、目标语言、实际检索方式和示例。示例附带源语言、评分（未评分为 `null`）、人工编辑及截断标记，不附带本地算法分数或记录 ID。查询和片段不写入诊断日志。
 
 ## 用量与配额
 
@@ -226,6 +230,8 @@ QML 加载后，`Controller::startSetup` 调用 `UserSettings::setupNeeded`，�
 
 ## 推理任务和工具
 
+[模型目录](src/services/inference/models.cpp) 在服务配置生效、凭据加载完成或手动刷新时分页读取当前地址下的 `models`。模型元数据按接入地址和凭据隔离，不写入配置。Gemini 区分 `inputTokenLimit` 和 `outputTokenLimit`，Responses 兼容网关可能返回独立限制或共享的 `context_length`。ChatGPT 从当前账号可见的模型中读取能力。缺失的字段保持未知，输入限制由服务按实际分词、工具和上下文判定。
+
 [ApiFactory](src/services/apifactory.cpp) 注册推理适配器时，将服务 ID、默认模型和能力交给 [InputMapper](src/services/inference/inputmapper.cpp)。工厂校验请求并选择地址与密钥，映射器按任务生成 `InferenceInput`。`Dictionary` 不继承翻译策略、术语或历史；`Translation` 与 `Both` 按能力和授权附加这些数据。后台定译只分派给支持定译的服务，`Glossary` 从 `Lookup::resolution` 读取描述、语境、模型和推理强度。
 
 [InferenceRun](src/services/inference/inferencerun.cpp) 为一次查询调度各轮请求。翻译依次经过可选的收词（`Discovery`）和分步（`Thinking`），进入写入（`Writing`）。开启循环检查后，首稿写入会转入审稿（`Review`）。单独查词典（`Dictionary`）和后台定译（`Resolution`）直接输出。切换结果视图和缺项补查仍由会话负责。
@@ -240,7 +246,7 @@ QML 加载后，`Controller::startSetup` 调用 `UserSettings::setupNeeded`，�
 
 [编码器](src/services/inference/gemini/codec.cpp) 将当前阶段的工具声明为 `functionDeclarations`，使用 `ANY` 强制函数调用，图片通过 `inlineData` 传递。只接受单个候选的 `STOP` 终态，普通文本仅用于允许回退的预览。多轮调用保留原始用户消息、模型各部分及其 `thoughtSignature`，按调用顺序回送 `functionResponse`，有调用 ID 时一并回送。普通纠错不回放被拒绝的译文。
 
-显式的 Gemini 3 系列模型使用 `thinkingLevel`，其他模型使用 `thinkingBudget`。Gemini 3 不能关闭思考，选择 `none` 时使用最低级别并关闭摘要。译文预览的粒度取决于模型：仅声明 `write_translation` 且允许预览时，Gemini 3 请求参数增量；其余情况按服务返回的完整工具调用更新。服务明确拒绝参数增量或公开摘要时，关闭对应选项并重试当前轮。[协议测试](tests/services/test_gemini.cpp) 通过模拟网络覆盖流式分片、历史回放、校对、纠错和错误处理。
+显式的 Gemini 3 系列模型使用 `thinkingLevel`，其他模型使用 `thinkingBudget`。Gemini 3 不能关闭思考，选择 `none` 时使用最低级别并关闭摘要。译文预览的粒度取决于模型：仅声明两个译文写入工具且允许预览时，Gemini 3 请求参数增量；其余情况按服务返回的完整工具调用更新。服务明确拒绝参数增量或公开摘要时，关闭对应选项并重试当前轮。[协议测试](tests/services/test_gemini.cpp) 通过模拟网络覆盖流式分片、历史回放、校对、纠错和错误处理。
 
 ## OpenAI Responses 工具约定
 
@@ -248,9 +254,9 @@ QML 加载后，`Controller::startSetup` 调用 `UserSettings::setupNeeded`，�
 
 两种认证方式均请求 SSE。前台翻译在推理强度未设为 `none` 时请求 [推理摘要](https://developers.openai.com/api/docs/guides/reasoning#reasoning-summaries)（`reasoning.summary=auto`）。若服务明确拒绝摘要，本次查询禁用摘要并重试当前轮，保留显式推理强度和历史。只有 API 密钥模式兼容忽略 `stream` 并直接返回完整 JSON 的服务。
 
-[Preview](src/services/inference/openai/preview.cpp) 按输出索引和条目 ID 区分并行调用，从 `write_translation` 的参数增量中解码译文。允许文本回退时，译文出现前可先显示普通文本。工具名与摘要标题独立于草稿策略。摘要按条目和分段更新，仅读取公开摘要的标题或首行，最多保留 120 个 UTF-16 单元。
+[Preview](src/services/inference/openai/preview.cpp) 按输出索引和条目 ID 区分并行调用，从 `write_translation` 和 `append_translation` 的参数增量中解码译文。允许文本回退时，译文出现前可先显示普通文本。工具名与摘要标题独立于草稿策略。摘要按条目和分段更新，仅读取公开摘要的标题或首行，最多保留 120 个 UTF-16 单元。
 
-`Requester::preview(text, progress)` 同时替换当前草稿和进度。普通纠正清空被拒绝的草稿。循环检查的首稿按 `write_translation` 增量预览，后续轮次保留 `InferencePlan::reviewDraft`。只有写入或编辑成功创建版本后才替换草稿，回看、无效版本和被拒绝的确认不改变显示内容。会话只在翻译视图展示这两个临时字段，结束或取消后清空，均不写入结果缓存。
+`Requester::preview(text, progress)` 同时替换当前草稿和进度。普通纠正清空被拒绝的草稿。循环检查的首稿按已确认片段和当前参数增量预览，后续轮次保留 `InferencePlan::reviewDraft`。只有写入或编辑成功创建版本后才替换草稿，回看、无效版本和被拒绝的确认不改变显示内容。会话只在翻译视图展示这两个临时字段，结束或取消后清空，均不写入结果缓存。
 
 桌面与移动端共用 [ResultBody](src/ui/qml/ResultBody.qml)。Android 端通过 Qt Quick 的 `Text` 显示纯文本，正文随 `Flickable` 内容移动，场景图复用字形。滚动时无需逐帧重绘并上传整个视口。草稿追加、修订和确认时保留阅读位置，进度条提示请求仍在进行，工具调用明细不占用阅读区。
 
@@ -265,16 +271,19 @@ QML 加载后，`Controller::startSetup` 调用 `UserSettings::setupNeeded`，�
 | `vector_similarity_rrf` | `query` 为非空短语 | 端侧混合检索历史翻译 |
 | `vectored_sematic_search` | `query` 为非空短语 | 使用独立配置的向量和重排序服务进行语义检索 |
 | `sequential_thinking` | `thought`、`thoughtNumber`、`totalThoughts`、`nextThoughtNeeded` | 本次请求后续轮次的简短翻译记录 |
-| `write_translation` | `translation` 为非空字符串 | 普通模式提交译文，循环模式创建独立草稿 |
+| `append_translation` | `translation` 为非空字符串 | 单独调用，保存一个非末尾片段并继续下一轮 |
+| `write_translation` | `translation` 为非空字符串 | 写入全文或最后一段，拼接后提交或创建校对草稿 |
 | `view-uuid` | `uuid` | 返回草稿全文和校验结果 |
 | `edit-uuid` | `uuid`、`edits` 数组，每项含 `old`、`new`、`occurrence` | 批量替换局部文本，返回新 UUID 和父 UUID |
 | `confirm-uuid` | `uuid` | 提交本次请求中通过校验的指定版本 |
 | `write_dictionary` | `term`、`pronunciation`、`senses`、`collocations` | `LookupOutput.entries` |
 
+分段写入在写作阶段进行，原样保留片段间的空格和换行。完整译文共用一次术语和原文残留检查，校验失败时回退到分段开始前的对话。输出被服务明确截断时丢弃不完整调用，最多两次要求模型缩短片段。为避免无限发起计费请求，每次写作最多接受 64 次追加。片段不会单独计为一次翻译。
+
 每个义项包含 `part_of_speech`、`definition`、`example` 和 `example_translation`。至少一个义项必须存在，每个释义均需非空。没有读音或词性时使用空字符串。例句和译例须成对提供或同时为空，搭配允许空数组。每层对象都禁止额外属性。除并行编辑外，同一轮不得重复调用同名工具。未知或当前任务未开放的工具，以及结构错误的参数，都会使本轮响应校验失败。
 
-- **支持合并查询的同一推理服务**。关闭循环检查时，首次文本查询的结果写入阶段同时声明翻译和词典两个输出工具，设置 `tool_choice: required`，允许并行调用这两个工具。按工具名分发，调用顺序不影响结果。模型可能只调用一个输出工具。已有的有效结果会保留，如果当前视图缺失，会额外定向请求一次，另一个视图缺失时等用户切换再请求。
-- **独立查询或补充查询**。发给 OpenAI 的请求只声明一个输出工具，禁用并行调用。使用不同服务时，首次切换到词典视图才将选区文本发送给词典服务。
+- **支持合并查询的同一推理服务**。关闭循环检查时，首次文本查询的结果写入阶段同时声明译文写入和词典工具，设置 `tool_choice: required`，允许并行调用这两个工具。按工具名分发，调用顺序不影响结果。模型可能只调用一个输出工具。已有的有效结果会保留，如果当前视图缺失，会额外定向请求一次，另一个视图缺失时等用户切换再请求。
+- **独立查询或补充查询**。仅开放当前任务的工具，禁用并行调用。使用不同服务时，首次切换到词典视图才将选区文本发送给词典服务。
 - **展示与复制**。[DictionaryView.qml](src/ui/qml/DictionaryView.qml) 逐项展示词条、读音、词性、释义、双语例句和搭配，按纯文本渲染。复制时才把这些字段排成文本。
 
 ### 大模型翻译策略与草稿
@@ -309,7 +318,7 @@ QML 加载后，`Controller::startSetup` 调用 `UserSettings::setupNeeded`，�
 
    `terms` 另收最多 32 个候选。三档均可为待定词补充语境，忽略已定词和重复词。`reader` 在推理和入库两处拦截新增，`translator` 只允许新增模型明确标为 `name` 的专名，`innovator` 也接受 `term` 和 `uncertain`。分类仅对当前选区有效，旧表无需迁移。
 3. 工具返回固定译法 `translations`、最低出现次数 `required_counts`、可选保留的待定专名 `allowed_verbatim` 和需当场翻译的 `translate_now`。普通译文和草稿共用 [TranslationConstraints](src/services/inference/translationconstraints.cpp)，按长度降序匹配固定译法，再按原文出现次数豁免允许的专名，最后检查其余文字的 Unicode 脚本。`strict` 不豁免任何专名，`names` 只豁免当次标为专名的待定词，两者都要求当场翻译含外文的固定译法。`unchecked` 跳过文字检查，仍校验固定译法。普通模式校验失败最多纠正一次。取消、失败和仅返回词典的响应不会提交语境。有效译文连同 `observations` 回到会话后，每个词条每次选区只写入一条摘要。多轮调用累计流量、请求次数与 Token，划词翻译只计一次。
-4. 达到阈值后，[GlossaryResolver](src/core/application/glossaryresolver.cpp) 使用独立请求器串行处理活动表中当前目标语言的达标词。每次 `Glossary` 推理任务提供一个词、关联摘要、全局描述和可选的 `references`，仅允许 `write_glossary`。优先引用待定词中的已定术语，其次是摘要中提到的术语，再次是含共同单词的术语。最多 8 条，原词与译法合计不超过 1000 个 UTF-16 单元。定译请求单独统计用量，不更新结果框和翻译计数。失败的词保留语境，可手动重试。关闭结果框不影响后台定译，切表、人工编辑、修改服务设置或切换账号会取消过期任务。写回时再次检查活动表、描述、词条 ID、原词、语言和待定状态。
+4. 达到阈值后，[GlossaryResolver](src/core/application/glossaryresolver.cpp) 使用独立请求器串行处理活动表中当前目标语言的达标词。每次 `Glossary` 推理任务提供一个词、关联摘要、全局描述和可选的 `references`，仅允许 `write_glossary`。优先引用待定词中的已定术语，其次是摘要中提到的术语，再次是含共同单词的术语。最多 8 条，原词与译法合计不超过 1000 个 UTF-16 单元。定译请求单独统计用量，不更新结果框和翻译计数。失败的词保留语境，可手动重试。关闭结果框不影响后台定译，切表、人工编辑、修改服务设置或切换账号会取消过期的定译任务。手动修改术语表后，前台翻译继续，旧快照上的术语观察不再写回。写回时再次检查活动表、描述、词条 ID、原词、语言和待定状态。
 
 ## 扩展与测试
 

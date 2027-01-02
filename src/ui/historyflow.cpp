@@ -9,7 +9,7 @@
 #include <QtConcurrentRun>
 
 HistoryFlow::HistoryFlow(Session &session, UserSettings &config, const ApiCatalog &catalog)
-    : session(session), config(config), catalog(catalog), store(std::make_shared<SqliteHistory>())
+    : config(config), catalog(catalog), store(std::make_shared<SqliteHistory>())
 {
     if (!store->configure(config.current().history))
         Log::write(Log::Warning, "history.open_failed");
@@ -78,6 +78,7 @@ QVariantList HistoryFlow::entries() const
     for (const auto &entry : entries)
         rows.append(QVariantMap{{u"id"_s, entry.id}, {u"source"_s, entry.source}, {u"translation"_s, entry.translation},
                                 {u"from"_s, entry.from}, {u"target"_s, entry.target},
+                                {u"rating"_s, entry.rating}, {u"edited"_s, entry.edited},
                                 {u"time"_s, QDateTime::fromMSecsSinceEpoch(entry.timestamp)}});
     return rows;
 }
@@ -92,7 +93,6 @@ QVariantMap HistoryFlow::latest() const
 
 void HistoryFlow::invalidateSearch()
 {
-    session.dismiss();
     ++previewGeneration;
     report.clear();
     emit callChanged();
@@ -113,21 +113,26 @@ bool HistoryFlow::read(qint64 id)
     return store->touch({id});
 }
 
-bool HistoryFlow::afterRemoval(bool removed)
+bool HistoryFlow::afterChange(bool saved)
 {
-    if (removed) {
+    if (saved) {
         invalidateSearch();
         emit changed();
     }
-    return removed;
+    return saved;
+}
+
+bool HistoryFlow::update(qint64 id, const QString &source, const QString &translation, int rating)
+{
+    return afterChange(store->update(id, source, translation, rating));
 }
 
 bool HistoryFlow::remove(qint64 id)
 {
-    return afterRemoval(store->remove(id));
+    return afterChange(store->remove(id));
 }
 
 bool HistoryFlow::clear()
 {
-    return afterRemoval(store->clear());
+    return afterChange(store->clear());
 }

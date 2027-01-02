@@ -16,6 +16,8 @@ struct InferencePlan {
     PreviewMode preview = PreviewMode::None;
     QString reviewDraft; // Latest saved version stays visible while another tool is running.
     QByteArray jpeg;
+    QString prefix; // Only complete, acknowledged non-final segments.
+    int outputLimit = 0;
 
     bool isPreparation() const { return stage == Stage::Discovery || stage == Stage::Thinking; }
 };
@@ -26,6 +28,7 @@ class InferenceRun
 public:
     explicit InferenceRun(const InferenceInput &input);
     const InferencePlan &plan() const { return current; }
+    bool shortenTurn();
     Outcome advance(const QList<ToolCall> &calls);
     Failure invalid(const char *messageId) const;
 
@@ -48,5 +51,7 @@ private:
     bool loop;
     bool corrected = false;
     int steps = 0;
+    int segments = 0;
+    int lengthRetries = 0;
 };
 }

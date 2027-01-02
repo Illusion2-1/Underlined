@@ -33,9 +33,7 @@ inline const char *errorId(Failure failure)
 
 enum class Access { Readable, Gone, Blocked, Unavailable };
 
-// Read one extra character so the normal 8,000 character check can reject
-// oversized selections. Never return just one page if a later range fails.
-constexpr int readLimit = 8001;
+// Read every selected range. Never return just one page if a later range fails.
 template<class ReadRange>
 QString rangeText(int count, ReadRange readRange)
 {
@@ -43,7 +41,7 @@ QString rangeText(int count, ReadRange readRange)
         return {};
     QString text;
     for (int index = 0; index < count; ++index) {
-        const auto part = readRange(index, readLimit - int(text.size()));
+        const auto part = readRange(index);
         if (part.isNull())
             return {};
         if (part.isEmpty())
@@ -51,8 +49,6 @@ QString rangeText(int count, ReadRange readRange)
         if (!text.isEmpty() && !text.back().isSpace() && !part.front().isSpace())
             text += '\n';
         text += part;
-        if (text.size() >= readLimit)
-            return text.left(readLimit);
     }
     return text;
 }
