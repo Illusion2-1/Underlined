@@ -11,6 +11,8 @@ if(CMAKE_SYSTEM_NAME MATCHES "^(Linux|Windows)$")
     if(NOT CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$" OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
         message(FATAL_ERROR "Underlined requires an x86_64 toolchain on Linux and Windows.")
     endif()
+elseif(NOT ANDROID)
+    message(FATAL_ERROR "Underlined supports Linux, Windows and Android.")
 endif()
 
 if(NOT CMAKE_BUILD_TYPE)
@@ -27,7 +29,7 @@ elseif(UNDERLINED_DEPLOY_RUNTIME AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
 endif()
 
 # Let the linker discard individual unused functions in the static dependencies.
-if(NOT ANDROID AND NOT APPLE AND NOT MSVC)
+if(NOT ANDROID AND NOT MSVC)
     add_compile_options("$<$<CONFIG:Release,MinSizeRel>:-ffunction-sections;-fdata-sections>")
 endif()
 include(cmake/Dependencies.cmake)
@@ -56,8 +58,6 @@ qt_add_executable(Underlined src/app/main.cpp)
 if(ANDROID)
     # The NDK already enables section GC. Don't export whole archives from the app .so.
     target_link_options(Underlined PRIVATE "$<$<CONFIG:Release,MinSizeRel>:LINKER:--exclude-libs,ALL,--icf=safe>")
-elseif(APPLE)
-    target_link_options(Underlined PRIVATE "$<$<CONFIG:Release,MinSizeRel>:LINKER:-dead_strip,-x>")
 elseif(MSVC)
     target_link_options(Underlined PRIVATE "$<$<CONFIG:Release,MinSizeRel>:/OPT:REF>")
 else()
@@ -71,14 +71,6 @@ else()
     find_package(Qt6 REQUIRED COMPONENTS Widgets)
     target_link_libraries(Underlined PRIVATE underlined_desktop_ui Qt6::Widgets)
 endif()
-set_target_properties(Underlined PROPERTIES
-    # Let cmd and PowerShell wait for the GUI and inherit their stdout.
-    WIN32_EXECUTABLE FALSE
-    MACOSX_BUNDLE TRUE
-    MACOSX_BUNDLE_INFO_PLIST "${PROJECT_SOURCE_DIR}/packaging/Info.plist.in"
-    MACOSX_BUNDLE_BUNDLE_VERSION "${PROJECT_VERSION}"
-    MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}"
-)
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     install(TARGETS Underlined RUNTIME DESTINATION bin)
@@ -86,6 +78,8 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     install(FILES src/ui/underlined.svg DESTINATION share/icons/hicolor/scalable/apps
             RENAME io.underlined.Underlined.svg)
 elseif(WIN32)
+    # Let cmd and PowerShell wait for the GUI and inherit their stdout.
+    set_target_properties(Underlined PROPERTIES WIN32_EXECUTABLE FALSE)
     install(TARGETS Underlined RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
     install(FILES packaging/register-protocol.ps1 DESTINATION "${CMAKE_INSTALL_BINDIR}")
     configure_file(packaging/underlined.manifest.in underlined.manifest @ONLY)
@@ -97,10 +91,6 @@ elseif(WIN32)
     endif()
     set_source_files_properties("${CMAKE_CURRENT_BINARY_DIR}/underlined.rc" PROPERTIES
         OBJECT_DEPENDS "${PROJECT_SOURCE_DIR}/packaging/underlined.ico;${CMAKE_CURRENT_BINARY_DIR}/underlined.manifest")
-elseif(APPLE)
-    install(TARGETS Underlined BUNDLE DESTINATION .)
-    target_sources(Underlined PRIVATE packaging/underlined.icns)
-    set_source_files_properties(packaging/underlined.icns PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
 endif()
 
 if(UNDERLINED_DEPLOY_RUNTIME AND NOT ANDROID)

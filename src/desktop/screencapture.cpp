@@ -59,7 +59,7 @@ bool ScreenCapture::watchText()
         return false;
     if (selection == Desktop::SelectionMode::Native)
         emit nativeHint();
-#else
+#elif defined(Q_OS_WIN)
     if (QGuiApplication::platformName() == "offscreen")
         return false;
     // Leave mouse and keyboard focus in the source application for native selection.

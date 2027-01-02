@@ -2,7 +2,6 @@
 #include "desktop/importlinks.h"
 #include "desktop/screencapture.h"
 #include "desktop/windows/selection.h"
-#include <QFileOpenEvent>
 #include <QGuiApplication>
 #include <QPainter>
 #include <QProcess>
@@ -64,10 +63,6 @@ private slots:
         QCOMPARE(sender.exitStatus(), QProcess::NormalExit);
         QCOMPARE(sender.exitCode(), 0);
         QTRY_COMPARE(links.size(), 1);
-        QCOMPARE(links.takeFirst().first().toString(), link);
-        QFileOpenEvent open{QUrl(link)};
-        QCoreApplication::sendEvent(qApp, &open);
-        QCOMPARE(links.size(), 1);
         QCOMPARE(links.takeFirst().first().toString(), link);
     }
 

@@ -77,9 +77,6 @@ int main(int argc, char *argv[])
             link = argument;
     if (!smokeTest && links.forwardOrListen(link))
         return 0;
-    // FileOpen may arrive while the QML engine is starting.
-    const auto pending = QObject::connect(&links, &ImportLinks::received, &app,
-                                          [&](const QString &url) { link = url; });
 #endif
     {
         AppSettings store;
@@ -157,7 +154,6 @@ int main(int argc, char *argv[])
     auto *open = menu.addAction(qtTrId("tray.open"), window, restore);
     menu.addSeparator();
     auto *quit = menu.addAction(qtTrId("tray.quit"), &app, [] { QCoreApplication::exit(); });
-    quit->setMenuRole(QAction::NoRole);
     QObject::connect(&menu, &QMenu::aboutToShow, &menu, [open, quit] {
         open->setText(qtTrId("tray.open"));
         quit->setText(qtTrId("tray.quit"));
@@ -169,7 +165,6 @@ int main(int argc, char *argv[])
     if (!smokeTest)
         tray.show();
     QObject::connect(&controller, &Controller::importRequested, window, restore);
-    QObject::disconnect(pending);
     QObject::connect(&links, &ImportLinks::received, &controller, &Controller::importLink);
     if (!link.isEmpty())
         controller.importLink(link);

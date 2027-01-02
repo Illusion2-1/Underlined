@@ -1,6 +1,8 @@
 #include "desktop/desktop.h"
 #include <QAbstractNativeEventFilter>
-#include <QCoreApplication>
+#include <QCursor>
+#include <QGuiApplication>
+#include <QPixmap>
 #include <windows.h>
 
 namespace {
@@ -54,4 +56,15 @@ Qt::MouseButtons Desktop::pointerButtons()
     if (GetAsyncKeyState(VK_RBUTTON) & 0x8000)
         return Qt::RightButton;
     return (GetAsyncKeyState(VK_LBUTTON) & 0x8000) ? Qt::LeftButton : Qt::NoButton;
+}
+
+QScreen *Desktop::activeScreen()
+{
+    auto *screen = QGuiApplication::screenAt(QCursor::pos());
+    return screen ? screen : QGuiApplication::primaryScreen();
+}
+
+void Desktop::screenshot(QObject *, QScreen *screen, QRect rect, ImageCallback done)
+{
+    done(screen->grabWindow(0, rect.x(), rect.y(), rect.width(), rect.height()).toImage());
 }

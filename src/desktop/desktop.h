@@ -26,24 +26,20 @@ protected:
 
 namespace Desktop {
 QScreen *activeScreen();
+using ImageCallback = std::function<void(QImage)>;
+void screenshot(QObject *context, QScreen *screen, QRect localRect, ImageCallback done);
+QRect scaleCrop(QRect selection, QSize logicalSize, QSize imageSize);
+
+// Run textBetween in a child process so a hung accessibility client can be cancelled.
 #ifdef Q_OS_WIN
+QString textBetween(QPoint start, QPoint end, WindowsSelection::Failure &failure);
 void detachPrivateConsole();
-#endif
-#ifdef Q_OS_LINUX
+Qt::MouseButtons pointerButtons();
+#elif defined(Q_OS_LINUX)
+QString textBetween(QPoint start, QPoint end);
 // Only observe a new PRIMARY selection while explicitly armed. Never read CLIPBOARD.
 using SelectionCallback = std::function<void(QPoint, TextResult)>;
 enum class SelectionMode { Range, Native, NativeWithHint };
 SelectionMode watchSelection(QObject *context, QScreen *screen, SelectionCallback done);
-#else
-Qt::MouseButtons pointerButtons();
 #endif
-// Executed in a disposable child process so a hung accessibility client can be cancelled.
-#ifdef Q_OS_WIN
-QString textBetween(QPoint start, QPoint end, WindowsSelection::Failure &failure);
-#else
-QString textBetween(QPoint start, QPoint end);
-#endif
-using ImageCallback = std::function<void(QImage)>;
-void screenshot(QObject *context, QScreen *screen, QRect localRect, ImageCallback done);
-QRect scaleCrop(QRect selection, QSize logicalSize, QSize imageSize);
 }

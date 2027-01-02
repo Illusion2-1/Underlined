@@ -4,23 +4,40 @@ CMAKE_ARGS ?=
 ifeq ($(OS),Windows_NT)
     NATIVE := windows-x64-native
     WINDOWS := windows-x64-native
-else
-    HOST := $(shell uname -s)
-    NATIVE := $(if $(filter Darwin,$(HOST)),macos-arm64,linux-x64)
+else ifeq ($(shell uname -s),Linux)
+    NATIVE := linux-x64
     WINDOWS := windows-x64
 endif
 
-PRESETS := linux-x64 windows-x64 windows-x64-native macos-arm64
+PRESETS := linux-x64 windows-x64 windows-x64-native
 
 ANDROID_PRESETS := android-arm64 android-x64
 ANDROID_RELEASE_DIR := build/android-arm64-release
 QT_ANDROID_ENV ?= $(HOME)/develop/qt-cross/env.sh
 
-.PHONY: android android-release $(ANDROID_PRESETS) all linux windows macos run test lint clean help $(PRESETS)
+.PHONY: android android-release $(ANDROID_PRESETS) all linux windows run test lint clean help $(PRESETS)
+
+ifdef NATIVE
 all: $(NATIVE)
 linux: linux-x64
 windows: $(WINDOWS)
-macos: macos-arm64
+
+$(PRESETS):
+	cmake --preset $@ -DCMAKE_BUILD_TYPE=$(BUILD_TYPE) $(CMAKE_ARGS)
+	cmake --build --preset $@ --parallel
+
+run: $(NATIVE)
+	cmake --build --preset $(NATIVE) --target run
+
+test: $(NATIVE)
+	ctest --test-dir build/$(NATIVE) --output-on-failure --no-tests=error
+
+lint: $(NATIVE)
+	cmake --build --preset $(NATIVE) --target all_qmllint
+else
+all linux windows run test lint $(PRESETS):
+	$(error Desktop builds require a Linux or Windows host)
+endif
 
 android: android-arm64
 
@@ -36,27 +53,13 @@ android-release:
 		cmake --build $(ANDROID_RELEASE_DIR) --target apk --parallel 6 && \
 		bash packaging/sign-android-release.sh $(ANDROID_RELEASE_DIR) "$(KEYSTORE)" "$(KS_PASS_FILE)"
 
-$(PRESETS):
-	cmake --preset $@ -DCMAKE_BUILD_TYPE=$(BUILD_TYPE) $(CMAKE_ARGS)
-	cmake --build --preset $@ --parallel
-
-run: $(NATIVE)
-	cmake --build --preset $(NATIVE) --target run
-
-test: $(NATIVE)
-	ctest --test-dir build/$(NATIVE) --output-on-failure --no-tests=error
-
-lint: $(NATIVE)
-	cmake --build --preset $(NATIVE) --target all_qmllint
-
 clean:
 	cmake -E rm -rf $(addprefix build/,$(PRESETS) $(ANDROID_PRESETS)) $(ANDROID_RELEASE_DIR)
 
 help:
-	@echo "make                 Build $(NATIVE) (BUILD_TYPE=Release or Debug)"
+	@echo "make                 Build the native desktop app (BUILD_TYPE=Release or Debug)"
 	@echo "make linux           Build Linux x86_64 on Linux"
 	@echo "make windows         Build Windows x86_64 on Linux (MinGW) or Windows"
-	@echo "make macos           Build macOS arm64 on macOS"
 	@echo "make android         Build Android arm64-v8a APK"
 	@echo "make android-release KEYSTORE=... KS_PASS_FILE=...  Build a signed arm64-v8a release APK"
 	@echo "make android-x64     Build Android x86_64 emulator APK"

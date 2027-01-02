@@ -65,7 +65,7 @@ Log::write(Log::Debug, "capture.reading", {{"session", sessionId}});
 
 1. 系统热键和[桌面首页](src/ui/qml/Dashboard.qml)的划词、截图按钮都调用 [DesktopActions::begin](src/app/desktopactions.cpp)。读取凭据期间忽略触发，重复触发原生划词会取消当前选区。其余请求由 `Controller::begin` 附上当前设置。[Session](src/core/application/session.cpp) 结束上一轮工作，记录设置快照并进入 `Selecting`。
 2. [ScreenCapture](src/desktop/screencapture.cpp) 选择目标屏幕。直接划词优先由源程序选中和高亮文字，截图模式由 QML 记录矩形。程序保存松手位置作为结果窗锚点，进入 `Reading`。业务坐标使用 Qt 逻辑像素。
-3. Linux 原生划词监听本次新产生的 PRIMARY 选区。Windows 和 macOS 通过子进程读取 UI Automation 或 Accessibility 的已选文本。OCR 先裁剪截图，再通过标准输入把 PNG 交给本机 Tesseract。
+3. Linux 原生划词监听本次新产生的 PRIMARY 选区。Windows 通过子进程调用 UI Automation 读取选区，必要时尝试复制选中的文字。OCR 先裁剪截图，再通过标准输入把 PNG 交给本机 Tesseract。
 4. 选区有效且缓存未命中时，会话调用 [RequestFactory::create](src/core/ports/requestfactory.h)。创建失败时显示错误。成功后进入 `Waiting`，连接结果信号并调用 `Requester::start()`。
 5. 请求器通过 `finished(LookupResult, bool retryable)` 返回结构化数据或错误。会话分别缓存译文和词典条目，在 `Showing` 阶段展示当前视图。网络错误、超时和 HTTP 5xx 会进入 `Retryable`，允许用户用原选区和设置重试，保留另一视图已取得的结果。关闭回到 `Idle`，清空选区数据。
 
@@ -95,7 +95,7 @@ Log::write(Log::Debug, "capture.reading", {{"session", sessionId}});
 
 [Wayland 选区](src/desktop/linux/waylandselection.cpp) 在触发后临时连接，丢弃初始选区和普通剪贴板，只请求新增 PRIMARY 的纯文本。提示层不获取键盘焦点，初始输入区域为空。首次收到文本选区时重新映射透明层。拖动期间指针由原应用持有，松开后通过 `wl_pointer.enter` 获取位置，等待最后一次选区变更后才读取文字。取消、超时或完成后销毁此次连接。
 
-[X11 选区](src/desktop/linux/selection.cpp) 使用 Qt 的 Selection 事件，安装 XCB 开发包时还会查询左键释放状态。Linux 缺少原生协议时回退到 [AT-SPI](src/desktop/linux/linuxtext.cpp) 端点取词。Windows 和 macOS 仅在原生划词期间采样鼠标按钮，拖动过程保持源应用焦点。
+[X11 选区](src/desktop/linux/selection.cpp) 使用 Qt 的 Selection 事件，安装 XCB 开发包时还会查询左键释放状态。Linux 缺少原生协议时回退到 [AT-SPI](src/desktop/linux/linuxtext.cpp) 端点取词。Windows 仅在原生划词期间采样鼠标按钮，拖动时保持源应用焦点。
 
 [Windows 取词](src/desktop/windows/selection.cpp) 在子进程内查询拖选起点、终点和焦点控件的 UI Automation 选区。拖出窗口翻页时忽略窗口外的终点，仍查询原窗口的焦点。已失效的页面控件可跳过，叶节点只返回插入点时继续向父控件查找。同一控件返回多段选区时按顺序合并。首次读空或控件暂时不可用时，若时间充足，等待 120 毫秒后重新查询一次。遇到密码控件、始终无法确认密码属性或切换窗口时停止取词。
 
@@ -142,7 +142,7 @@ Log::write(Log::Debug, "capture.reading", {{"session", sessionId}});
 
 [AppSettings](src/storage/appsettings.cpp) 将 [设置读写](src/ui/settings.cpp) 和用量统计统一到 `QStandardPaths::GenericConfigLocation` 下的 `.Underlined/settings.ini`。文件首次创建时，按白名单导入旧 QSettings 的服务、语言、模型、合法基础地址和每日数值，保留原存储。测试模式使用临时目录。
 
-[CredentialStore](src/core/ports/credentialstore.h) 只定义读写协议。[systemCredentialStore](src/platform/credentials.h) 由各平台实现，应用入口将实例注入控制器，`Credentials` 在后台线程读写 API 密钥。一个应用条目保存用户明确提交的密钥集合，支持一次替换多份密钥，移除最后一份时删除条目。Windows 使用通用凭据，macOS 使用 Security 框架，Linux 通过标准输入将数据传给 `secret-tool`。读失败和条目不存在分别处理。已保存的密钥优先于同名环境变量。QML 的 `preferences` 只提供凭据名称与状态。保存时先校验地址，再写入密钥管理器，成功后才更新普通设置并发出 `saveFinished`。冒烟测试不访问系统凭据，界面测试使用注入的内存实现。
+[CredentialStore](src/core/ports/credentialstore.h) 只定义读写协议。[systemCredentialStore](src/platform/credentials.h) 由各平台实现，应用入口将实例注入控制器，`Credentials` 在后台线程读写 API 密钥。一个应用条目保存用户明确提交的密钥集合，支持一次替换多份密钥，移除最后一份时删除条目。Windows 使用通用凭据，Linux 通过标准输入将数据传给 `secret-tool`，Android 使用 Android Keystore。读失败和条目不存在分别处理。已保存的密钥优先于同名环境变量。QML 的 `preferences` 只提供凭据名称与状态。保存时先校验地址，再写入密钥管理器，成功后才更新普通设置并发出 `saveFinished`。冒烟测试不访问系统凭据，界面测试使用注入的内存实现。
 
 ### 向量服务
 
@@ -154,7 +154,7 @@ Log::write(Log::Debug, "capture.reading", {{"session", sessionId}});
 
 [构建脚本](cmake/SetupPresets.cmake)调用[清单校验](cmake/ValidatePresets.cmake)检查字段、类型与地址中的敏感部分，将指定的 JSON 嵌入 `:/presets.json`。[Presets](src/ui/presets.cpp) 分别读取编译期清单和 `underlined://import` 查询参数，共用服务能力、语言、枚举和地址校验。只向 QML 传递通过校验的非敏感字段，忽略无效的内置模式，整条拒绝无效链接。新增可预设字段时同步更新构建脚本和解析器，并在[设置测试](tests/ui/test_settings.cpp)中用同一批样例验证两端。
 
-QML 加载后，`Controller::startSetup` 调用 `UserSettings::setupNeeded`，根据 `translationId`、旧版 `translator` 和 `setupSkipped` 判断是否展示模式选择。协议入口独立调用 `Controller::importLink`。Android 的 `ACTION_VIEW` 复用 Activity 的冷启动队列，通过单独的 JNI 回调进入 Qt。桌面使用命令行或 `QFileOpenEvent`，命令行唤起时由 [ImportLinks](src/desktop/importlinks.cpp) 尝试转发到当前用户的运行中实例。
+QML 加载后，`Controller::startSetup` 调用 `UserSettings::setupNeeded`，根据 `translationId`、旧版 `translator` 和 `setupSkipped` 判断是否展示模式选择。协议入口独立调用 `Controller::importLink`。Android 的 `ACTION_VIEW` 复用 Activity 的冷启动队列，通过单独的 JNI 回调进入 Qt。Linux 和 Windows 通过命令行接收链接，由 [ImportLinks](src/desktop/importlinks.cpp) 尝试将链接转发到当前用户的运行中实例。
 
 [Setup.qml](src/ui/qml/Setup.qml) 为选中的模式或有效链接单独创建设置表单。预设覆盖表单初值，返回时销毁草稿。已有未保存修改时拒绝用链接覆盖。基础地址变动需单独确认，编辑地址会撤销先前的确认。保存沿用 `Controller::apply` 和现有密钥管理流程，普通保存成功后无需额外写入首次完成标记。ChatGPT 登录和离线模型下载仍由用户在对应面板中主动执行。
 
@@ -326,7 +326,7 @@ QML 加载后，`Controller::startSetup` 调用 `UserSettings::setupNeeded`，�
 
 1. 在 [src/services](src/services) 的对应目录新增适配器，在 [makeApiFactory](src/services/providers.h) 中注册并更新 [服务层构建文件](src/services/CMakeLists.txt)。同一视图的服务 ID 必须唯一。密钥字段留空表示无需密钥，使用同一环境变量名的服务共享凭据。设置页根据目录生成选项，桌面首页显示当前服务。
 2. 新推理服务按声明的能力处理对应的 `Translation`、`Dictionary`、`Both` 或 `Glossary` 任务，在适配器内部将目标协议转换为统一结果。可以复用现有 HTTP 请求器，也可以实现自定义 `Requester`，在销毁时终止未完成的操作。
-3. 更换取词技术时遵守 [Capture](src/core/ports/capture.h) 的 `reading → finished`（文本）、`reading → imageReady`（图片）或 `cancelled` 信号约定。新增桌面平台时在 [src/desktop](src/desktop) 实现平台接口，在该目录的 CMake 分支中选取源文件，并添加预设和 Conan 配置。
+3. 更换取词技术时遵守 [Capture](src/core/ports/capture.h) 的 `reading → finished`（文本）、`reading → imageReady`（图片）或 `cancelled` 信号约定。新增桌面平台时，在[顶层构建文件](CMakeLists.txt)中声明支持的目标系统，在 [src/desktop](src/desktop) 实现平台接口并配置源文件，再添加构建预设和 Conan 配置。
 4. `make test` 运行启动、[会话](tests/core/test_session.cpp)、[术语匹配](tests/core/test_terminology.cpp)、[日志](tests/core/test_logging.cpp)、[服务](tests/services/test_services.cpp)、[离线翻译](tests/services/test_offline.cpp)、[术语表](tests/services/test_glossary.cpp)、[推理计划与工具](tests/services/test_inference.cpp)、[Responses 协议](tests/services/test_responses.cpp)、[翻译历史](tests/services/test_history.cpp)、[ChatGPT 授权和流式推理](tests/services/test_chatgpt.cpp)、[桌面](tests/desktop/test_desktop.cpp)、[界面组件逻辑](tests/ui/test_uimodels.cpp)、[设置](tests/ui/test_settings.cpp) 和[界面](tests/ui/test_ui.cpp)等检查。其中 `popup_fractional_scale` 在 170% 缩放下拖动结果窗边角，检查文字起点对齐物理像素，并逐像素比较调整大小前后的同一行译文。Qt 6.6 及以上版本还在桌面测试中加载移动页面，向两端回放相同的进度、草稿、切换、失败、重试和完成事件，检查复制内容与请求次数。ChatGPT 测试使用临时签名密钥与真实本机回调，不使用个人账号。外部网络由 [FakeNetwork](tests/support/fakenetwork.h) 拦截。安装 Tesseract 和英文语言包后可测试合成截图识别。`UNDERLINED_PREVIEW=1 make test` 在原生构建目录输出桌面首页、移动仪表盘、设置、翻译历史、译文和词典预览。桌面首页预览使用合成数据，包含空状态、最近一次翻译和小窗口布局。
 
 [术语表性能基准](tests/core/bench_glossary.cpp) 仅链接核心层，按需构建，不参与常规测试。Linux Release 构建下可运行以下命令，参数为词条数，默认 10,000。首次建索引单独计时，其余各项预热一次后取九次中位数。重建计时不含 SQLite 读取和界面更新。

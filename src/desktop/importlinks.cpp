@@ -1,21 +1,9 @@
 #include "importlinks.h"
 #include <QCoreApplication>
 #include <QDir>
-#include <QFileOpenEvent>
 #include <QLocalSocket>
 #include <QStandardPaths>
 #include <QTimer>
-
-bool ImportLinks::eventFilter(QObject *, QEvent *event)
-{
-    if (event->type() != QEvent::FileOpen)
-        return false;
-    const auto url = static_cast<QFileOpenEvent *>(event)->url();
-    if (url.scheme() != "underlined")
-        return false;
-    emit received(url.toString(QUrl::FullyEncoded));
-    return true;
-}
 
 bool ImportLinks::forwardOrListen(const QString &link)
 {
@@ -38,7 +26,6 @@ bool ImportLinks::forwardOrListen(const QString &link)
     if (peer.error() == QLocalSocket::ConnectionRefusedError)
         QLocalServer::removeServer(name);
 #endif
-    qApp->installEventFilter(this);
     server.setSocketOptions(QLocalServer::UserAccessOption);
     connect(&server, &QLocalServer::newConnection, this, [this] {
         auto *socket = server.nextPendingConnection();
